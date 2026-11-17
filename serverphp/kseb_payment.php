@@ -74,6 +74,7 @@ if (file_exists(__DIR__ . '/db_connect.php')) {
 }
 
 require_once __DIR__ . '/api_auth.php';
+require_once __DIR__ . '/kseb_ledger_master.php';
 
 // Drop anything the included files printed (stray spaces, notices)
 // so the response stays valid JSON.
@@ -82,9 +83,6 @@ if (ob_get_length()) {
 }
 
 header("Content-Type: application/json; charset=UTF-8");
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, x-api-key");
 
 if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
     http_response_code(200);
@@ -295,35 +293,15 @@ try {
 
     $directoryConn->set_charset("utf8mb4");
 
-    $directoryResult = $directoryConn->query(
-        "SELECT id, tally_name, NAME, PARENT_AREA, PLACE, AREA
-         FROM kseb_directory
-         WHERE TRIM(COALESCE(tally_name, '')) <> ''
-         ORDER BY id ASC"
-    );
+    /*
+    | Matched by ledger MSID: every name the card's ledger has had
+    | (old names on older invoices + current name) points to the card.
+    | tally_name = current ledger name. See kseb_ledger_master.php.
+    */
+    kseb_use_sales_conn($conn, "");   // $conn = salescollection
 
-    if (!$directoryResult) {
-        throw new Exception(
-            "KSEB directory query failed: " .
-            $directoryConn->error
-        );
-    }
+    $directoryByTallyName = buildKsebLedgerNameIndex($directoryConn);
 
-    while ($directoryRow = $directoryResult->fetch_assoc()) {
-
-        foreach (explode(",", (string)$directoryRow["tally_name"]) as $tallyPart) {
-
-            $tallyKey = kseb_name_key($tallyPart);
-
-            if ($tallyKey === "" || isset($directoryByTallyName[$tallyKey])) {
-                continue;
-            }
-
-            $directoryByTallyName[$tallyKey] = $directoryRow;
-        }
-    }
-
-    $directoryResult->free();
     $directoryConn->close();
 
 
@@ -561,10 +539,29 @@ try {
             );
 
 
-        $party =
+        // Ledger name as posted on this invoice
+        $invoicePartyName =
             cleanValue(
                 $row["PartyLedgerName"]
             );
+
+        /*
+        | Current ledger name, looked up by the ledger's MSID
+        | (edited in ledger_mirror / renamed in Tally). Overall Sales,
+        | Location / Detail report and Invoices show and group by this
+        | name, so old and new invoices of a renamed ledger stay together.
+        */
+        $party = $invoicePartyName;
+
+        $partyMsid = findKsebLedgerMsid($invoicePartyName);
+
+        if ($partyMsid !== "") {
+            $currentPartyName = getKsebLedgerName($partyMsid);
+
+            if ($currentPartyName !== "") {
+                $party = $currentPartyName;
+            }
+        }
 
 
         $itemName =
@@ -695,6 +692,8 @@ try {
 
         $directoryMatch =
             $directoryByTallyName[
+                kseb_name_key($invoicePartyName)
+            ] ?? $directoryByTallyName[
                 kseb_name_key($party)
             ] ?? null;
 
@@ -888,6 +887,16 @@ try {
                 */
                 "party_ledger_name" =>
                     $party,
+
+                /*
+                | Ledger name exactly as posted on the invoice
+                | (can be an old name when the ledger was renamed).
+                */
+                "invoice_party_name" =>
+                    $invoicePartyName,
+
+                "party_msid" =>
+                    $partyMsid,
 
                 "parent_ledger_name" =>
                     cleanValue(

@@ -263,7 +263,8 @@ function Banner() {
         { label: "Quotation Wise Followup", icon: ListChecks, to: "/quotationwise" },
         { label: "SalesCoordinator Report", icon: PhoneCall, to: "/telecallerreport" },
         { label: "Customer PO", icon: ClipboardList, to: "/customerpo" },
-        { label: "Order To Delivery", icon: Truck, to: "/ordertodelivery" },
+        { label: "Order To Delivery", icon: ClipboardCheck, to: "/ordertodelivery" },
+        { label: "Order To Despatch", icon: Truck, to: "/ordertodespatch" },
       ],
     },
     {
@@ -316,6 +317,7 @@ function Banner() {
         // ADMIN + SPECIAL USER -> /tenderdetails, others -> /tenderexecutive
         { label: "Tender Details", icon: FileText, to: tenderPath },
         { label: "PO Details", icon: ClipboardCheck, to: "/podetails" },
+        { label: "KSEB Enquiry", icon: FileQuestion, to: "/ksebenquiry" },
         { label: "KSEB Overall Sales", icon: BarChart3, to: "/kseboverallsales" },
         { label: "KSEB Invoices", icon: CreditCard, to: "/ksebinvoices" },
         { label: "KSEB Outstanding", icon: Wallet, to: "/kseboutstanding" },

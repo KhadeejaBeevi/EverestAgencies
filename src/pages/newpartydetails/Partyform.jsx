@@ -10,12 +10,22 @@ import CallLaterPopup from "../CRM/CallLaterPopup";
 import SorryCallPopup from "../CRM/SorryCallPopup";
 import HiddenPartyPopup from "./DoNotCallPopupNL";
 import { apiFetch } from "../../api/apiClient";
+import ShopFinderPanel from "../../components/ShopFinder/ShopFinderPanel";
+import {
+  firstMobile,
+  firstLandline,
+  firstEmail,
+  samePhone,
+  getLoggedInUserName,
+} from "../../components/ShopFinder/shopFinderUtils";
 import useIsAdmin from "./useIsAdmin";
 
 export default function PartyTable() {
   const { isAdmin } = useIsAdmin();
   const [partyList, setPartyList] = useState([]);
   const [showModal, setShowModal] = useState(false);
+  const [showShopFinder, setShowShopFinder] = useState(false);
+  const [shopPrefill, setShopPrefill] = useState(null);
   const [selectedParty, setSelectedParty] = useState(null);
   const [editingParty, setEditingParty] = useState(null);
   const [notesParty, setNotesParty] = useState({
@@ -406,6 +416,109 @@ export default function PartyTable() {
   }, [highlightedParties]);
 
   // =========================================================
+  // SHOP FINDER - is this shop already a party?
+  // (same name, or same mobile / landline number)
+  // =========================================================
+
+  const isShopInPartyList = (shop, list) => {
+    const name = String(shop.name || "").trim().toLowerCase();
+    const numbers = [firstMobile(shop), firstLandline(shop)];
+
+    if (!Array.isArray(list)) return false;
+
+    return list.some((party) => {
+      const partyName = String(party.party_ledger_name || "")
+        .trim()
+        .toLowerCase();
+      if (name && partyName === name) return true;
+
+      return [
+        party.mobile,
+        party.ledger_phone,
+        party.owner_phone,
+        party.payment_contact_phone,
+        party.purchase_contact_phone,
+      ].some((value) => numbers.some((n) => samePhone(value, n)));
+    });
+  };
+
+  const isShopAlreadyParty = (shop) => isShopInPartyList(shop, partyList);
+
+  const shopToParty = (shop, addedBy = "") => ({
+    party_ledger_name: shop.name || "",
+    group_name:
+      shop.category === "Electrical" ? "LOCAL ELECTRICAL SHOP" : "",
+    gst_registration_type: "",
+    gstin: "",
+    mobile: firstMobile(shop),
+    address: shop.address || "",
+    email: firstEmail(shop),
+    ledger_phone: firstLandline(shop),
+    owner_name: "",
+    owner_phone: "",
+    payment_contact_person: "",
+    payment_contact_phone: "",
+    purchase_contact_person: "",
+    purchase_contact_phone: "",
+    field_executive: "",
+    requirement_type: "",
+    decision_maker: "",
+    referred_by: "Google",
+    added_by: addedBy,
+  });
+
+  // Shop Finder "Add all as leads": saves the shops one after another.
+  const addShopsAsParties = async (shops, onProgress) => {
+    const addedBy = await getLoggedInUserName();
+
+    // Fresh list so leads added by someone else meanwhile are not duplicated.
+    let taken = Array.isArray(partyList) ? [...partyList] : [];
+    try {
+      const res = await apiFetch("/serverphp/fetch_newparty.php");
+      const data = await res.json();
+      if (Array.isArray(data)) taken = data;
+    } catch (error) {
+      console.error("Could not refresh party list, using the loaded one:", error);
+    }
+
+    const added = [];
+    const skipped = [];
+    const failed = [];
+
+    for (let i = 0; i < shops.length; i++) {
+      const shop = shops[i];
+
+      if (isShopInPartyList(shop, taken)) {
+        skipped.push(shop);
+      } else {
+        const payload = shopToParty(shop, addedBy);
+        try {
+          const res = await apiFetch("/serverphp/save_newparty.php", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (data.success === false) {
+            failed.push({ shop, message: data.message || "Save failed" });
+          } else {
+            added.push(shop);
+            taken.push(payload); // also stops duplicates inside this batch
+          }
+        } catch (error) {
+          failed.push({ shop, message: error.message || "Save failed" });
+        }
+      }
+
+      onProgress(i + 1, shops.length);
+    }
+
+    if (added.length) fetchParties();
+
+    return { added, skipped, failed };
+  };
+
+  // =========================================================
   // FETCH PARTIES
   // =========================================================
 
@@ -658,15 +771,41 @@ export default function PartyTable() {
         {/* NEW LEAD */}
 
         <button
-          onClick={() =>
-            setShowModal(true)
-          }
+          onClick={() => {
+            setShopPrefill(null);
+            setShowModal(true);
+          }}
           className="bg-green-600 text-white px-3 py-2 sm:px-4 rounded text-sm sm:text-base w-full sm:w-auto hover:bg-green-700 transition-colors"
         >
           ➕ New Lead GEN
         </button>
 
+        {/* SHOP FINDER (web scraper) */}
+
+        <button
+          onClick={() =>
+            setShowShopFinder((v) => !v)
+          }
+          className="bg-indigo-600 text-white px-3 py-2 sm:px-4 rounded text-sm sm:text-base w-full sm:w-auto hover:bg-indigo-700 transition-colors shadow-sm font-semibold"
+        >
+          🔎 Find Shops
+        </button>
+
       </div>
+
+      {showShopFinder && (
+        <ShopFinderPanel
+          defaultQuery="electric shops in Kochi"
+          onClose={() => setShowShopFinder(false)}
+          isExisting={isShopAlreadyParty}
+          onAddAll={addShopsAsParties}
+          onAddLead={(shop) => {
+            const { added_by: _ignored, ...prefill } = shopToParty(shop);
+            setShopPrefill(prefill);
+            setShowModal(true);
+          }}
+        />
+      )}
 
       {/* =====================================================
           CREATE PARTY MODAL
@@ -674,9 +813,11 @@ export default function PartyTable() {
 
       {showModal && (
         <CreatePartyModal
-          onClose={() =>
-            setShowModal(false)
-          }
+          initialData={shopPrefill}
+          onClose={() => {
+            setShowModal(false);
+            setShopPrefill(null);
+          }}
           onPartyCreated={
             fetchParties
           }

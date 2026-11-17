@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/db_connect.php';
+require_once __DIR__ . '/kseb_ledger_master.php';
 
 date_default_timezone_set("Asia/Kolkata");
 
@@ -48,7 +49,8 @@ try {
 | Four sources:
 |
 |   salesdatalatest33  opening balance of every KSEB ledger (area)
-|                      as on 1st April (Ledger.$OpeningBalance).
+|                      as on 1st April (Ledger.$OpeningBalance),
+|                      and its parent (Ledger.$Parent) = executive.
 |   Tally XML          bill-wise break down of that opening balance:
 |                      every bill still pending on 1st April
 |                      ("LOB Report", fetched live from Tally).
@@ -226,10 +228,13 @@ try {
 | kseb_receipts has every line, but no ledger names: they are named
 | Bank / Security Deposit / TDS / Round Off from what the line is.
 |
-| Executive of a KSEB ledger = its Tally group (ParentLedgerName, e.g.
-| "Libin K A", "Sreelal", "Thomson"). EveExecutive on KSEB sales is
-| mostly just "KSEB", so it is only used when the ledger has no group.
-| A ledger only in the XML takes the name after "C/o" in its name.
+| Executive of a KSEB ledger = its parent in the ledger master
+| (salesdatalatest33 `Ledger.$Parent`, e.g. "Libin K A", "Sreelal",
+| "Stanly"). When the ledger master has none: the LOBPARENT of the
+| Tally XML, then its Tally group in salesdata (ParentLedgerName),
+| then EveExecutive of its sales (mostly just "KSEB", so only used
+| when nothing else is found), then the name after "C/o" in its name.
+| "KSEB" / "Sundry Debtors" are never taken as an executive.
 |
 | Opening balance per ledger (as on 1st April) comes from
 | salesdatalatest33 `Ledger.$OpeningBalance`, returned as
@@ -315,7 +320,7 @@ function billCreditDays(string $billDate, ...$values): int
 /* EveExecutive "KSEB" / "Sundry Debtors" group are not a person. */
 function executiveName($value): string
 {
-    $name = cleanValue($value);
+    $name = preg_replace('/\s+/', ' ', cleanValue($value));
 
     if (strcasecmp($name, "KSEB") === 0 || strcasecmp($name, "Sundry Debtors") === 0) {
         return "";
@@ -1666,7 +1671,21 @@ try {
         /* security_deposit_ledger: the Security Deposit ledger chosen
            for the KSEB card on the KSEB Directory page (update_kseb.php).
            Older directories without that column are read without it. */
+        /* msid: ledger master ID of the card's Tally Name
+           (kseb_ledger_master.php). Read when the column exists. */
         try {
+            $dirResult = $tallyPdo->query("
+                SELECT id, tally_name, PARENT_AREA, security_deposit_ledger, msid
+                FROM {$directoryTable}
+                WHERE TRIM(COALESCE(tally_name, '')) <> ''
+                   OR TRIM(COALESCE(security_deposit_ledger, '')) <> ''
+                ORDER BY id ASC
+            ");
+        } catch (Throwable $e) {
+            $dirResult = null;
+        }
+
+        if (!$dirResult) try {
             $dirResult = $tallyPdo->query("
                 SELECT id, tally_name, PARENT_AREA, security_deposit_ledger
                 FROM {$directoryTable}
@@ -1688,7 +1707,26 @@ try {
             $rowKseb = "";
             $rowDeposits = [];
 
-            foreach (explode(",", (string)$dir["tally_name"]) as $name) {
+            /* Ledger names of this card: the current name of its MSID
+               first (ledger renamed / edited), then the saved names,
+               then every older name of the MSID - so bills under the
+               old or the new name both map to this card. */
+            // Only the card's saved MSID is used
+            $cardMsid = trim((string)($dir["msid"] ?? ""));
+
+            $cardNames = explode(",", (string)$dir["tally_name"]);
+
+            if ($cardMsid !== "") {
+                $currentCardName = getKsebLedgerName($cardMsid);
+
+                if ($currentCardName !== "") {
+                    array_unshift($cardNames, $currentCardName);
+                }
+
+                $cardNames = array_merge($cardNames, getKsebLedgerAllNames($cardMsid));
+            }
+
+            foreach ($cardNames as $name) {
 
                 $key = ledgerKey($name);
 
@@ -1866,6 +1904,61 @@ try {
     $depositOpeningByKey = array_filter($depositOpeningByKey, function ($amount) {
         return abs($amount) >= 0.005;
     });
+
+    /* =========================================================
+       1b-2. LEDGER PARENT = EXECUTIVE (optional)
+
+       Executive of every KSEB ledger = its parent in the ledger
+       master (salesdatalatest33 `Ledger.$Parent`, e.g. "Libin K A",
+       "Sreelal", "Stanly"). It wins over every other source (see
+       4c below). A parent "KSEB" / "Sundry Debtors" is not a
+       person and is skipped. If the column cannot be read, the
+       executive comes from the other sources, with a warning.
+    ========================================================= */
+
+    $ledgerParentByKey = [];
+
+    try {
+        $parentColumns = $columns
+            ?? array_column($pdo->query("SHOW COLUMNS FROM salesdatalatest33")->fetchAll(), "Field");
+        $ledgerParentColumn = null;
+
+        foreach (['Ledger.$Parent', '$Parent', 'Parent'] as $candidate) {
+            if (in_array($candidate, $parentColumns, true)) {
+                $ledgerParentColumn = $candidate;
+                break;
+            }
+        }
+
+        if ($ledgerParentColumn === null) {
+            throw new RuntimeException("salesdatalatest33 has no Ledger.\$Parent column");
+        }
+
+        $parentStmt = $pdo->query("
+            SELECT
+                TRIM(PartyLedgerName) AS ledger,
+                MAX(TRIM(`{$ledgerParentColumn}`)) AS parent
+            FROM salesdatalatest33
+            WHERE
+                LOWER(TRIM(COALESCE(PartyLedgerName, ''))) LIKE 'kseb%'
+                AND TRIM(COALESCE(`{$ledgerParentColumn}`, '')) <> ''
+            GROUP BY TRIM(PartyLedgerName)
+        ");
+
+        while ($p = $parentStmt->fetch()) {
+            $parent = executiveName($p["parent"]);
+
+            if ($parent !== "") {
+                $ledgerParentByKey[ledgerKey($p["ledger"])] = $parent;
+            }
+        }
+
+        $parentStmt->closeCursor();
+
+    } catch (Throwable $e) {
+        error_log("KSEB OUTSTANDING LEDGER PARENT ERROR: " . $e->getMessage());
+        $warnings[] = "Ledger parents (salesdatalatest33 Ledger.\$Parent) could not be read - executives come from salesdata / the ledger name.";
+    }
 
     /* =========================================================
        1c. OPENING BILLS - FETCH XML FROM TALLY (optional)
@@ -3071,6 +3164,36 @@ try {
     }
 
     /* =========================================================
+       4c. EXECUTIVE = LEDGER PARENT
+
+       Ledger parent (salesdatalatest33 Ledger.$Parent, see 1b-2)
+       is the executive of the ledger, else the LOBPARENT of the
+       Tally XML; only then what was found above (salesdata
+       ParentLedgerName / EveExecutive / the name after "C/o").
+       Every list (ledgers, receipts, notes, security deposits)
+       reads $ledgerInfo, so all of them show the parent.
+    ========================================================= */
+
+    $lobParentByKey = [];
+
+    foreach ($xmlParties as $p) {
+        $parent = executiveName($p["parent"] ?? "");
+
+        if ($parent !== "") {
+            $lobParentByKey[ledgerKey(preg_replace('/\s+/', ' ', cleanValue($p["name"])))] = $parent;
+        }
+    }
+
+    foreach ($ledgerInfo as $partyKey => &$info) {
+        $parent = $ledgerParentByKey[$partyKey] ?? ($lobParentByKey[$partyKey] ?? "");
+
+        if ($parent !== "") {
+            $info["executive"] = $parent;
+        }
+    }
+    unset($info);
+
+    /* =========================================================
        5. BUILD RESPONSE ROWS
     ========================================================= */
 
@@ -3454,6 +3577,18 @@ try {
         }
     }
 
+    /* Executive of a KSEB ledger that may not be in $ledgerInfo (only
+       a security deposit): its ledger parent, else the "C/o" name. */
+    $executiveOf = function (string $ksebParty) use ($ledgerInfo, $ledgerParentByKey, $lobParentByKey): string {
+        $key = ledgerKey($ksebParty);
+
+        if (isset($ledgerInfo[$key]) && $ledgerInfo[$key]["executive"] !== "") {
+            return $ledgerInfo[$key]["executive"];
+        }
+
+        return $ledgerParentByKey[$key] ?? ($lobParentByKey[$key] ?? executiveFromName($ksebParty));
+    };
+
     $depositGroups = [];
 
     foreach ($depositEntries as $d) {
@@ -3484,7 +3619,7 @@ try {
 
             $depositGroups[$groupKey] = [
                 "party" => $ledgerInfo[$partyKey]["party"] ?? $ksebParty,
-                "executive" => $ledgerInfo[$partyKey]["executive"] ?? executiveFromName($ksebParty),
+                "executive" => $executiveOf($ksebParty),
                 "distribution" => $distribution !== "" ? $distribution : "Unmapped",
                 "deposit_ledger" => $d["ledger"],
                 "ledger_group" => $d["ledger_group"] ?? "",
@@ -3595,7 +3730,8 @@ try {
 
     $addDepositLedger = function (string $ledger, ?array $g) use (
         &$depositOpeningBreakup, &$depositBreakupName,
-        $depositOpeningByKey, $openingDepositTotal, $officeLedger, $directory, $directoryDepositLedger
+        $depositOpeningByKey, $openingDepositTotal, $officeLedger, $directory, $directoryDepositLedger,
+        $executiveOf
     ): string {
         $key = ledgerKey($ledger);
 
@@ -3620,7 +3756,7 @@ try {
         $depositBreakupName[$key] = $ledger;
         $depositOpeningBreakup[$ledger] = [
             "party" => $ksebParty,
-            "executive" => $g["executive"] ?? executiveFromName($ksebParty),
+            "executive" => $g["executive"] ?? ($ksebParty !== "" ? $executiveOf($ksebParty) : ""),
             "distribution" => $distribution !== "" ? $distribution : "Unmapped",
             // Opening balance on 1st April (salesdatalatest33), Dr +.
             "opening_balance" => $depositOpeningByKey[$key] ?? null,
@@ -3725,7 +3861,7 @@ try {
 
         if ($b["party"] === "" && strpos(ledgerKey($d["party"]), "kseb") === 0) {
             $b["party"] = $ledgerInfo[ledgerKey($d["party"])]["party"] ?? $d["party"];
-            $b["executive"] = $ledgerInfo[ledgerKey($d["party"])]["executive"] ?? executiveFromName($d["party"]);
+            $b["executive"] = $executiveOf($d["party"]);
             $distribution = $directory[ledgerKey($d["party"])] ?? "";
             $b["distribution"] = $distribution !== "" ? $distribution : "Unmapped";
         }
@@ -4025,6 +4161,16 @@ try {
         $pageLedgerCreditDays[ledgerKey(DEPOSIT_GROUP)] = $ledgerCreditDays[ledgerKey(DEPOSIT_GROUP)];
     }
 
+    /* Ledger parent (executive) of every KSEB ledger on the page,
+       keyed by ledger name, as read from salesdatalatest33. */
+    $ledgerParents = [];
+
+    foreach ($ledgerInfo as $partyKey => $info) {
+        if (isset($ledgerParentByKey[$partyKey])) {
+            $ledgerParents[$info["party"]] = $ledgerParentByKey[$partyKey];
+        }
+    }
+
     /* =========================================================
        7. RESPONSE
 
@@ -4060,6 +4206,9 @@ try {
             "opening_breakup" => (object)$openingBreakup,
             "vouchers" => (object)$vouchers,
             "directory_count" => count($directory),
+            // { ledger name: parent } from salesdatalatest33 Ledger.$Parent
+            // (the executive shown under each ledger).
+            "ledger_parents" => (object)$ledgerParents,
             // Credit period lookup (LOBPARENT, else party ledger):
             // LOBPARENT names in the XML, and every name found in
             // salesdatalatest33 with its credit days.

@@ -13,11 +13,34 @@ import KsebPaymentDetailsModal from "./KsebPaymentDetailsModal.jsx";
 
 const API = "/serverphp";
 
-// Background of the Invoice No / PO Number cell when that document
-// is attached.
-const ATTACHED_BG = "#d9f3ee"; // soft teal
-// Thin teal stripe on the left edge of that cell.
-const ATTACHED_ACCENT = "inset 3px 0 0 #14a38b";
+// Invoice age is counted against the party's credit period
+// ("30 Days" -> 30). Invoices without a credit period use this.
+const DEFAULT_CREDIT_DAYS = 45;
+
+// Invoice No / PO Number when that document is attached: shown as a
+// rounded tag (same style as the status tag in the Tracking column).
+// Green tag = attached; red tag = attached but the PO number is also on
+// other invoices.
+const AttachedTag = ({ label, warn = false, children }) => (
+    <span
+        title={`${label} document attached`}
+        style={{
+            display: "inline-block",
+            maxWidth: "100%",
+            padding: "2px 8px",
+            borderRadius: "10px",
+            background: warn ? "#fdecec" : "#e3f4ea",
+            color: warn ? "#b42318" : "#05693a",
+            fontWeight: "700",
+            lineHeight: 1.35,
+            whiteSpace: "normal",
+            overflowWrap: "anywhere",
+            wordBreak: "break-word"
+        }}
+    >
+        {children}
+    </span>
+);
 
 // The page opens on the current month ("1" = January ... "12" = December).
 const getCurrentMonth = () => String(new Date().getMonth() + 1);
@@ -99,16 +122,11 @@ const KSEBInvoices = () => {
         setLoading(true);
 
         try {
-            const response = await apiFetch(
-                `${API}/kseb_payment.php`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({})
-                }
-            );
+            const response = await apiFetch(`${API}/kseb_payment.php`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({})
+            });
 
             const result = await response.json();
 
@@ -121,10 +139,7 @@ const KSEBInvoices = () => {
                 setData(result.data);
                 fetchTrackingSummary(result.data);
             } else {
-                console.error(
-                    "Invalid KSEB invoice API response:",
-                    result
-                );
+                console.error("Invalid KSEB invoice API response:", result);
                 setData([]);
             }
         } catch (error) {
@@ -151,13 +166,8 @@ const KSEBInvoices = () => {
                 `${API}/kseb_invoice_tracking.php`,
                 {
                     method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        action: "summary",
-                        invoices
-                    })
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action: "summary", invoices })
                 }
             );
 
@@ -191,9 +201,8 @@ const KSEBInvoices = () => {
     };
 
     const getTracking = (invoiceNo) =>
-        trackingSummary[
-            String(invoiceNo || "").trim().toLowerCase()
-        ] || null;
+        trackingSummary[String(invoiceNo || "").trim().toLowerCase()] ||
+        null;
 
     // Payment status from the tracking summary (receipts credited to bank).
     const getPaymentStatus = (row) => {
@@ -239,8 +248,7 @@ const KSEBInvoices = () => {
     // A DD shared by several invoices of the same PO is counted once
     // in the totals (on the oldest invoice).
     const getSdInfo = (row) => {
-        const rows =
-            sdByInvoice[getInvoiceNo(row).toLowerCase()] || [];
+        const rows = sdByInvoice[getInvoiceNo(row).toLowerCase()] || [];
 
         let total = 0;
         let overdueAmount = 0;
@@ -337,6 +345,34 @@ const KSEBInvoices = () => {
         );
     };
 
+    // Invoice age: days since the invoice date, counted against the
+    // party's credit period ("30 Days" -> 30, else DEFAULT_CREDIT_DAYS).
+    const getInvoiceDaysInfo = (row) => {
+        const date = normalizeDate(getInvoiceDate(row));
+
+        if (!date) return null;
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        const invoiceDay = new Date(`${date}T00:00:00`);
+        const days = Math.max(
+            Math.floor((today - invoiceDay) / 86400000),
+            0
+        );
+
+        const creditMatch = String(row?.credit_period || "").match(/\d+/);
+        const limit =
+            creditMatch && Number(creditMatch[0]) > 0
+                ? Number(creditMatch[0])
+                : DEFAULT_CREDIT_DAYS;
+
+        const due = new Date(invoiceDay);
+        due.setDate(due.getDate() + limit);
+
+        return { days, limit, dueDate: normalizeDate(due) };
+    };
+
     const normalizeDate = (value) => {
         if (!value) return "";
 
@@ -358,9 +394,10 @@ const KSEBInvoices = () => {
 
         if (Number.isNaN(d.getTime())) return "";
 
-        return `${d.getFullYear()}-${String(
-            d.getMonth() + 1
-        ).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
+            2,
+            "0"
+        )}-${String(d.getDate()).padStart(2, "0")}`;
     };
 
     const formatDate = (value) => {
@@ -398,22 +435,13 @@ const KSEBInvoices = () => {
 
     const getPartyName = (row) =>
         String(
-            row?.party_name ||
-            row?.PartyLedgerName ||
-            "Unknown Party"
+            row?.party_name || row?.PartyLedgerName || "Unknown Party"
         ).trim();
 
     const getInvoiceNo = (row) =>
-        String(
-            row?.invoice_no ||
-            row?.VoucherNumber ||
-            ""
-        ).trim();
+        String(row?.invoice_no || row?.VoucherNumber || "").trim();
 
-    const getInvoiceDate = (row) =>
-        row?.invoice_date ||
-        row?.Date ||
-        "";
+    const getInvoiceDate = (row) => row?.invoice_date || row?.Date || "";
 
     const getMonthNumber = (value) => {
         const normalized = normalizeDate(value);
@@ -490,10 +518,7 @@ const KSEBInvoices = () => {
                 refunded: 0,
                 date,
                 dueDate: normalizeDate(due),
-                daysKept: Math.max(
-                    Math.floor((today - kept) / 86400000),
-                    0
-                ),
+                daysKept: Math.max(Math.floor((today - kept) / 86400000), 0),
                 shared: false
             };
         };
@@ -547,10 +572,7 @@ const KSEBInvoices = () => {
 
                 map[key] = [
                     ...(map[key] || []),
-                    ...ddRows.map((item) => ({
-                        ...item,
-                        shared: index > 0
-                    }))
+                    ...ddRows.map((item) => ({ ...item, shared: index > 0 }))
                 ].sort((a, b) => a.date.localeCompare(b.date));
             });
         });
@@ -566,17 +588,14 @@ const KSEBInvoices = () => {
         if (!key) return [];
 
         return (poGroups[key] || []).filter(
-            (other) =>
-                getInvoiceNo(other).toLowerCase() !== invoiceNo
+            (other) => getInvoiceNo(other).toLowerCase() !== invoiceNo
         );
     };
 
     // PO documents of this invoice + those uploaded on other
     // invoices with the same PO number (marked __fromInvoice).
     const getPoDocuments = (row) => {
-        const own = Array.isArray(row?.po_documents)
-            ? row.po_documents
-            : [];
+        const own = Array.isArray(row?.po_documents) ? row.po_documents : [];
 
         const seen = new Set(own.map((doc) => doc.id));
         const shared = [];
@@ -600,9 +619,7 @@ const KSEBInvoices = () => {
     };
 
     const filteredData = useMemo(() => {
-        const search = String(searchTerm || "")
-            .trim()
-            .toLowerCase();
+        const search = String(searchTerm || "").trim().toLowerCase();
 
         let result = [...data];
 
@@ -647,10 +664,7 @@ const KSEBInvoices = () => {
             result = result.filter(matchesPaymentFilter);
         }
 
-        if (
-            amountSort === "highest" ||
-            amountSort === "lowest"
-        ) {
+        if (amountSort === "highest" || amountSort === "lowest") {
             result.sort((a, b) => {
                 const amountA = Number(a?.invoice_amount || 0);
                 const amountB = Number(b?.invoice_amount || 0);
@@ -661,11 +675,8 @@ const KSEBInvoices = () => {
             });
         } else {
             result.sort((a, b) => {
-                const dateA =
-                    new Date(getInvoiceDate(a)).getTime() || 0;
-
-                const dateB =
-                    new Date(getInvoiceDate(b)).getTime() || 0;
+                const dateA = new Date(getInvoiceDate(a)).getTime() || 0;
+                const dateB = new Date(getInvoiceDate(b)).getTime() || 0;
 
                 if (dateA !== dateB) {
                     return sortOrder === "newest"
@@ -673,22 +684,18 @@ const KSEBInvoices = () => {
                         : dateA - dateB;
                 }
 
+                const options = { numeric: true, sensitivity: "base" };
+
                 return sortOrder === "newest"
                     ? getInvoiceNo(b).localeCompare(
                         getInvoiceNo(a),
                         undefined,
-                        {
-                            numeric: true,
-                            sensitivity: "base"
-                        }
+                        options
                     )
                     : getInvoiceNo(a).localeCompare(
                         getInvoiceNo(b),
                         undefined,
-                        {
-                            numeric: true,
-                            sensitivity: "base"
-                        }
+                        options
                     );
             });
         }
@@ -712,26 +719,14 @@ const KSEBInvoices = () => {
         const rows = [...filteredData];
 
         const getPartyKey = (row) =>
-            getPartyName(row)
-                .toLowerCase()
-                .replace(/\s+/g, " ")
-                .trim();
+            getPartyName(row).toLowerCase().replace(/\s+/g, " ").trim();
 
-        const getDateKey = (row) =>
-            normalizeDate(getInvoiceDate(row));
+        const getDateKey = (row) => normalizeDate(getInvoiceDate(row));
 
         rows.sort((a, b) => {
-            if (
-                amountSort === "highest" ||
-                amountSort === "lowest"
-            ) {
-                const amountA = Number(
-                    a?.invoice_amount || 0
-                );
-
-                const amountB = Number(
-                    b?.invoice_amount || 0
-                );
+            if (amountSort === "highest" || amountSort === "lowest") {
+                const amountA = Number(a?.invoice_amount || 0);
+                const amountB = Number(b?.invoice_amount || 0);
 
                 return amountSort === "highest"
                     ? amountB - amountA
@@ -742,9 +737,7 @@ const KSEBInvoices = () => {
                 const partyCompare = getPartyKey(a).localeCompare(
                     getPartyKey(b),
                     undefined,
-                    {
-                        sensitivity: "base"
-                    }
+                    { sensitivity: "base" }
                 );
 
                 if (partyCompare !== 0) {
@@ -761,26 +754,17 @@ const KSEBInvoices = () => {
                 }
             }
 
-            const dateA =
-                new Date(getInvoiceDate(a)).getTime() || 0;
-
-            const dateB =
-                new Date(getInvoiceDate(b)).getTime() || 0;
+            const dateA = new Date(getInvoiceDate(a)).getTime() || 0;
+            const dateB = new Date(getInvoiceDate(b)).getTime() || 0;
 
             if (dateA !== dateB) {
-                return sortOrder === "newest"
-                    ? dateB - dateA
-                    : dateA - dateB;
+                return sortOrder === "newest" ? dateB - dateA : dateA - dateB;
             }
 
-            return getInvoiceNo(a).localeCompare(
-                getInvoiceNo(b),
-                undefined,
-                {
-                    numeric: true,
-                    sensitivity: "base"
-                }
-            );
+            return getInvoiceNo(a).localeCompare(getInvoiceNo(b), undefined, {
+                numeric: true,
+                sensitivity: "base"
+            });
         });
 
         let previousGroup = null;
@@ -788,9 +772,7 @@ const KSEBInvoices = () => {
 
         return rows.map((row) => {
             const group =
-                viewMode === "party"
-                    ? getPartyKey(row)
-                    : getDateKey(row);
+                viewMode === "party" ? getPartyKey(row) : getDateKey(row);
 
             if (group !== previousGroup) {
                 groupIndex++;
@@ -799,18 +781,10 @@ const KSEBInvoices = () => {
 
             return {
                 ...row,
-                __groupBg:
-                    groupIndex % 2 === 1
-                        ? "#f7fbf8"
-                        : "#f4f7ff"
+                __groupBg: groupIndex % 2 === 1 ? "#f7fbf8" : "#f4f7ff"
             };
         });
-    }, [
-        filteredData,
-        viewMode,
-        sortOrder,
-        amountSort
-    ]);
+    }, [filteredData, viewMode, sortOrder, amountSort]);
 
     const totals = useMemo(() => {
         let invoiceAmount = 0;
@@ -823,9 +797,7 @@ const KSEBInvoices = () => {
         let sdOverdueAmount = 0;
 
         filteredData.forEach((row) => {
-            invoiceAmount += Number(
-                row?.invoice_amount || 0
-            );
+            invoiceAmount += Number(row?.invoice_amount || 0);
 
             if (!hasPoDocument(row) || !hasInvoiceDocument(row)) {
                 missingDocsCount++;
@@ -887,11 +859,7 @@ const KSEBInvoices = () => {
     const getItemTotal = (items) => {
         if (!Array.isArray(items)) return 0;
 
-        return items.reduce(
-            (sum, item) =>
-                sum + Number(item?.amount || 0),
-            0
-        );
+        return items.reduce((sum, item) => sum + Number(item?.amount || 0), 0);
     };
 
     // =========================================================
@@ -920,10 +888,7 @@ const KSEBInvoices = () => {
     };
 
     const cleanExportValue = (value) => {
-        if (
-            value === null ||
-            value === undefined
-        ) {
+        if (value === null || value === undefined) {
             return "";
         }
 
@@ -959,76 +924,53 @@ const KSEBInvoices = () => {
 
         filteredData.forEach((row, index) => {
             const invoiceNo = getInvoiceNo(row);
+            const tracking = getTracking(invoiceNo);
+            const sd = getSdInfo(row);
+            const age =
+                getPaymentStatus(row) === "paid"
+                    ? null
+                    : getInvoiceDaysInfo(row);
 
             invoiceRows.push({
                 "S.No": index + 1,
-                "Invoice Date": formatDate(
-                    getInvoiceDate(row)
-                ),
+                "Invoice Date": formatDate(getInvoiceDate(row)),
                 "Invoice No": invoiceNo,
                 "KSEB Party": getPartyName(row),
-                "Mailing Name": cleanExportValue(
-                    row.mailing_name
-                ),
-                "Address": cleanExportValue(
-                    row.mailing_address
-                ),
-                "Mobile": cleanExportValue(
-                    row.mobile
-                ),
-                "PO Number": cleanExportValue(
-                    row.order_no
-                ),
-                "Reference": cleanExportValue(
-                    row.reference
-                ),
-                "Invoice Amount": Number(
-                    row.invoice_amount || 0
-                ),
-                "Voucher Type": cleanExportValue(
-                    row.voucher_type
-                ),
-                "Sales Ledger": cleanExportValue(
-                    row.sales_ledger
-                ),
-                "Godown": cleanExportValue(
-                    row.godown
-                ),
-                "Enquiry No": cleanExportValue(
-                    row.enquiry_no
-                ),
-                "Narration": cleanExportValue(
-                    row.narration
-                ),
+                "Mailing Name": cleanExportValue(row.mailing_name),
+                "Address": cleanExportValue(row.mailing_address),
+                "Mobile": cleanExportValue(row.mobile),
+                "PO Number": cleanExportValue(row.order_no),
+                "Reference": cleanExportValue(row.reference),
+                "Invoice Amount": Number(row.invoice_amount || 0),
+                "Voucher Type": cleanExportValue(row.voucher_type),
+                "Sales Ledger": cleanExportValue(row.sales_ledger),
+                "Godown": cleanExportValue(row.godown),
+                "Enquiry No": cleanExportValue(row.enquiry_no),
+                "Narration": cleanExportValue(row.narration),
                 "Same PO Invoices": getSamePoInvoices(row)
                     .map((other) => getInvoiceNo(other))
                     .join(", "),
-                "PO Document": hasPoDocument(row)
-                    ? "Attached"
-                    : "Not Attached",
+                "PO Document": hasPoDocument(row) ? "Attached" : "Not Attached",
                 "Invoice Document": hasInvoiceDocument(row)
                     ? "Attached"
                     : "Not Attached",
                 "Payment Status": getPaymentStatusLabel(row),
                 "Balance to Receive": getBalanceAmount(row),
+                "Invoice Days": age ? age.days : "",
+                "Credit Days": age ? age.limit : "",
+                "Payment Due": age ? formatDate(age.dueDate) : "",
                 "Tracking Status":
-                    getTracking(invoiceNo)?.current_step_label ||
-                    "Bill Generated",
-                "Credited to Bank": Number(
-                    getTracking(invoiceNo)?.bank_amount || 0
-                ),
+                    tracking?.current_step_label || "Bill Generated",
+                "Credited to Bank": Number(tracking?.bank_amount || 0),
                 "Deductions (SD / TDS)": Number(
-                    getTracking(invoiceNo)?.deductions_amount || 0
+                    tracking?.deductions_amount || 0
                 ),
-                "Bank Account": cleanExportValue(
-                    getTracking(invoiceNo)?.bank_accounts
-                ),
-                "Security Deposit": getSdInfo(row).total,
-                "SD Overdue Amount": getSdInfo(row).overdueAmount,
-                "SD Overdue By (Days)":
-                    getSdInfo(row).overdueDays || "",
-                "SD Refund Due": getSdInfo(row).nextDueDate
-                    ? formatDate(getSdInfo(row).nextDueDate)
+                "Bank Account": cleanExportValue(tracking?.bank_accounts),
+                "Security Deposit": sd.total,
+                "SD Overdue Amount": sd.overdueAmount,
+                "SD Overdue By (Days)": sd.overdueDays || "",
+                "SD Refund Due": sd.nextDueDate
+                    ? formatDate(sd.nextDueDate)
                     : ""
             });
 
@@ -1036,38 +978,18 @@ const KSEBInvoices = () => {
                 row.items.forEach((item, itemIndex) => {
                     itemRows.push({
                         "Invoice No": invoiceNo,
-                        "Invoice Date": formatDate(
-                            getInvoiceDate(row)
-                        ),
+                        "Invoice Date": formatDate(getInvoiceDate(row)),
                         "KSEB Party": getPartyName(row),
                         "#": itemIndex + 1,
-                        "Item": cleanExportValue(
-                            item.item_name
-                        ),
-                        "Alias": cleanExportValue(
-                            item.item_alias
-                        ),
-                        "Quantity": Number(
-                            item.quantity || 0
-                        ),
-                        "Rate": Number(
-                            item.rate || 0
-                        ),
-                        "Discount": Number(
-                            item.discount || 0
-                        ),
-                        "Amount": Number(
-                            item.amount || 0
-                        ),
-                        "Note": cleanExportValue(
-                            item.temp_description
-                        ),
-                        "Description": cleanExportValue(
-                            item.description
-                        ),
-                        "Godown": cleanExportValue(
-                            item.godown
-                        )
+                        "Item": cleanExportValue(item.item_name),
+                        "Alias": cleanExportValue(item.item_alias),
+                        "Quantity": Number(item.quantity || 0),
+                        "Rate": Number(item.rate || 0),
+                        "Discount": Number(item.discount || 0),
+                        "Amount": Number(item.amount || 0),
+                        "Note": cleanExportValue(item.temp_description),
+                        "Description": cleanExportValue(item.description),
+                        "Godown": cleanExportValue(item.godown)
                     });
                 });
             }
@@ -1076,87 +998,33 @@ const KSEBInvoices = () => {
         const workbook = XLSX.utils.book_new();
 
         // Invoice sheet
-        const invoiceSheet =
-            XLSX.utils.json_to_sheet(invoiceRows);
+        const invoiceSheet = XLSX.utils.json_to_sheet(invoiceRows);
 
         invoiceSheet["!cols"] = [
-            { wch: 7 },
-            { wch: 15 },
-            { wch: 22 },
-            { wch: 35 },
-            { wch: 30 },
-            { wch: 45 },
-            { wch: 16 },
-            { wch: 20 },
-            { wch: 20 },
-            { wch: 18 },
-            { wch: 18 },
-            { wch: 25 },
-            { wch: 20 },
-            { wch: 20 },
-            { wch: 40 },
-            { wch: 30 },
-            { wch: 14 },
-            { wch: 16 },
-            { wch: 14 },
-            { wch: 18 },
-            { wch: 24 },
-            { wch: 18 },
-            { wch: 20 },
-            { wch: 30 }
-        ];
+            7, 15, 22, 35, 30, 45, 16, 20, 20, 18, 18, 25, 20, 20, 40, 30,
+            14, 16, 14, 18, 12, 12, 15, 24, 18, 20, 30, 16, 16, 16, 15
+        ].map((wch) => ({ wch }));
 
-        XLSX.utils.book_append_sheet(
-            workbook,
-            invoiceSheet,
-            "Invoices"
-        );
+        XLSX.utils.book_append_sheet(workbook, invoiceSheet, "Invoices");
 
         // Item sheet
         if (itemRows.length > 0) {
-            const itemSheet =
-                XLSX.utils.json_to_sheet(itemRows);
+            const itemSheet = XLSX.utils.json_to_sheet(itemRows);
 
             itemSheet["!cols"] = [
-                { wch: 22 },
-                { wch: 15 },
-                { wch: 35 },
-                { wch: 7 },
-                { wch: 40 },
-                { wch: 25 },
-                { wch: 12 },
-                { wch: 15 },
-                { wch: 15 },
-                { wch: 18 },
-                { wch: 35 },
-                { wch: 50 },
-                { wch: 20 }
-            ];
+                22, 15, 35, 7, 40, 25, 12, 15, 15, 18, 35, 50, 20
+            ].map((wch) => ({ wch }));
 
-            XLSX.utils.book_append_sheet(
-                workbook,
-                itemSheet,
-                "Items"
-            );
+            XLSX.utils.book_append_sheet(workbook, itemSheet, "Items");
         }
 
         // Summary sheet
         const summaryRows = [
-            {
-                "Report": "KSEB Invoices"
-            },
-            {
-                "Filter Month": getExportMonthName()
-            },
-            {
-                "Search": searchTerm || "None"
-            },
-            {
-                "Total Invoices": totals.invoiceCount
-            },
-            {
-                "Total Invoice Value": totals.invoiceAmount
-            },
+            { "Report": "KSEB Invoices" },
+            { "Filter Month": getExportMonthName() },
+            { "Search": searchTerm || "None" },
+            { "Total Invoices": totals.invoiceCount },
+            { "Total Invoice Value": totals.invoiceAmount },
             {
                 "Payment Filter": {
                     all: "All Payments",
@@ -1177,47 +1045,22 @@ const KSEBInvoices = () => {
                     same_po: "Same PO Number"
                 }[documentFilter]
             },
-            {
-                "PO / Invoice Not Attached": totals.missingDocsCount
-            },
-            {
-                "Not Paid Invoices": totals.notPaidCount
-            },
-            {
-                "Payment Sanctioned Invoices": totals.sanctionedCount
-            },
-            {
-                "Payment Sanctioned - Balance": totals.sanctionedAmount
-            },
-            {
-                "SD Overdue Invoices": totals.sdOverdueCount
-            },
-            {
-                "SD Overdue Amount": totals.sdOverdueAmount
-            },
-            {
-                "Balance to Receive": totals.balanceAmount
-            }
+            { "PO / Invoice Not Attached": totals.missingDocsCount },
+            { "Not Paid Invoices": totals.notPaidCount },
+            { "Payment Sanctioned Invoices": totals.sanctionedCount },
+            { "Payment Sanctioned - Balance": totals.sanctionedAmount },
+            { "SD Overdue Invoices": totals.sdOverdueCount },
+            { "SD Overdue Amount": totals.sdOverdueAmount },
+            { "Balance to Receive": totals.balanceAmount }
         ];
 
-        const summarySheet =
-            XLSX.utils.json_to_sheet(summaryRows);
+        const summarySheet = XLSX.utils.json_to_sheet(summaryRows);
 
-        summarySheet["!cols"] = [
-            { wch: 25 },
-            { wch: 40 }
-        ];
+        summarySheet["!cols"] = [{ wch: 25 }, { wch: 40 }];
 
-        XLSX.utils.book_append_sheet(
-            workbook,
-            summarySheet,
-            "Summary"
-        );
+        XLSX.utils.book_append_sheet(workbook, summarySheet, "Summary");
 
-        const fileName =
-            `KSEB_Invoices_${getExportMonthName()}.xlsx`;
-
-        XLSX.writeFile(workbook, fileName);
+        XLSX.writeFile(workbook, `KSEB_Invoices_${getExportMonthName()}.xlsx`);
 
         setExportOpen(false);
     };
@@ -1238,11 +1081,8 @@ const KSEBInvoices = () => {
             format: "a4"
         });
 
-        const pageWidth =
-            doc.internal.pageSize.getWidth();
-
-        const pageHeight =
-            doc.internal.pageSize.getHeight();
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
 
         const reportTitle =
             selectedMonth === "all"
@@ -1257,42 +1097,36 @@ const KSEBInvoices = () => {
         doc.setFontSize(9);
         doc.setFont("helvetica", "normal");
 
-        doc.text(
-            `Total Invoices: ${totals.invoiceCount}`,
-            14,
-            21
-        );
+        doc.text(`Total Invoices: ${totals.invoiceCount}`, 14, 21);
 
         doc.text(
-            `Invoice Value: Rs. ${formatAmount(
-                totals.invoiceAmount
-            )}`,
+            `Invoice Value: Rs. ${formatAmount(totals.invoiceAmount)}`,
             70,
             21
         );
 
         if (searchTerm) {
-            doc.text(
-                `Search: ${searchTerm}`,
-                145,
-                21
-            );
+            doc.text(`Search: ${searchTerm}`, 145, 21);
         }
 
-        const invoiceTableRows = filteredData.map(
-            (row, index) => [
+        const invoiceTableRows = filteredData.map((row, index) => {
+            const age =
+                getPaymentStatus(row) === "paid"
+                    ? null
+                    : getInvoiceDaysInfo(row);
+
+            return [
                 index + 1,
                 formatDate(getInvoiceDate(row)),
                 getInvoiceNo(row),
                 getPartyName(row),
                 cleanExportValue(row.order_no),
                 cleanExportValue(row.reference),
-                `Rs. ${formatAmount(
-                    row.invoice_amount
-                )}`,
-                cleanExportValue(row.voucher_type)
-            ]
-        );
+                `Rs. ${formatAmount(row.invoice_amount)}`,
+                age ? `${age.days} / ${age.limit}` : "",
+                getPaymentStatusLabel(row)
+            ];
+        });
 
         autoTable(doc, {
             startY: 27,
@@ -1305,7 +1139,8 @@ const KSEBInvoices = () => {
                     "PO Number",
                     "Reference",
                     "Invoice Amount",
-                    "Voucher Type"
+                    "Invoice Days",
+                    "Payment"
                 ]
             ],
             body: invoiceTableRows,
@@ -1322,38 +1157,17 @@ const KSEBInvoices = () => {
                 halign: "center"
             },
             columnStyles: {
-                0: {
-                    cellWidth: 10,
-                    halign: "center"
-                },
-                1: {
-                    cellWidth: 25,
-                    halign: "center"
-                },
-                2: {
-                    cellWidth: 35
-                },
-                3: {
-                    cellWidth: 55
-                },
-                4: {
-                    cellWidth: 32
-                },
-                5: {
-                    cellWidth: 32
-                },
-                6: {
-                    cellWidth: 32,
-                    halign: "right"
-                },
-                7: {
-                    cellWidth: 25
-                }
+                0: { cellWidth: 10, halign: "center" },
+                1: { cellWidth: 22, halign: "center" },
+                2: { cellWidth: 33 },
+                3: { cellWidth: 52 },
+                4: { cellWidth: 32 },
+                5: { cellWidth: 30 },
+                6: { cellWidth: 30, halign: "right" },
+                7: { cellWidth: 20, halign: "center" },
+                8: { cellWidth: 28 }
             },
-            margin: {
-                left: 10,
-                right: 10
-            }
+            margin: { left: 10, right: 10 }
         });
 
         // =====================================================
@@ -1362,9 +1176,7 @@ const KSEBInvoices = () => {
 
         filteredData.forEach((row) => {
             const invoiceNo = getInvoiceNo(row);
-            const items = Array.isArray(row.items)
-                ? row.items
-                : [];
+            const items = Array.isArray(row.items) ? row.items : [];
 
             if (!items.length) {
                 return;
@@ -1375,61 +1187,33 @@ const KSEBInvoices = () => {
             doc.setFontSize(13);
             doc.setFont("helvetica", "bold");
 
-            doc.text(
-                `Invoice Details - ${invoiceNo}`,
-                12,
-                14
-            );
+            doc.text(`Invoice Details - ${invoiceNo}`, 12, 14);
 
             doc.setFontSize(9);
             doc.setFont("helvetica", "normal");
 
-            doc.text(
-                `Date: ${formatDate(
-                    getInvoiceDate(row)
-                )}`,
-                12,
-                21
-            );
+            doc.text(`Date: ${formatDate(getInvoiceDate(row))}`, 12, 21);
+
+            doc.text(`Party: ${getPartyName(row)}`, 12, 27);
 
             doc.text(
-                `Party: ${getPartyName(row)}`,
-                12,
-                27
-            );
-
-            doc.text(
-                `Invoice Amount: Rs. ${formatAmount(
-                    row.invoice_amount
-                )}`,
+                `Invoice Amount: Rs. ${formatAmount(row.invoice_amount)}`,
                 pageWidth - 80,
                 21
             );
 
-            const itemRows = items.map(
-                (item, itemIndex) => [
-                    itemIndex + 1,
-                    cleanExportValue(
-                        item.item_name
-                    ),
-                    cleanExportValue(
-                        item.item_alias
-                    ),
-                    formatAmount(item.quantity),
-                    formatAmount(item.rate),
-                    formatAmount(item.discount),
-                    formatAmount(item.amount),
-                    cleanExportValue(
-                        item.temp_description
-                    ),
-                    cleanExportValue(
-                        item.description
-                    ),
-                    cleanExportValue(
-                        item.godown
-                    )
-                ]
-            );
+            const itemRows = items.map((item, itemIndex) => [
+                itemIndex + 1,
+                cleanExportValue(item.item_name),
+                cleanExportValue(item.item_alias),
+                formatAmount(item.quantity),
+                formatAmount(item.rate),
+                formatAmount(item.discount),
+                formatAmount(item.amount),
+                cleanExportValue(item.temp_description),
+                cleanExportValue(item.description),
+                cleanExportValue(item.godown)
+            ]);
 
             autoTable(doc, {
                 startY: 33,
@@ -1461,50 +1245,21 @@ const KSEBInvoices = () => {
                     halign: "center"
                 },
                 columnStyles: {
-                    0: {
-                        cellWidth: 7,
-                        halign: "center"
-                    },
-                    1: {
-                        cellWidth: 43
-                    },
-                    2: {
-                        cellWidth: 25
-                    },
-                    3: {
-                        cellWidth: 15,
-                        halign: "right"
-                    },
-                    4: {
-                        cellWidth: 20,
-                        halign: "right"
-                    },
-                    5: {
-                        cellWidth: 20,
-                        halign: "right"
-                    },
-                    6: {
-                        cellWidth: 23,
-                        halign: "right"
-                    },
-                    7: {
-                        cellWidth: 35
-                    },
-                    8: {
-                        cellWidth: 50
-                    },
-                    9: {
-                        cellWidth: 22
-                    }
+                    0: { cellWidth: 7, halign: "center" },
+                    1: { cellWidth: 43 },
+                    2: { cellWidth: 25 },
+                    3: { cellWidth: 15, halign: "right" },
+                    4: { cellWidth: 20, halign: "right" },
+                    5: { cellWidth: 20, halign: "right" },
+                    6: { cellWidth: 23, halign: "right" },
+                    7: { cellWidth: 35 },
+                    8: { cellWidth: 50 },
+                    9: { cellWidth: 22 }
                 },
-                margin: {
-                    left: 8,
-                    right: 8
-                }
+                margin: { left: 8, right: 8 }
             });
 
-            let detailsY =
-                (doc.lastAutoTable?.finalY || 33) + 8;
+            let detailsY = (doc.lastAutoTable?.finalY || 33) + 8;
 
             // Prevent details from being pushed outside page
             if (detailsY > pageHeight - 35) {
@@ -1516,9 +1271,7 @@ const KSEBInvoices = () => {
             doc.setFont("helvetica", "bold");
 
             doc.text(
-                `Item Total: Rs. ${formatAmount(
-                    getItemTotal(items)
-                )}`,
+                `Item Total: Rs. ${formatAmount(getItemTotal(items))}`,
                 pageWidth - 70,
                 detailsY
             );
@@ -1529,59 +1282,15 @@ const KSEBInvoices = () => {
 
             const details = [];
 
-            if (row.mailing_name) {
-                details.push(
-                    `Mailing Name: ${row.mailing_name}`
-                );
-            }
-
-            if (row.mailing_address) {
-                details.push(
-                    `Address: ${row.mailing_address}`
-                );
-            }
-
-            if (row.mobile) {
-                details.push(
-                    `Mobile: ${row.mobile}`
-                );
-            }
-
-            if (row.order_no) {
-                details.push(
-                    `PO Number: ${row.order_no}`
-                );
-            }
-
-            if (row.reference) {
-                details.push(
-                    `Reference: ${row.reference}`
-                );
-            }
-
-            if (row.sales_ledger) {
-                details.push(
-                    `Sales Ledger: ${row.sales_ledger}`
-                );
-            }
-
-            if (row.godown) {
-                details.push(
-                    `Godown: ${row.godown}`
-                );
-            }
-
-            if (row.enquiry_no) {
-                details.push(
-                    `Enquiry No: ${row.enquiry_no}`
-                );
-            }
-
-            if (row.narration) {
-                details.push(
-                    `Narration: ${row.narration}`
-                );
-            }
+            if (row.mailing_name) details.push(`Mailing Name: ${row.mailing_name}`);
+            if (row.mailing_address) details.push(`Address: ${row.mailing_address}`);
+            if (row.mobile) details.push(`Mobile: ${row.mobile}`);
+            if (row.order_no) details.push(`PO Number: ${row.order_no}`);
+            if (row.reference) details.push(`Reference: ${row.reference}`);
+            if (row.sales_ledger) details.push(`Sales Ledger: ${row.sales_ledger}`);
+            if (row.godown) details.push(`Godown: ${row.godown}`);
+            if (row.enquiry_no) details.push(`Enquiry No: ${row.enquiry_no}`);
+            if (row.narration) details.push(`Narration: ${row.narration}`);
 
             details.forEach((detail) => {
                 if (detailsY > pageHeight - 10) {
@@ -1589,32 +1298,18 @@ const KSEBInvoices = () => {
                     detailsY = 15;
                 }
 
-                const wrapped =
-                    doc.splitTextToSize(
-                        detail,
-                        pageWidth - 25
-                    );
+                const wrapped = doc.splitTextToSize(detail, pageWidth - 25);
 
-                doc.text(
-                    wrapped,
-                    12,
-                    detailsY
-                );
+                doc.text(wrapped, 12, detailsY);
 
-                detailsY +=
-                    wrapped.length * 4 + 2;
+                detailsY += wrapped.length * 4 + 2;
             });
         });
 
         // Page numbers
-        const totalPages =
-            doc.internal.getNumberOfPages();
+        const totalPages = doc.internal.getNumberOfPages();
 
-        for (
-            let page = 1;
-            page <= totalPages;
-            page++
-        ) {
+        for (let page = 1; page <= totalPages; page++) {
             doc.setPage(page);
 
             doc.setFontSize(7);
@@ -1624,16 +1319,11 @@ const KSEBInvoices = () => {
                 `KSEB Invoices | Page ${page} of ${totalPages}`,
                 pageWidth / 2,
                 pageHeight - 6,
-                {
-                    align: "center"
-                }
+                { align: "center" }
             );
         }
 
-        const fileName =
-            `KSEB_Invoices_${getExportMonthName()}.pdf`;
-
-        doc.save(fileName);
+        doc.save(`KSEB_Invoices_${getExportMonthName()}.pdf`);
 
         setExportOpen(false);
     };
@@ -1653,16 +1343,61 @@ const KSEBInvoices = () => {
 
     const tdStyle = {
         padding:
-            screenWidth < 700
-                ? "5px"
-                : screenWidth < 1100
-                    ? "6px"
-                    : "8px",
+            screenWidth < 700 ? "5px" : screenWidth < 1100 ? "6px" : "8px",
         border: "1px solid #ddd",
         verticalAlign: "middle",
         overflow: "hidden",
         overflowWrap: "anywhere"
     };
+
+    const selectStyle = {
+        height: "36px",
+        padding: "0 10px",
+        border: "1px solid #ccc",
+        borderRadius: "6px",
+        fontSize: "13px"
+    };
+
+    const activeSelectStyle = (active) => ({
+        ...selectStyle,
+        border: active ? "1px solid #b35c00" : "1px solid #ccc",
+        fontWeight: active ? "700" : "400"
+    });
+
+    const chipStyle = (background, color) => ({
+        padding: "5px 10px",
+        border: "none",
+        borderRadius: "5px",
+        background,
+        fontSize: "12px",
+        fontWeight: "700",
+        color
+    });
+
+    const expandButtonStyle = (enabled) => ({
+        width: "18px",
+        minWidth: "18px",
+        height: "18px",
+        padding: 0,
+        border: "none",
+        background: "transparent",
+        color: enabled ? "#05693a" : "#aaa",
+        cursor: enabled ? "pointer" : "default",
+        fontSize: "11px",
+        fontWeight: "700"
+    });
+
+    const viewButtonStyle = (active) => ({
+        height: "30px",
+        padding: "0 13px",
+        border: "none",
+        borderRadius: "6px",
+        background: active ? "#05693a" : "transparent",
+        color: active ? "#fff" : "#333",
+        fontSize: "12px",
+        fontWeight: "700",
+        cursor: "pointer"
+    });
 
     const renderBanner = () => <Banner />;
 
@@ -1680,16 +1415,12 @@ const KSEBInvoices = () => {
         const oldestFirst = [...documents].reverse();
 
         const lists = {
-            po_documents: oldestFirst.filter(
-                (doc) => doc.doc_type === "PO"
-            ),
+            po_documents: oldestFirst.filter((doc) => doc.doc_type === "PO"),
             invoice_documents: oldestFirst.filter(
                 (doc) => doc.doc_type === "INVOICE"
             ),
             other_documents: oldestFirst.filter(
-                (doc) =>
-                    doc.doc_type !== "PO" &&
-                    doc.doc_type !== "INVOICE"
+                (doc) => doc.doc_type !== "PO" && doc.doc_type !== "INVOICE"
             )
         };
 
@@ -1732,19 +1463,18 @@ const KSEBInvoices = () => {
         const list = [...poDocs, ...invoiceDocs, ...otherDocs];
 
         // Upload opens on the first missing type (PO, then Invoice).
-        const uploadType = poDocs.length === 0
-            ? "PO"
-            : invoiceDocs.length === 0
-                ? "INVOICE"
-                : "DD";
+        const uploadType =
+            poDocs.length === 0
+                ? "PO"
+                : invoiceDocs.length === 0
+                    ? "INVOICE"
+                    : "DD";
 
         const typeTag = (doc) => {
             if (doc.doc_type === "PO") return "PO";
             if (doc.doc_type === "INVOICE") return "INV";
 
-            return String(doc.doc_type || "DOC")
-                .replace(/_/g, " ")
-                .slice(0, 6);
+            return String(doc.doc_type || "DOC").replace(/_/g, " ").slice(0, 6);
         };
 
         return (
@@ -1757,9 +1487,7 @@ const KSEBInvoices = () => {
                 }}
             >
                 {list.map((doc) => {
-                    const isPdf = String(doc.mime_type || "").includes(
-                        "pdf"
-                    );
+                    const isPdf = String(doc.mime_type || "").includes("pdf");
 
                     return (
                         <button
@@ -1813,12 +1541,8 @@ const KSEBInvoices = () => {
                                     padding: "0 3px",
                                     borderRadius: "3px",
                                     fontSize: "8px",
-                                    background: isPdf
-                                        ? "#fdecec"
-                                        : "#e8f1fb",
-                                    color: isPdf
-                                        ? "#b42318"
-                                        : "#1d5fa8"
+                                    background: isPdf ? "#fdecec" : "#e8f1fb",
+                                    color: isPdf ? "#b42318" : "#1d5fa8"
                                 }}
                             >
                                 {isPdf ? "PDF" : "IMG"}
@@ -2064,11 +1788,9 @@ const KSEBInvoices = () => {
 
     const renderTrackingCell = (row, invoiceNo) => {
         const tracking = getTracking(invoiceNo);
-        const totalSteps =
-            tracking?.total_steps || trackingSteps.length || 0;
+        const totalSteps = tracking?.total_steps || trackingSteps.length || 0;
         const doneSteps = tracking?.done_steps || 1;
-        const isPaid =
-            tracking?.current_step === "PAYMENT_COMPLETED";
+        const isPaid = tracking?.current_step === "PAYMENT_COMPLETED";
         // Every invoice is a generated bill, so "Bill Generated"
         // is the first step even before anything else is marked.
         const label =
@@ -2091,25 +1813,32 @@ const KSEBInvoices = () => {
         const canExpand = isPaid || bankAmount > 0;
         const isExpanded = expandedPayment === invoiceNo;
 
-        const bankTitle = bankAmount > 0
-            ? [
-                `Invoice: ₹ ${formatAmount(invoiceAmount)}`,
-                `Credited to bank: ₹ ${formatAmount(bankAmount)}`,
-                bankAccounts.length
-                    ? `Bank: ${bankAccounts.join(", ")}`
-                    : "",
-                deductions > 0
-                    ? `Deductions (SD / TDS): ₹ ${formatAmount(deductions)}`
-                    : "",
-                isPartPaid
-                    ? `Balance: ₹ ${formatAmount(
-                        Math.max(invoiceAmount - received, 0)
-                    )}`
-                    : ""
-            ]
-                .filter(Boolean)
-                .join("\n")
-            : "";
+        // Invoice days: days since the invoice date out of the credit
+        // period ("12 / 45 days"). Not shown once the payment is done.
+        const age = isPaid ? null : getInvoiceDaysInfo(row);
+        // Credit period reached / crossed: the day count turns red.
+        const ageReached = Boolean(age && age.days >= age.limit);
+
+        const bankTitle =
+            bankAmount > 0
+                ? [
+                    `Invoice: ₹ ${formatAmount(invoiceAmount)}`,
+                    `Credited to bank: ₹ ${formatAmount(bankAmount)}`,
+                    bankAccounts.length
+                        ? `Bank: ${bankAccounts.join(", ")}`
+                        : "",
+                    deductions > 0
+                        ? `Deductions (SD / TDS): ₹ ${formatAmount(deductions)}`
+                        : "",
+                    isPartPaid
+                        ? `Balance: ₹ ${formatAmount(
+                            Math.max(invoiceAmount - received, 0)
+                        )}`
+                        : ""
+                ]
+                    .filter(Boolean)
+                    .join("\n")
+                : "";
 
         return (
             <div
@@ -2134,9 +1863,7 @@ const KSEBInvoices = () => {
                     }
                     role={canExpand ? "button" : undefined}
                     onClick={
-                        canExpand
-                            ? () => togglePayment(invoiceNo)
-                            : undefined
+                        canExpand ? () => togglePayment(invoiceNo) : undefined
                     }
                     style={{
                         cursor: canExpand ? "pointer" : "default",
@@ -2164,6 +1891,33 @@ const KSEBInvoices = () => {
                     {canExpand && (isExpanded ? " ▲" : " ▼")}
                 </span>
 
+                {/* INVOICE DAYS: "12 / 45 days" - the day count turns
+                    red once the credit period is reached ("50 / 45"). */}
+                {age && (
+                    <div
+                        title={[
+                            `Invoice date ${formatDate(getInvoiceDate(row))}`,
+                            `Payment due ${formatDate(age.dueDate)} (${age.limit} days credit)`,
+                            ageReached
+                                ? `Overdue by ${age.days - age.limit} days`
+                                : `${age.limit - age.days} days left`
+                        ].join("\n")}
+                        style={{
+                            width: "100%",
+                            textAlign: "center",
+                            lineHeight: 1.35,
+                            fontSize: "10px",
+                            fontWeight: "700",
+                            color: "#05693a"
+                        }}
+                    >
+                        <span style={{ color: ageReached ? "#d92d20" : "#05693a" }}>
+                            {age.days}
+                        </span>{" "}
+                        / {age.limit} days
+                    </div>
+                )}
+
                 <button
                     type="button"
                     onClick={() => openTracking(row, "PO")}
@@ -2183,6 +1937,234 @@ const KSEBInvoices = () => {
             </div>
         );
     };
+
+    // Expanded item details under an invoice row.
+    const renderInvoiceDetails = (row, invoiceNo, items) => (
+        <div
+            style={{
+                border: "1px solid #cbd8d0",
+                borderRadius: "6px",
+                overflow: "hidden"
+            }}
+        >
+            <div
+                style={{
+                    padding: "10px 12px",
+                    background: "#eef6f1",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: "10px",
+                    flexWrap: "wrap"
+                }}
+            >
+                <div>
+                    <strong style={{ color: "#05693a" }}>Invoice Details</strong>
+
+                    <div
+                        style={{
+                            marginTop: "4px",
+                            fontSize: "11px",
+                            color: "#444"
+                        }}
+                    >
+                        {invoiceNo} • {formatDate(getInvoiceDate(row))}
+                    </div>
+                </div>
+
+                <div style={{ fontWeight: "800", color: "#198754" }}>
+                    Total: ₹ {formatAmount(row.invoice_amount)}
+                </div>
+            </div>
+
+            <div style={{ padding: "10px", overflowX: "auto" }}>
+                <table className="kseb-item-table">
+                    <thead>
+                        <tr>
+                            <th style={{ width: "45px" }}>#</th>
+                            <th>Item</th>
+                            <th style={{ width: "90px" }}>Qty</th>
+                            <th style={{ width: "110px" }}>Rate</th>
+                            <th style={{ width: "100px" }}>Discount</th>
+                            <th style={{ width: "130px" }}>Amount</th>
+                            <th>Description</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {items.map((item, itemIndex) => (
+                            <tr key={`${invoiceNo}-item-${itemIndex}`}>
+                                <td style={{ textAlign: "center" }}>
+                                    {itemIndex + 1}
+                                </td>
+
+                                <td style={{ fontWeight: "700", minWidth: "200px" }}>
+                                    {item.item_name}
+
+                                    {item.item_alias && (
+                                        <div
+                                            style={{
+                                                marginTop: "3px",
+                                                fontSize: "10px",
+                                                color: "#777"
+                                            }}
+                                        >
+                                            Alias: {item.item_alias}
+                                        </div>
+                                    )}
+                                </td>
+
+                                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                                    {formatAmount(item.quantity)}
+                                </td>
+
+                                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                                    ₹ {formatAmount(item.rate)}
+                                </td>
+
+                                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                                    {formatAmount(item.discount)}
+                                </td>
+
+                                <td
+                                    style={{
+                                        textAlign: "right",
+                                        fontWeight: "700",
+                                        whiteSpace: "nowrap"
+                                    }}
+                                >
+                                    ₹ {formatAmount(item.amount)}
+                                </td>
+
+                                <td
+                                    style={{
+                                        minWidth: "220px",
+                                        whiteSpace: "pre-wrap",
+                                        wordBreak: "break-word"
+                                    }}
+                                >
+                                    {item.temp_description && (
+                                        <div style={{ marginBottom: "4px" }}>
+                                            <strong>Note:</strong>{" "}
+                                            {item.temp_description}
+                                        </div>
+                                    )}
+
+                                    {item.description && (
+                                        <div>{item.description}</div>
+                                    )}
+
+                                    {item.godown && (
+                                        <div
+                                            style={{
+                                                marginTop: "4px",
+                                                fontSize: "10px",
+                                                color: "#666"
+                                            }}
+                                        >
+                                            Godown: {item.godown}
+                                        </div>
+                                    )}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+
+                    <tfoot>
+                        <tr>
+                            <td
+                                colSpan={5}
+                                style={{
+                                    textAlign: "right",
+                                    fontWeight: "800",
+                                    background: "#f5f8f6"
+                                }}
+                            >
+                                Item Total
+                            </td>
+
+                            <td
+                                style={{
+                                    textAlign: "right",
+                                    fontWeight: "800",
+                                    background: "#f5f8f6",
+                                    whiteSpace: "nowrap"
+                                }}
+                            >
+                                ₹ {formatAmount(getItemTotal(items))}
+                            </td>
+
+                            <td style={{ background: "#f5f8f6" }} />
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+
+            <div
+                style={{
+                    padding: "10px 12px",
+                    borderTop: "1px solid #ddd",
+                    background: "#fff",
+                    display: "grid",
+                    gridTemplateColumns: screenWidth < 800 ? "1fr" : "1fr 1fr",
+                    gap: "8px 20px",
+                    fontSize: "11px"
+                }}
+            >
+                {row.mailing_name && (
+                    <div>
+                        <strong>Mailing Name:</strong> {row.mailing_name}
+                    </div>
+                )}
+
+                {row.mailing_address && (
+                    <div>
+                        <strong>Address:</strong> {row.mailing_address}
+                    </div>
+                )}
+
+                {row.order_no && (
+                    <div>
+                        <strong>PO Number:</strong> {row.order_no}
+                    </div>
+                )}
+
+                {row.reference && (
+                    <div>
+                        <strong>Reference:</strong> {row.reference}
+                    </div>
+                )}
+
+                {row.sales_ledger && (
+                    <div>
+                        <strong>Sales Ledger:</strong> {row.sales_ledger}
+                    </div>
+                )}
+
+                {row.godown && (
+                    <div>
+                        <strong>Godown:</strong> {row.godown}
+                    </div>
+                )}
+
+                {row.enquiry_no && (
+                    <div>
+                        <strong>Enquiry No:</strong> {row.enquiry_no}
+                    </div>
+                )}
+
+                {row.narration && (
+                    <div
+                        style={{
+                            gridColumn: screenWidth < 800 ? "auto" : "1 / -1"
+                        }}
+                    >
+                        <strong>Narration:</strong> {row.narration}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
 
     return (
         <>
@@ -2304,10 +2286,7 @@ const KSEBInvoices = () => {
 
             <div
                 style={{
-                    padding:
-                        screenWidth < 700
-                            ? "10px"
-                            : "20px",
+                    padding: screenWidth < 700 ? "10px" : "20px",
                     boxSizing: "border-box",
                     width: "100%"
                 }}
@@ -2318,45 +2297,28 @@ const KSEBInvoices = () => {
                         top: "65px",
                         zIndex: 100,
                         background: "#fff",
-                        padding:
-                            screenWidth < 700
-                                ? "8px 0"
-                                : "10px 0",
-                        borderBottom:
-                            "1px solid #ddd"
+                        padding: screenWidth < 700 ? "8px 0" : "10px 0",
+                        borderBottom: "1px solid #ddd"
                     }}
                 >
                     <div
                         style={{
                             display: "flex",
                             alignItems: "center",
-                            justifyContent:
-                                "space-between",
+                            justifyContent: "space-between",
                             gap: "12px",
-                            flexWrap:
-                                screenWidth < 900
-                                    ? "wrap"
-                                    : "nowrap"
+                            flexWrap: screenWidth < 900 ? "wrap" : "nowrap"
                         }}
                     >
                         <h2
                             style={{
                                 margin: 0,
                                 color: "#05693a",
-                                fontSize:
-                                    screenWidth < 700
-                                        ? "20px"
-                                        : "25px",
+                                fontSize: screenWidth < 700 ? "20px" : "25px",
                                 fontWeight: "700",
                                 flex: 1,
-                                textAlign:
-                                    screenWidth < 900
-                                        ? "left"
-                                        : "center",
-                                order:
-                                    screenWidth < 900
-                                        ? 1
-                                        : 2
+                                textAlign: screenWidth < 900 ? "left" : "center",
+                                order: screenWidth < 900 ? 1 : 2
                             }}
                         >
                             KSEB Invoices
@@ -2365,106 +2327,36 @@ const KSEBInvoices = () => {
                         <div
                             style={{
                                 display: "flex",
-                                alignItems:
-                                    "center",
+                                alignItems: "center",
                                 gap: "8px",
-                                order:
-                                    screenWidth < 900
-                                        ? 2
-                                        : 1,
-                                marginLeft:
-                                    screenWidth < 900
-                                        ? 0
-                                        : "auto"
+                                order: screenWidth < 900 ? 2 : 1,
+                                marginLeft: screenWidth < 900 ? 0 : "auto"
                             }}
                         >
                             {/* PARTY / DATE SWITCH */}
                             <div
                                 style={{
-                                    display:
-                                        "inline-flex",
-                                    alignItems:
-                                        "center",
+                                    display: "inline-flex",
+                                    alignItems: "center",
                                     padding: "3px",
-                                    background:
-                                        "#eef3f0",
-                                    border:
-                                        "1px solid #c8d8cf",
-                                    borderRadius:
-                                        "8px",
+                                    background: "#eef3f0",
+                                    border: "1px solid #c8d8cf",
+                                    borderRadius: "8px",
                                     gap: "3px"
                                 }}
                             >
                                 <button
                                     type="button"
-                                    onClick={() =>
-                                        setViewMode(
-                                            "party"
-                                        )
-                                    }
-                                    style={{
-                                        height:
-                                            "30px",
-                                        padding:
-                                            "0 13px",
-                                        border:
-                                            "none",
-                                        borderRadius:
-                                            "6px",
-                                        background:
-                                            viewMode ===
-                                            "party"
-                                                ? "#05693a"
-                                                : "transparent",
-                                        color:
-                                            viewMode ===
-                                            "party"
-                                                ? "#fff"
-                                                : "#333",
-                                        fontSize:
-                                            "12px",
-                                        fontWeight:
-                                            "700",
-                                        cursor:
-                                            "pointer"
-                                    }}
+                                    onClick={() => setViewMode("party")}
+                                    style={viewButtonStyle(viewMode === "party")}
                                 >
                                     Party Wise
                                 </button>
 
                                 <button
                                     type="button"
-                                    onClick={() =>
-                                        setViewMode(
-                                            "date"
-                                        )
-                                    }
-                                    style={{
-                                        height:
-                                            "30px",
-                                        padding:
-                                            "0 13px",
-                                        border:
-                                            "none",
-                                        borderRadius:
-                                            "6px",
-                                        background:
-                                            viewMode ===
-                                            "date"
-                                                ? "#05693a"
-                                                : "transparent",
-                                        color:
-                                            viewMode ===
-                                            "date"
-                                                ? "#fff"
-                                                : "#333",
-                                        fontSize:
-                                            "12px",
-                                        fontWeight:
-                                            "700",
-                                        cursor:
-                                            "pointer"
-                                    }}
+                                    onClick={() => setViewMode("date")}
+                                    style={viewButtonStyle(viewMode === "date")}
                                 >
                                     Date Wise
                                 </button>
@@ -2476,43 +2368,21 @@ const KSEBInvoices = () => {
                                     type="button"
                                     className="kseb-export-button"
                                     onClick={() =>
-                                        setExportOpen(
-                                            (previous) =>
-                                                !previous
-                                        )
+                                        setExportOpen((previous) => !previous)
                                     }
                                 >
                                     <span>⇩</span>
-                                    <span>
-                                        Export
-                                    </span>
-                                    <span
-                                        style={{
-                                            fontSize:
-                                                "10px"
-                                        }}
-                                    >
-                                        ▼
-                                    </span>
+                                    <span>Export</span>
+                                    <span style={{ fontSize: "10px" }}>▼</span>
                                 </button>
 
                                 {exportOpen && (
                                     <div className="kseb-export-menu">
-                                        <button
-                                            type="button"
-                                            onClick={
-                                                exportToExcel
-                                            }
-                                        >
+                                        <button type="button" onClick={exportToExcel}>
                                             📊 Export to Excel
                                         </button>
 
-                                        <button
-                                            type="button"
-                                            onClick={
-                                                exportToPDF
-                                            }
-                                        >
+                                        <button type="button" onClick={exportToPDF}>
                                             📄 Export to PDF
                                         </button>
                                     </div>
@@ -2525,8 +2395,7 @@ const KSEBInvoices = () => {
                     <div
                         style={{
                             display: "flex",
-                            alignItems:
-                                "center",
+                            alignItems: "center",
                             gap: "8px",
                             flexWrap: "wrap",
                             marginTop: "10px"
@@ -2536,259 +2405,100 @@ const KSEBInvoices = () => {
                             type="text"
                             placeholder="Search Invoice / Party / Item / Order / Mobile..."
                             value={searchTerm}
-                            onChange={(e) =>
-                                setSearchTerm(
-                                    e.target.value
-                                )
-                            }
+                            onChange={(e) => setSearchTerm(e.target.value)}
                             style={{
-                                width:
-                                    screenWidth < 700
-                                        ? "100%"
-                                        : "340px",
+                                width: screenWidth < 700 ? "100%" : "340px",
                                 height: "36px",
-                                padding:
-                                    "7px 10px",
-                                border:
-                                    "1px solid #ccc",
-                                borderRadius:
-                                    "6px",
-                                fontSize:
-                                    "13px",
-                                boxSizing:
-                                    "border-box"
+                                padding: "7px 10px",
+                                border: "1px solid #ccc",
+                                borderRadius: "6px",
+                                fontSize: "13px",
+                                boxSizing: "border-box"
                             }}
                         />
 
                         <select
-                            value={
-                                selectedMonth
-                            }
-                            onChange={(e) =>
-                                setSelectedMonth(
-                                    e.target.value
-                                )
-                            }
-                            style={{
-                                height: "36px",
-                                padding:
-                                    "0 10px",
-                                border:
-                                    "1px solid #ccc",
-                                borderRadius:
-                                    "6px",
-                                fontSize:
-                                    "13px"
-                            }}
+                            value={selectedMonth}
+                            onChange={(e) => setSelectedMonth(e.target.value)}
+                            style={selectStyle}
                         >
-                            <option value="all">
-                                All Months
-                            </option>
-                            <option value="4">
-                                April
-                            </option>
-                            <option value="5">
-                                May
-                            </option>
-                            <option value="6">
-                                June
-                            </option>
-                            <option value="7">
-                                July
-                            </option>
-                            <option value="8">
-                                August
-                            </option>
-                            <option value="9">
-                                September
-                            </option>
-                            <option value="10">
-                                October
-                            </option>
-                            <option value="11">
-                                November
-                            </option>
-                            <option value="12">
-                                December
-                            </option>
-                            <option value="1">
-                                January
-                            </option>
-                            <option value="2">
-                                February
-                            </option>
-                            <option value="3">
-                                March
-                            </option>
+                            <option value="all">All Months</option>
+                            <option value="4">April</option>
+                            <option value="5">May</option>
+                            <option value="6">June</option>
+                            <option value="7">July</option>
+                            <option value="8">August</option>
+                            <option value="9">September</option>
+                            <option value="10">October</option>
+                            <option value="11">November</option>
+                            <option value="12">December</option>
+                            <option value="1">January</option>
+                            <option value="2">February</option>
+                            <option value="3">March</option>
                         </select>
 
                         <select
                             value={sortOrder}
-                            onChange={(e) =>
-                                setSortOrder(
-                                    e.target.value
-                                )
-                            }
-                            style={{
-                                height: "36px",
-                                padding:
-                                    "0 10px",
-                                border:
-                                    "1px solid #ccc",
-                                borderRadius:
-                                    "6px",
-                                fontSize:
-                                    "13px"
-                            }}
+                            onChange={(e) => setSortOrder(e.target.value)}
+                            style={selectStyle}
                         >
-                            <option value="newest">
-                                New → Old
-                            </option>
-                            <option value="oldest">
-                                Old → New
-                            </option>
+                            <option value="newest">New → Old</option>
+                            <option value="oldest">Old → New</option>
                         </select>
 
                         <select
                             value={amountSort}
-                            onChange={(e) =>
-                                setAmountSort(
-                                    e.target.value
-                                )
-                            }
-                            style={{
-                                height: "36px",
-                                padding:
-                                    "0 10px",
-                                border:
-                                    "1px solid #ccc",
-                                borderRadius:
-                                    "6px",
-                                fontSize:
-                                    "13px"
-                            }}
+                            onChange={(e) => setAmountSort(e.target.value)}
+                            style={selectStyle}
                         >
-                            <option value="default">
-                                Invoice Amount
-                            </option>
-                            <option value="highest">
-                                Highest → Lowest
-                            </option>
-                            <option value="lowest">
-                                Lowest → Highest
-                            </option>
+                            <option value="default">Invoice Amount</option>
+                            <option value="highest">Highest → Lowest</option>
+                            <option value="lowest">Lowest → Highest</option>
                         </select>
 
                         <select
                             value={paymentFilter}
-                            onChange={(e) =>
-                                setPaymentFilter(
-                                    e.target.value
-                                )
-                            }
-                            style={{
-                                height: "36px",
-                                padding:
-                                    "0 10px",
-                                border:
-                                    paymentFilter !== "all"
-                                        ? "1px solid #b35c00"
-                                        : "1px solid #ccc",
-                                borderRadius:
-                                    "6px",
-                                fontSize:
-                                    "13px",
-                                fontWeight:
-                                    paymentFilter !== "all"
-                                        ? "700"
-                                        : "400"
-                            }}
+                            onChange={(e) => setPaymentFilter(e.target.value)}
+                            style={activeSelectStyle(paymentFilter !== "all")}
                         >
-                            <option value="all">
-                                All Payments
-                            </option>
-                            <option value="not_paid">
-                                Not Paid
-                            </option>
-                            <option value="sanctioned">
-                                Payment Sanctioned
-                            </option>
+                            <option value="all">All Payments</option>
+                            <option value="not_paid">Not Paid</option>
+                            <option value="sanctioned">Payment Sanctioned</option>
                             <option value="sd_overdue">
                                 Security Deposit Overdue
                             </option>
-                            <option value="paid">
-                                Paid
-                            </option>
+                            <option value="paid">Paid</option>
                         </select>
 
                         <select
                             value={documentFilter}
-                            onChange={(e) =>
-                                setDocumentFilter(
-                                    e.target.value
-                                )
-                            }
-                            style={{
-                                height: "36px",
-                                padding:
-                                    "0 10px",
-                                border:
-                                    documentFilter !== "all"
-                                        ? "1px solid #b35c00"
-                                        : "1px solid #ccc",
-                                borderRadius:
-                                    "6px",
-                                fontSize:
-                                    "13px",
-                                fontWeight:
-                                    documentFilter !== "all"
-                                        ? "700"
-                                        : "400"
-                            }}
+                            onChange={(e) => setDocumentFilter(e.target.value)}
+                            style={activeSelectStyle(documentFilter !== "all")}
                         >
-                            <option value="all">
-                                All Documents
-                            </option>
+                            <option value="all">All Documents</option>
                             <option value="missing_any">
                                 PO or Invoice Not Attached
                             </option>
-                            <option value="missing_po">
-                                PO Not Attached
-                            </option>
+                            <option value="missing_po">PO Not Attached</option>
                             <option value="missing_invoice">
                                 Invoice Not Attached
                             </option>
-                            <option value="missing_both">
-                                Both Not Attached
-                            </option>
-                            <option value="attached">
-                                PO + Invoice Attached
-                            </option>
-                            <option value="same_po">
-                                Same PO Number
-                            </option>
+                            <option value="missing_both">Both Not Attached</option>
+                            <option value="attached">PO + Invoice Attached</option>
+                            <option value="same_po">Same PO Number</option>
                         </select>
 
                         <button
-                            onClick={
-                                clearFilters
-                            }
+                            onClick={clearFilters}
                             style={{
                                 height: "36px",
-                                padding:
-                                    "0 12px",
-                                border:
-                                    "1px solid #ccc",
-                                background:
-                                    "#f8f9fa",
-                                borderRadius:
-                                    "6px",
-                                cursor:
-                                    "pointer",
-                                fontSize:
-                                    "13px",
-                                fontWeight:
-                                    "600"
+                                padding: "0 12px",
+                                border: "1px solid #ccc",
+                                background: "#f8f9fa",
+                                borderRadius: "6px",
+                                cursor: "pointer",
+                                fontSize: "13px",
+                                fontWeight: "600"
                             }}
                         >
                             Clear
@@ -2799,82 +2509,28 @@ const KSEBInvoices = () => {
                     <div
                         style={{
                             display: "flex",
-                            alignItems:
-                                "center",
+                            alignItems: "center",
                             gap: "8px",
                             flexWrap: "wrap",
                             marginTop: "10px"
                         }}
                     >
-                        <div
-                            style={{
-                                padding:
-                                    "5px 10px",
-                                borderRadius:
-                                    "5px",
-                                background:
-                                    "#eef3f0",
-                                fontSize:
-                                    "12px",
-                                fontWeight:
-                                    "700",
-                                color:
-                                    "#05693a"
-                            }}
-                        >
-                            Total Invoices:{" "}
-                            {
-                                totals.invoiceCount
-                            }
+                        <div style={chipStyle("#eef3f0", "#05693a")}>
+                            Total Invoices: {totals.invoiceCount}
                         </div>
 
-                        <div
-                            style={{
-                                padding:
-                                    "5px 10px",
-                                borderRadius:
-                                    "5px",
-                                background:
-                                    "#edf8f1",
-                                fontSize:
-                                    "12px",
-                                fontWeight:
-                                    "700",
-                                color:
-                                    "#198754"
-                            }}
-                        >
-                            Invoice Value: ₹{" "}
-                            {formatAmount(
-                                totals.invoiceAmount
-                            )}
+                        <div style={chipStyle("#edf8f1", "#198754")}>
+                            Invoice Value: ₹ {formatAmount(totals.invoiceAmount)}
                         </div>
 
                         {totals.missingDocsCount > 0 && (
                             <button
                                 type="button"
                                 title="Show only invoices without a PO or Invoice document"
-                                onClick={() =>
-                                    setDocumentFilter(
-                                        "missing_any"
-                                    )
-                                }
+                                onClick={() => setDocumentFilter("missing_any")}
                                 style={{
-                                    padding:
-                                        "5px 10px",
-                                    border: "none",
-                                    borderRadius:
-                                        "5px",
-                                    background:
-                                        "#fff4e5",
-                                    fontSize:
-                                        "12px",
-                                    fontWeight:
-                                        "700",
-                                    color:
-                                        "#b35c00",
-                                    cursor:
-                                        "pointer"
+                                    ...chipStyle("#fff4e5", "#b35c00"),
+                                    cursor: "pointer"
                                 }}
                             >
                                 PO / Invoice Not Attached:{" "}
@@ -2886,35 +2542,14 @@ const KSEBInvoices = () => {
                             <button
                                 type="button"
                                 title="Show only invoices not fully paid"
-                                onClick={() =>
-                                    setPaymentFilter(
-                                        "not_paid"
-                                    )
-                                }
+                                onClick={() => setPaymentFilter("not_paid")}
                                 style={{
-                                    padding:
-                                        "5px 10px",
-                                    border: "none",
-                                    borderRadius:
-                                        "5px",
-                                    background:
-                                        "#fdecec",
-                                    fontSize:
-                                        "12px",
-                                    fontWeight:
-                                        "700",
-                                    color:
-                                        "#b42318",
-                                    cursor:
-                                        "pointer"
+                                    ...chipStyle("#fdecec", "#b42318"),
+                                    cursor: "pointer"
                                 }}
                             >
-                                Not Paid:{" "}
-                                {totals.notPaidCount}
-                                {" "}· Balance: ₹{" "}
-                                {formatAmount(
-                                    totals.balanceAmount
-                                )}
+                                Not Paid: {totals.notPaidCount} · Balance: ₹{" "}
+                                {formatAmount(totals.balanceAmount)}
                             </button>
                         )}
 
@@ -2922,34 +2557,14 @@ const KSEBInvoices = () => {
                             <button
                                 type="button"
                                 title={`Security Deposit not refunded ${sdRefundDays} days after the receipt`}
-                                onClick={() =>
-                                    setPaymentFilter(
-                                        "sd_overdue"
-                                    )
-                                }
+                                onClick={() => setPaymentFilter("sd_overdue")}
                                 style={{
-                                    padding:
-                                        "5px 10px",
-                                    border: "none",
-                                    borderRadius:
-                                        "5px",
-                                    background:
-                                        "#b42318",
-                                    fontSize:
-                                        "12px",
-                                    fontWeight:
-                                        "700",
-                                    color: "#fff",
-                                    cursor:
-                                        "pointer"
+                                    ...chipStyle("#b42318", "#fff"),
+                                    cursor: "pointer"
                                 }}
                             >
-                                SD Overdue:{" "}
-                                {totals.sdOverdueCount}
-                                {" "}· ₹{" "}
-                                {formatAmount(
-                                    totals.sdOverdueAmount
-                                )}
+                                SD Overdue: {totals.sdOverdueCount} · ₹{" "}
+                                {formatAmount(totals.sdOverdueAmount)}
                             </button>
                         )}
 
@@ -2957,60 +2572,20 @@ const KSEBInvoices = () => {
                             <button
                                 type="button"
                                 title="Show only invoices with payment sanctioned but not yet credited to the bank"
-                                onClick={() =>
-                                    setPaymentFilter(
-                                        "sanctioned"
-                                    )
-                                }
+                                onClick={() => setPaymentFilter("sanctioned")}
                                 style={{
-                                    padding:
-                                        "5px 10px",
-                                    border: "none",
-                                    borderRadius:
-                                        "5px",
-                                    background:
-                                        "#e8f1fb",
-                                    fontSize:
-                                        "12px",
-                                    fontWeight:
-                                        "700",
-                                    color:
-                                        "#1d5fa8",
-                                    cursor:
-                                        "pointer"
+                                    ...chipStyle("#e8f1fb", "#1d5fa8"),
+                                    cursor: "pointer"
                                 }}
                             >
-                                Payment Sanctioned:{" "}
-                                {totals.sanctionedCount}
-                                {" "}· ₹{" "}
-                                {formatAmount(
-                                    totals.sanctionedAmount
-                                )}
+                                Payment Sanctioned: {totals.sanctionedCount} · ₹{" "}
+                                {formatAmount(totals.sanctionedAmount)}
                             </button>
                         )}
 
-                        {selectedMonth !==
-                            "all" && (
-                            <div
-                                style={{
-                                    padding:
-                                        "5px 10px",
-                                    borderRadius:
-                                        "5px",
-                                    background:
-                                        "#fff4e5",
-                                    fontSize:
-                                        "12px",
-                                    fontWeight:
-                                        "700",
-                                    color:
-                                        "#b35c00"
-                                }}
-                            >
-                                Export filter:{" "}
-                                {
-                                    getExportMonthName()
-                                }
+                        {selectedMonth !== "all" && (
+                            <div style={chipStyle("#fff4e5", "#b35c00")}>
+                                Export filter: {getExportMonthName()}
                             </div>
                         )}
                     </div>
@@ -3019,1260 +2594,451 @@ const KSEBInvoices = () => {
                 {loading && (
                     <div
                         style={{
-                            padding:
-                                "20px",
-                            textAlign:
-                                "center",
-                            fontWeight:
-                                "600",
-                            color:
-                                "#05693a"
+                            padding: "20px",
+                            textAlign: "center",
+                            fontWeight: "600",
+                            color: "#05693a"
                         }}
                     >
                         Loading KSEB Invoices...
                     </div>
                 )}
 
-                {!loading &&
-                    filteredData.length ===
-                    0 && (
-                        <div
-                            style={{
-                                padding:
-                                    "40px 20px",
-                                textAlign:
-                                    "center",
-                                color: "#777",
-                                fontSize:
-                                    "14px"
-                            }}
-                        >
-                            No KSEB invoices
-                            found.
-                        </div>
-                    )}
+                {!loading && filteredData.length === 0 && (
+                    <div
+                        style={{
+                            padding: "40px 20px",
+                            textAlign: "center",
+                            color: "#777",
+                            fontSize: "14px"
+                        }}
+                    >
+                        No KSEB invoices found.
+                    </div>
+                )}
 
-                {!loading &&
-                    filteredData.length >
-                    0 && (
-                        <div
-                            className="kseb-invoice-table-container"
+                {!loading && filteredData.length > 0 && (
+                    <div
+                        className="kseb-invoice-table-container"
+                        style={{
+                            width: "100%",
+                            overflowX: "auto",
+                            overflowY: "auto",
+                            marginTop: "10px",
+                            height: "calc(100vh - 245px)",
+                            minHeight: "300px",
+                            boxSizing: "border-box",
+                            position: "relative"
+                        }}
+                    >
+                        <table
                             style={{
                                 width: "100%",
-                                overflowX:
-                                    "auto",
-                                overflowY:
-                                    "auto",
-                                marginTop:
-                                    "10px",
-                                height:
-                                    "calc(100vh - 245px)",
-                                minHeight:
-                                    "300px",
-                                boxSizing:
-                                    "border-box",
-                                position:
-                                    "relative"
+                                minWidth: "1465px",
+                                tableLayout: "fixed",
+                                borderCollapse: "separate",
+                                borderSpacing: 0,
+                                fontSize:
+                                    screenWidth < 700
+                                        ? "9px"
+                                        : screenWidth < 1100
+                                            ? "10px"
+                                            : "12px"
                             }}
                         >
-                            <table
-                                style={{
-                                    width: "100%",
-                                    minWidth:
-                                        "1465px",
-                                    tableLayout:
-                                        "fixed",
-                                    borderCollapse:
-                                        "separate",
-                                    borderSpacing:
-                                        0,
-                                    fontSize:
-                                        screenWidth <
-                                        700
-                                            ? "9px"
-                                            : screenWidth <
-                                                1100
-                                                ? "10px"
-                                                : "12px"
-                                }}
-                            >
-                                <thead>
-                                    <tr>
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "50px"
-                                            }}
-                                        >
-                                            S.No
-                                        </th>
+                            <thead>
+                                <tr>
+                                    <th style={{ ...thStyle, width: "50px" }}>S.No</th>
+                                    <th style={{ ...thStyle, width: "95px" }}>
+                                        Invoice Date
+                                    </th>
+                                    <th style={{ ...thStyle, width: "180px" }}>
+                                        Invoice No
+                                    </th>
+                                    <th style={{ ...thStyle, width: "250px" }}>
+                                        KSEB Party
+                                    </th>
+                                    <th style={{ ...thStyle, width: "150px" }}>
+                                        PO Number
+                                    </th>
+                                    <th style={{ ...thStyle, width: "150px" }}>
+                                        Invoice Amount
+                                    </th>
+                                    <th style={{ ...thStyle, width: "260px" }}>
+                                        Attachments
+                                    </th>
+                                    <th style={{ ...thStyle, width: "130px" }}>
+                                        Security Deposit
+                                    </th>
+                                    <th style={{ ...thStyle, width: "150px" }}>
+                                        Tracking
+                                    </th>
+                                </tr>
+                            </thead>
 
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "95px"
-                                            }}
-                                        >
-                                            Invoice Date
-                                        </th>
+                            <tbody>
+                                {groupedDisplayData.map((row, index) => {
+                                    const invoiceNo = getInvoiceNo(row);
+                                    const partyName = getPartyName(row);
+                                    const isExpanded = expandedInvoice === invoiceNo;
+                                    const items = Array.isArray(row.items)
+                                        ? row.items
+                                        : [];
+                                    const isPartyExpanded =
+                                        expandedParty === invoiceNo;
+                                    const hasAddress = Boolean(
+                                        row.mailing_name ||
+                                        row.mailing_address ||
+                                        row.mobile
+                                    );
+                                    const samePoInvoices = getSamePoInvoices(row);
+                                    const hasInvoiceDoc = hasInvoiceDocument(row);
+                                    const hasPoDoc = hasPoDocument(row);
 
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "180px"
-                                            }}
-                                        >
-                                            Invoice No
-                                        </th>
-
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "250px"
-                                            }}
-                                        >
-                                            KSEB Party
-                                        </th>
-
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "150px"
-                                            }}
-                                        >
-                                            PO Number
-                                        </th>
-
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "150px"
-                                            }}
-                                        >
-                                            Invoice Amount
-                                        </th>
-
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "260px"
-                                            }}
-                                        >
-                                            Attachments
-                                        </th>
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "130px"
-                                            }}
-                                        >
-                                            Security Deposit
-                                        </th>
-                                        <th
-                                            style={{
-                                                ...thStyle,
-                                                width:
-                                                    "140px"
-                                            }}
-                                        >
-                                            Tracking
-                                        </th>
-                                    </tr>
-                                </thead>
-
-                                <tbody>
-                                    {groupedDisplayData.map(
-                                        (
-                                            row,
-                                            index
-                                        ) => {
-                                            const invoiceNo =
-                                                getInvoiceNo(
-                                                    row
-                                                );
-
-                                            const partyName =
-                                                getPartyName(
-                                                    row
-                                                );
-
-                                            const isExpanded =
-                                                expandedInvoice ===
-                                                invoiceNo;
-
-                                            const items =
-                                                Array.isArray(
-                                                    row.items
-                                                )
-                                                    ? row.items
-                                                    : [];
-
-                                            const isPartyExpanded =
-                                                expandedParty ===
-                                                invoiceNo;
-
-                                            const hasAddress =
-                                                Boolean(
-                                                    row.mailing_name ||
-                                                    row.mailing_address ||
-                                                    row.mobile
-                                                );
-
-                                            return (
-                                                <React.Fragment
-                                                    key={`${invoiceNo}-${index}`}
+                                    return (
+                                        <React.Fragment key={`${invoiceNo}-${index}`}>
+                                            <tr
+                                                style={{
+                                                    background:
+                                                        row.__groupBg || "#fff"
+                                                }}
+                                            >
+                                                <td
+                                                    style={{
+                                                        ...tdStyle,
+                                                        textAlign: "center",
+                                                        fontWeight: "700"
+                                                    }}
                                                 >
-                                                    <tr
+                                                    {index + 1}
+                                                </td>
+
+                                                <td
+                                                    style={{
+                                                        ...tdStyle,
+                                                        textAlign: "center",
+                                                        whiteSpace: "nowrap",
+                                                        fontWeight: "700"
+                                                    }}
+                                                >
+                                                    {formatDate(getInvoiceDate(row))}
+                                                </td>
+
+                                                {/* INVOICE NO (green tag = invoice document attached) */}
+                                                <td
+                                                    style={{
+                                                        ...tdStyle,
+                                                        fontWeight: "700",
+                                                        wordBreak: "break-word"
+                                                    }}
+                                                >
+                                                    <div
                                                         style={{
-                                                            background:
-                                                                row.__groupBg ||
-                                                                "#fff"
+                                                            display: "flex",
+                                                            alignItems: "flex-start",
+                                                            gap: "5px"
                                                         }}
                                                     >
-                                                        <td
-                                                            style={{
-                                                                ...tdStyle,
-                                                                textAlign:
-                                                                    "center",
-                                                                fontWeight:
-                                                                    "700"
-                                                            }}
-                                                        >
-                                                            {index +
-                                                                1}
-                                                        </td>
-
-                                                        <td
-                                                            style={{
-                                                                ...tdStyle,
-                                                                textAlign:
-                                                                    "center",
-                                                                whiteSpace:
-                                                                    "nowrap",
-                                                                fontWeight:
-                                                                    "700"
-                                                            }}
-                                                        >
-                                                            {formatDate(
-                                                                getInvoiceDate(
-                                                                    row
-                                                                )
-                                                            )}
-                                                        </td>
-
-                                                        <td
-                                                            title={
-                                                                hasInvoiceDocument(
-                                                                    row
-                                                                )
-                                                                    ? "Invoice document attached"
-                                                                    : undefined
+                                                        <button
+                                                            type="button"
+                                                            disabled={items.length === 0}
+                                                            onClick={() =>
+                                                                toggleInvoice(invoiceNo)
                                                             }
-                                                            style={{
-                                                                ...tdStyle,
-                                                                fontWeight:
-                                                                    "700",
-                                                                wordBreak:
-                                                                    "break-word",
-                                                                // Teal = invoice document attached
-                                                                ...(hasInvoiceDocument(
-                                                                    row
-                                                                )
-                                                                    ? {
-                                                                        background:
-                                                                            ATTACHED_BG,
-                                                                        boxShadow:
-                                                                            ATTACHED_ACCENT
-                                                                    }
-                                                                    : {})
-                                                            }}
+                                                            style={expandButtonStyle(
+                                                                items.length > 0
+                                                            )}
                                                         >
+                                                            {items.length > 0
+                                                                ? isExpanded
+                                                                    ? "▲"
+                                                                    : "▼"
+                                                                : ""}
+                                                        </button>
+
+                                                        {hasInvoiceDoc ? (
+                                                            <AttachedTag label="Invoice">
+                                                                {invoiceNo}
+                                                            </AttachedTag>
+                                                        ) : (
+                                                            <span>{invoiceNo}</span>
+                                                        )}
+                                                    </div>
+                                                </td>
+
+                                                {/* KSEB PARTY */}
+                                                <td
+                                                    style={{
+                                                        ...tdStyle,
+                                                        fontWeight: "600",
+                                                        wordBreak: "break-word"
+                                                    }}
+                                                >
+                                                    <div
+                                                        style={{
+                                                            display: "flex",
+                                                            alignItems: "flex-start",
+                                                            gap: "5px"
+                                                        }}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            disabled={!hasAddress}
+                                                            onClick={() =>
+                                                                toggleParty(invoiceNo)
+                                                            }
+                                                            style={expandButtonStyle(
+                                                                hasAddress
+                                                            )}
+                                                        >
+                                                            {hasAddress
+                                                                ? isPartyExpanded
+                                                                    ? "▲"
+                                                                    : "▼"
+                                                                : ""}
+                                                        </button>
+
+                                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                                            {/* Long party names wrap inside the column
+                                                                instead of running into PO Number. */}
                                                             <div
                                                                 style={{
-                                                                    display:
-                                                                        "flex",
-                                                                    alignItems:
-                                                                        "flex-start",
-                                                                    gap:
-                                                                        "5px"
+                                                                    whiteSpace: "normal",
+                                                                    overflowWrap: "anywhere",
+                                                                    wordBreak: "break-word"
                                                                 }}
                                                             >
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={
-                                                                        items.length ===
-                                                                        0
-                                                                    }
-                                                                    onClick={() =>
-                                                                        toggleInvoice(
-                                                                            invoiceNo
-                                                                        )
-                                                                    }
-                                                                    style={{
-                                                                        width:
-                                                                            "18px",
-                                                                        minWidth:
-                                                                            "18px",
-                                                                        height:
-                                                                            "18px",
-                                                                        padding:
-                                                                            0,
-                                                                        border:
-                                                                            "none",
-                                                                        background:
-                                                                            "transparent",
-                                                                        color:
-                                                                            items.length >
-                                                                            0
-                                                                                ? "#05693a"
-                                                                                : "#aaa",
-                                                                        cursor:
-                                                                            items.length >
-                                                                            0
-                                                                                ? "pointer"
-                                                                                : "default",
-                                                                        fontSize:
-                                                                            "11px",
-                                                                        fontWeight:
-                                                                            "700"
-                                                                    }}
-                                                                >
-                                                                    {items.length >
-                                                                    0
-                                                                        ? isExpanded
-                                                                            ? "▲"
-                                                                            : "▼"
-                                                                        : ""}
-                                                                </button>
-
-                                                                <span>
-                                                                    {
-                                                                        invoiceNo
-                                                                    }
-                                                                </span>
+                                                                {partyName}
                                                             </div>
 
-                                                        </td>
+                                                            {row.credit_period && (
+                                                                <div
+                                                                    style={{
+                                                                        marginTop: "4px",
+                                                                        color: "#dc3545",
+                                                                        fontSize: "10px"
+                                                                    }}
+                                                                >
+                                                                    Credit Period:{" "}
+                                                                    {row.credit_period}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </div>
 
-                                                        <td
+                                                    {isPartyExpanded && hasAddress && (
+                                                        <div
                                                             style={{
-                                                                ...tdStyle,
-                                                                fontWeight:
-                                                                    "600",
-                                                                wordBreak:
-                                                                    "break-word"
+                                                                marginTop: "7px",
+                                                                marginLeft: "23px",
+                                                                padding: "7px 9px",
+                                                                background: "#f7f9f8",
+                                                                borderLeft:
+                                                                    "3px solid #05693a",
+                                                                borderRadius: "4px",
+                                                                fontSize: "11px",
+                                                                lineHeight: "1.5",
+                                                                whiteSpace: "pre-wrap",
+                                                                wordBreak: "break-word"
                                                             }}
                                                         >
-                                                            <div
-                                                                style={{
-                                                                    display:
-                                                                        "flex",
-                                                                    alignItems:
-                                                                        "flex-start",
-                                                                    gap:
-                                                                        "5px"
-                                                                }}
-                                                            >
-                                                                <button
-                                                                    type="button"
-                                                                    disabled={
-                                                                        !hasAddress
-                                                                    }
-                                                                    onClick={() =>
-                                                                        toggleParty(
-                                                                            invoiceNo
-                                                                        )
-                                                                    }
-                                                                    style={{
-                                                                        width:
-                                                                            "18px",
-                                                                        minWidth:
-                                                                            "18px",
-                                                                        height:
-                                                                            "18px",
-                                                                        padding:
-                                                                            0,
-                                                                        border:
-                                                                            "none",
-                                                                        background:
-                                                                            "transparent",
-                                                                        color:
-                                                                            hasAddress
-                                                                                ? "#05693a"
-                                                                                : "#aaa",
-                                                                        cursor:
-                                                                            hasAddress
-                                                                                ? "pointer"
-                                                                                : "default",
-                                                                        fontSize:
-                                                                            "11px",
-                                                                        fontWeight:
-                                                                            "700"
-                                                                    }}
-                                                                >
-                                                                    {hasAddress
-                                                                        ? isPartyExpanded
-                                                                            ? "▲"
-                                                                            : "▼"
-                                                                        : ""}
-                                                                </button>
-
+                                                            {row.mailing_name && (
                                                                 <div
                                                                     style={{
-                                                                        flex: 1,
-                                                                        minWidth:
-                                                                            0
+                                                                        marginBottom: "4px",
+                                                                        fontWeight: "700"
                                                                     }}
                                                                 >
-                                                                    {/* Long party names wrap inside the column
-                                                                        instead of running into PO Number. */}
-                                                                    <div
-                                                                        style={{
-                                                                            whiteSpace:
-                                                                                "normal",
-                                                                            overflowWrap:
-                                                                                "anywhere",
-                                                                            wordBreak:
-                                                                                "break-word"
-                                                                        }}
-                                                                    >
-                                                                        {
-                                                                            partyName
-                                                                        }
-                                                                    </div>
-
-                                                                    {row.credit_period && (
-                                                                        <div
-                                                                            style={{
-                                                                                marginTop:
-                                                                                    "4px",
-                                                                                color:
-                                                                                    "#dc3545",
-                                                                                fontSize:
-                                                                                    "10px"
-                                                                            }}
-                                                                        >
-                                                                            Credit
-                                                                            Period:{" "}
-                                                                            {
-                                                                                row.credit_period
-                                                                            }
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-
-                                                            {isPartyExpanded &&
-                                                                hasAddress && (
-                                                                    <div
-                                                                        style={{
-                                                                            marginTop:
-                                                                                "7px",
-                                                                            marginLeft:
-                                                                                "23px",
-                                                                            padding:
-                                                                                "7px 9px",
-                                                                            background:
-                                                                                "#f7f9f8",
-                                                                            borderLeft:
-                                                                                "3px solid #05693a",
-                                                                            borderRadius:
-                                                                                "4px",
-                                                                            fontSize:
-                                                                                "11px",
-                                                                            lineHeight:
-                                                                                "1.5",
-                                                                            whiteSpace:
-                                                                                "pre-wrap",
-                                                                            wordBreak:
-                                                                                "break-word"
-                                                                        }}
-                                                                    >
-                                                                        {row.mailing_name && (
-                                                                            <div
-                                                                                style={{
-                                                                                    marginBottom:
-                                                                                        "4px",
-                                                                                    fontWeight:
-                                                                                        "700"
-                                                                                }}
-                                                                            >
-                                                                                <span
-                                                                                    style={{
-                                                                                        color:
-                                                                                            "#05693a"
-                                                                                    }}
-                                                                                >
-                                                                                    Mailing Name:
-                                                                                </span>{" "}
-                                                                                {
-                                                                                    row.mailing_name
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.mailing_address && (
-                                                                            <div>
-                                                                                <span
-                                                                                    style={{
-                                                                                        color:
-                                                                                            "#05693a",
-                                                                                        fontWeight:
-                                                                                            "700"
-                                                                                    }}
-                                                                                >
-                                                                                    Address:
-                                                                                </span>{" "}
-                                                                                {
-                                                                                    row.mailing_address
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.mobile && (
-                                                                            <div
-                                                                                style={{
-                                                                                    marginTop:
-                                                                                        "4px",
-                                                                                    paddingTop:
-                                                                                        "4px",
-                                                                                    borderTop:
-                                                                                        "1px solid #ddd"
-                                                                                }}
-                                                                            >
-                                                                                <strong>
-                                                                                    Mobile:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.mobile
-                                                                                }
-                                                                            </div>
-                                                                        )}
-                                                                    </div>
-                                                                )}
-                                                        </td>
-
-                                                        <td
-                                                            title={
-                                                                hasPoDocument(
-                                                                    row
-                                                                )
-                                                                    ? "PO document attached"
-                                                                    : undefined
-                                                            }
-                                                            style={{
-                                                                ...tdStyle,
-                                                                wordBreak:
-                                                                    "break-word",
-                                                                fontWeight:
-                                                                    "600",
-                                                                // Teal = PO document attached
-                                                                ...(hasPoDocument(
-                                                                    row
-                                                                )
-                                                                    ? {
-                                                                        background:
-                                                                            ATTACHED_BG,
-                                                                        boxShadow:
-                                                                            ATTACHED_ACCENT
-                                                                    }
-                                                                    : {})
-                                                            }}
-                                                        >
-                                                            {row.order_no && (
-                                                                <div
-                                                                    style={{
-                                                                        color:
-                                                                            getSamePoInvoices(
-                                                                                row
-                                                                            ).length >
-                                                                            0
-                                                                                ? "#dc3545"
-                                                                                : "inherit"
-                                                                    }}
-                                                                >
-                                                                    {
-                                                                        row.order_no
-                                                                    }
+                                                                    <span style={{ color: "#05693a" }}>
+                                                                        Mailing Name:
+                                                                    </span>{" "}
+                                                                    {row.mailing_name}
                                                                 </div>
                                                             )}
 
-                                                            {getSamePoInvoices(
-                                                                row
-                                                            ).length > 0 && (
-                                                                <div
-                                                                    title={getSamePoInvoices(
-                                                                        row
-                                                                    )
-                                                                        .map(
-                                                                            (
-                                                                                other
-                                                                            ) =>
-                                                                                `${getInvoiceNo(
-                                                                                    other
-                                                                                )} (${formatDate(
-                                                                                    getInvoiceDate(
-                                                                                        other
-                                                                                    )
-                                                                                )})`
-                                                                        )
-                                                                        .join(
-                                                                            "\n"
-                                                                        )}
-                                                                    style={{
-                                                                        marginTop:
-                                                                            "3px",
-                                                                        color:
-                                                                            "#dc3545",
-                                                                        fontSize:
-                                                                            "10px",
-                                                                        fontWeight:
-                                                                            "700",
-                                                                        cursor:
-                                                                            "help"
-                                                                    }}
-                                                                >
-                                                                    Same PO:{" "}
-                                                                    {getSamePoInvoices(
-                                                                        row
-                                                                    )
-                                                                        .map(
-                                                                            (
-                                                                                other
-                                                                            ) =>
-                                                                                getInvoiceNo(
-                                                                                    other
-                                                                                )
-                                                                        )
-                                                                        .join(
-                                                                            ", "
-                                                                        )}
-                                                                </div>
-                                                            )}
-
-                                                            {row.reference && (
-                                                                <div
-                                                                    style={{
-                                                                        marginTop:
-                                                                            row.order_no
-                                                                                ? "5px"
-                                                                                : "0",
-                                                                        color:
-                                                                            "#555"
-                                                                    }}
-                                                                >
-                                                                    Ref:{" "}
-                                                                    {
-                                                                        row.reference
-                                                                    }
-                                                                </div>
-                                                            )}
-
-                                                            {!row.order_no &&
-                                                                !row.reference && (
+                                                            {row.mailing_address && (
+                                                                <div>
                                                                     <span
                                                                         style={{
-                                                                            color:
-                                                                                "#999"
+                                                                            color: "#05693a",
+                                                                            fontWeight: "700"
                                                                         }}
                                                                     >
-                                                                        —
-                                                                    </span>
-                                                                )}
-                                                        </td>
-
-                                                        <td
-                                                            style={{
-                                                                ...tdStyle,
-                                                                textAlign:
-                                                                    "right",
-                                                                fontWeight:
-                                                                    "700",
-                                                                color:
-                                                                    "#198754"
-                                                            }}
-                                                        >
-                                                            ₹{" "}
-                                                            {formatAmount(
-                                                                row.invoice_amount
+                                                                        Address:
+                                                                    </span>{" "}
+                                                                    {row.mailing_address}
+                                                                </div>
                                                             )}
-                                                        </td>
 
-                                                        <td
-                                                            style={
-                                                                tdStyle
-                                                            }
-                                                        >
-                                                            {renderAttachmentsCell(
-                                                                row
-                                                            )}
-                                                        </td>
-
-                                                        <td
-                                                            style={{
-                                                                ...tdStyle,
-                                                                textAlign:
-                                                                    "center"
-                                                            }}
-                                                        >
-                                                            {renderSdCell(
-                                                                row
-                                                            )}
-                                                        </td>
-
-                                                        <td
-                                                            style={{
-                                                                ...tdStyle,
-                                                                textAlign:
-                                                                    "center"
-                                                            }}
-                                                        >
-                                                            {renderTrackingCell(
-                                                                row,
-                                                                invoiceNo
-                                                            )}
-                                                        </td>
-                                                    </tr>
-
-                                                    {isExpanded && (
-                                                        <tr>
-                                                            <td
-                                                                colSpan={
-                                                                    9
-                                                                }
-                                                                style={{
-                                                                    padding:
-                                                                        "10px",
-                                                                    border:
-                                                                        "1px solid #ddd",
-                                                                    background:
-                                                                        "#fbfdfc"
-                                                                }}
-                                                            >
+                                                            {row.mobile && (
                                                                 <div
                                                                     style={{
-                                                                        border:
-                                                                            "1px solid #cbd8d0",
-                                                                        borderRadius:
-                                                                            "6px",
-                                                                        overflow:
-                                                                            "hidden"
+                                                                        marginTop: "4px",
+                                                                        paddingTop: "4px",
+                                                                        borderTop:
+                                                                            "1px solid #ddd"
                                                                     }}
                                                                 >
-                                                                    <div
-                                                                        style={{
-                                                                            padding:
-                                                                                "10px 12px",
-                                                                            background:
-                                                                                "#eef6f1",
-                                                                            display:
-                                                                                "flex",
-                                                                            justifyContent:
-                                                                                "space-between",
-                                                                            alignItems:
-                                                                                "center",
-                                                                            gap:
-                                                                                "10px",
-                                                                            flexWrap:
-                                                                                "wrap"
-                                                                        }}
-                                                                    >
-                                                                        <div>
-                                                                            <strong
-                                                                                style={{
-                                                                                    color:
-                                                                                        "#05693a"
-                                                                                }}
-                                                                            >
-                                                                                Invoice
-                                                                                Details
-                                                                            </strong>
-
-                                                                            <div
-                                                                                style={{
-                                                                                    marginTop:
-                                                                                        "4px",
-                                                                                    fontSize:
-                                                                                        "11px",
-                                                                                    color:
-                                                                                        "#444"
-                                                                                }}
-                                                                            >
-                                                                                {
-                                                                                    invoiceNo
-                                                                                }{" "}
-                                                                                •{" "}
-                                                                                {formatDate(
-                                                                                    getInvoiceDate(
-                                                                                        row
-                                                                                    )
-                                                                                )}
-                                                                            </div>
-                                                                        </div>
-
-                                                                        <div
-                                                                            style={{
-                                                                                fontWeight:
-                                                                                    "800",
-                                                                                color:
-                                                                                    "#198754"
-                                                                            }}
-                                                                        >
-                                                                            Total:
-                                                                            ₹{" "}
-                                                                            {formatAmount(
-                                                                                row.invoice_amount
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-
-                                                                    <div
-                                                                        style={{
-                                                                            padding:
-                                                                                "10px",
-                                                                            overflowX:
-                                                                                "auto"
-                                                                        }}
-                                                                    >
-                                                                        <table className="kseb-item-table">
-                                                                            <thead>
-                                                                                <tr>
-                                                                                    <th
-                                                                                        style={{
-                                                                                            width:
-                                                                                                "45px"
-                                                                                        }}
-                                                                                    >
-                                                                                        #
-                                                                                    </th>
-
-                                                                                    <th>
-                                                                                        Item
-                                                                                    </th>
-
-                                                                                    <th
-                                                                                        style={{
-                                                                                            width:
-                                                                                                "90px"
-                                                                                        }}
-                                                                                    >
-                                                                                        Qty
-                                                                                    </th>
-
-                                                                                    <th
-                                                                                        style={{
-                                                                                            width:
-                                                                                                "110px"
-                                                                                        }}
-                                                                                    >
-                                                                                        Rate
-                                                                                    </th>
-
-                                                                                    <th
-                                                                                        style={{
-                                                                                            width:
-                                                                                                "100px"
-                                                                                        }}
-                                                                                    >
-                                                                                        Discount
-                                                                                    </th>
-
-                                                                                    <th
-                                                                                        style={{
-                                                                                            width:
-                                                                                                "130px"
-                                                                                        }}
-                                                                                    >
-                                                                                        Amount
-                                                                                    </th>
-
-                                                                                    <th>
-                                                                                        Description
-                                                                                    </th>
-                                                                                </tr>
-                                                                            </thead>
-
-                                                                            <tbody>
-                                                                                {items.map(
-                                                                                    (
-                                                                                        item,
-                                                                                        itemIndex
-                                                                                    ) => (
-                                                                                        <tr
-                                                                                            key={`${invoiceNo}-item-${itemIndex}`}
-                                                                                        >
-                                                                                            <td
-                                                                                                style={{
-                                                                                                    textAlign:
-                                                                                                        "center"
-                                                                                                }}
-                                                                                            >
-                                                                                                {itemIndex +
-                                                                                                    1}
-                                                                                            </td>
-
-                                                                                            <td
-                                                                                                style={{
-                                                                                                    fontWeight:
-                                                                                                        "700",
-                                                                                                    minWidth:
-                                                                                                        "200px"
-                                                                                                }}
-                                                                                            >
-                                                                                                {
-                                                                                                    item.item_name
-                                                                                                }
-
-                                                                                                {item.item_alias && (
-                                                                                                    <div
-                                                                                                        style={{
-                                                                                                            marginTop:
-                                                                                                                "3px",
-                                                                                                            fontSize:
-                                                                                                                "10px",
-                                                                                                            color:
-                                                                                                                "#777"
-                                                                                                        }}
-                                                                                                    >
-                                                                                                        Alias:{" "}
-                                                                                                        {
-                                                                                                            item.item_alias
-                                                                                                        }
-                                                                                                    </div>
-                                                                                                )}
-                                                                                            </td>
-
-                                                                                            <td
-                                                                                                style={{
-                                                                                                    textAlign:
-                                                                                                        "right",
-                                                                                                    whiteSpace:
-                                                                                                        "nowrap"
-                                                                                                }}
-                                                                                            >
-                                                                                                {formatAmount(
-                                                                                                    item.quantity
-                                                                                                )}
-                                                                                            </td>
-
-                                                                                            <td
-                                                                                                style={{
-                                                                                                    textAlign:
-                                                                                                        "right",
-                                                                                                    whiteSpace:
-                                                                                                        "nowrap"
-                                                                                                }}
-                                                                                            >
-                                                                                                ₹{" "}
-                                                                                                {formatAmount(
-                                                                                                    item.rate
-                                                                                                )}
-                                                                                            </td>
-
-                                                                                            <td
-                                                                                                style={{
-                                                                                                    textAlign:
-                                                                                                        "right",
-                                                                                                    whiteSpace:
-                                                                                                        "nowrap"
-                                                                                                }}
-                                                                                            >
-                                                                                                {formatAmount(
-                                                                                                    item.discount
-                                                                                                )}
-                                                                                            </td>
-
-                                                                                            <td
-                                                                                                style={{
-                                                                                                    textAlign:
-                                                                                                        "right",
-                                                                                                    fontWeight:
-                                                                                                        "700",
-                                                                                                    whiteSpace:
-                                                                                                        "nowrap"
-                                                                                                }}
-                                                                                            >
-                                                                                                ₹{" "}
-                                                                                                {formatAmount(
-                                                                                                    item.amount
-                                                                                                )}
-                                                                                            </td>
-
-                                                                                            <td
-                                                                                                style={{
-                                                                                                    minWidth:
-                                                                                                        "220px",
-                                                                                                    whiteSpace:
-                                                                                                        "pre-wrap",
-                                                                                                    wordBreak:
-                                                                                                        "break-word"
-                                                                                                }}
-                                                                                            >
-                                                                                                {item.temp_description && (
-                                                                                                    <div
-                                                                                                        style={{
-                                                                                                            marginBottom:
-                                                                                                                "4px"
-                                                                                                        }}
-                                                                                                    >
-                                                                                                        <strong>
-                                                                                                            Note:
-                                                                                                        </strong>{" "}
-                                                                                                        {
-                                                                                                            item.temp_description
-                                                                                                        }
-                                                                                                    </div>
-                                                                                                )}
-
-                                                                                                {item.description && (
-                                                                                                    <div>
-                                                                                                        {
-                                                                                                            item.description
-                                                                                                        }
-                                                                                                    </div>
-                                                                                                )}
-
-                                                                                                {item.godown && (
-                                                                                                    <div
-                                                                                                        style={{
-                                                                                                            marginTop:
-                                                                                                                "4px",
-                                                                                                            fontSize:
-                                                                                                                "10px",
-                                                                                                            color:
-                                                                                                                "#666"
-                                                                                                        }}
-                                                                                                    >
-                                                                                                        Godown:{" "}
-                                                                                                        {
-                                                                                                            item.godown
-                                                                                                        }
-                                                                                                    </div>
-                                                                                                )}
-                                                                                            </td>
-                                                                                        </tr>
-                                                                                    )
-                                                                                )}
-                                                                            </tbody>
-
-                                                                            <tfoot>
-                                                                                <tr>
-                                                                                    <td
-                                                                                        colSpan={
-                                                                                            5
-                                                                                        }
-                                                                                        style={{
-                                                                                            textAlign:
-                                                                                                "right",
-                                                                                            fontWeight:
-                                                                                                "800",
-                                                                                            background:
-                                                                                                "#f5f8f6"
-                                                                                        }}
-                                                                                    >
-                                                                                        Item
-                                                                                        Total
-                                                                                    </td>
-
-                                                                                    <td
-                                                                                        style={{
-                                                                                            textAlign:
-                                                                                                "right",
-                                                                                            fontWeight:
-                                                                                                "800",
-                                                                                            background:
-                                                                                                "#f5f8f6",
-                                                                                            whiteSpace:
-                                                                                                "nowrap"
-                                                                                        }}
-                                                                                    >
-                                                                                        ₹{" "}
-                                                                                        {formatAmount(
-                                                                                            getItemTotal(
-                                                                                                items
-                                                                                            )
-                                                                                        )}
-                                                                                    </td>
-
-                                                                                    <td
-                                                                                        style={{
-                                                                                            background:
-                                                                                                "#f5f8f6"
-                                                                                        }}
-                                                                                    />
-                                                                                </tr>
-                                                                            </tfoot>
-                                                                        </table>
-                                                                    </div>
-
-                                                                    <div
-                                                                        style={{
-                                                                            padding:
-                                                                                "10px 12px",
-                                                                            borderTop:
-                                                                                "1px solid #ddd",
-                                                                            background:
-                                                                                "#fff",
-                                                                            display:
-                                                                                "grid",
-                                                                            gridTemplateColumns:
-                                                                                screenWidth <
-                                                                                800
-                                                                                    ? "1fr"
-                                                                                    : "1fr 1fr",
-                                                                            gap:
-                                                                                "8px 20px",
-                                                                            fontSize:
-                                                                                "11px"
-                                                                        }}
-                                                                    >
-                                                                        {row.mailing_name && (
-                                                                            <div>
-                                                                                <strong>
-                                                                                    Mailing
-                                                                                    Name:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.mailing_name
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.mailing_address && (
-                                                                            <div>
-                                                                                <strong>
-                                                                                    Address:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.mailing_address
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.order_no && (
-                                                                            <div>
-                                                                                <strong>
-                                                                                    PO
-                                                                                    Number:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.order_no
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.reference && (
-                                                                            <div>
-                                                                                <strong>
-                                                                                    Reference:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.reference
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.sales_ledger && (
-                                                                            <div>
-                                                                                <strong>
-                                                                                    Sales
-                                                                                    Ledger:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.sales_ledger
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.godown && (
-                                                                            <div>
-                                                                                <strong>
-                                                                                    Godown:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.godown
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.enquiry_no && (
-                                                                            <div>
-                                                                                <strong>
-                                                                                    Enquiry
-                                                                                    No:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.enquiry_no
-                                                                                }
-                                                                            </div>
-                                                                        )}
-
-                                                                        {row.narration && (
-                                                                            <div
-                                                                                style={{
-                                                                                    gridColumn:
-                                                                                        screenWidth <
-                                                                                        800
-                                                                                            ? "auto"
-                                                                                            : "1 / -1"
-                                                                                }}
-                                                                            >
-                                                                                <strong>
-                                                                                    Narration:
-                                                                                </strong>{" "}
-                                                                                {
-                                                                                    row.narration
-                                                                                }
-                                                                            </div>
-                                                                        )}
-                                                                    </div>
+                                                                    <strong>Mobile:</strong>{" "}
+                                                                    {row.mobile}
                                                                 </div>
-                                                            </td>
-                                                        </tr>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </td>
+
+                                                {/* PO NUMBER (tag = PO document attached;
+                                                    red text = same PO number on other invoices) */}
+                                                <td
+                                                    style={{
+                                                        ...tdStyle,
+                                                        wordBreak: "break-word",
+                                                        fontWeight: "600"
+                                                    }}
+                                                >
+                                                    {row.order_no && (
+                                                        <div
+                                                            style={{
+                                                                color:
+                                                                    samePoInvoices.length > 0
+                                                                        ? "#dc3545"
+                                                                        : "inherit"
+                                                            }}
+                                                        >
+                                                            {hasPoDoc ? (
+                                                                <AttachedTag
+                                                                    label="PO"
+                                                                    warn={
+                                                                        samePoInvoices.length > 0
+                                                                    }
+                                                                >
+                                                                    {row.order_no}
+                                                                </AttachedTag>
+                                                            ) : (
+                                                                row.order_no
+                                                            )}
+                                                        </div>
                                                     )}
 
-                                                    {expandedPayment ===
-                                                        invoiceNo && (
-                                                        <tr>
-                                                            <td
-                                                                colSpan={9}
-                                                                style={{
-                                                                    padding:
-                                                                        "8px 10px",
-                                                                    border:
-                                                                        "1px solid #ddd",
-                                                                    background:
-                                                                        "#fbfdfc"
-                                                                }}
-                                                            >
-                                                                <KsebPaymentDetailsModal
-                                                                    inline
-                                                                    invoice={row}
-                                                                    onClose={() =>
-                                                                        setExpandedPayment(
-                                                                            null
-                                                                        )
-                                                                    }
-                                                                />
-                                                            </td>
-                                                        </tr>
+                                                    {samePoInvoices.length > 0 && (
+                                                        <div
+                                                            title={samePoInvoices
+                                                                .map(
+                                                                    (other) =>
+                                                                        `${getInvoiceNo(
+                                                                            other
+                                                                        )} (${formatDate(
+                                                                            getInvoiceDate(other)
+                                                                        )})`
+                                                                )
+                                                                .join("\n")}
+                                                            style={{
+                                                                marginTop: "3px",
+                                                                color: "#dc3545",
+                                                                fontSize: "10px",
+                                                                fontWeight: "700",
+                                                                cursor: "help"
+                                                            }}
+                                                        >
+                                                            Same PO:{" "}
+                                                            {samePoInvoices
+                                                                .map((other) =>
+                                                                    getInvoiceNo(other)
+                                                                )
+                                                                .join(", ")}
+                                                        </div>
                                                     )}
-                                                </React.Fragment>
-                                            );
-                                        }
-                                    )}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
+
+                                                    {row.reference && (
+                                                        <div
+                                                            style={{
+                                                                marginTop: row.order_no
+                                                                    ? "5px"
+                                                                    : "0",
+                                                                color: "#555"
+                                                            }}
+                                                        >
+                                                            Ref: {row.reference}
+                                                        </div>
+                                                    )}
+
+                                                    {!row.order_no && !row.reference && (
+                                                        <span style={{ color: "#999" }}>
+                                                            —
+                                                        </span>
+                                                    )}
+                                                </td>
+
+                                                <td
+                                                    style={{
+                                                        ...tdStyle,
+                                                        textAlign: "right",
+                                                        fontWeight: "700",
+                                                        color: "#198754"
+                                                    }}
+                                                >
+                                                    ₹ {formatAmount(row.invoice_amount)}
+                                                </td>
+
+                                                <td style={tdStyle}>
+                                                    {renderAttachmentsCell(row)}
+                                                </td>
+
+                                                <td style={{ ...tdStyle, textAlign: "center" }}>
+                                                    {renderSdCell(row)}
+                                                </td>
+
+                                                <td style={{ ...tdStyle, textAlign: "center" }}>
+                                                    {renderTrackingCell(row, invoiceNo)}
+                                                </td>
+                                            </tr>
+
+                                            {isExpanded && (
+                                                <tr>
+                                                    <td
+                                                        colSpan={9}
+                                                        style={{
+                                                            padding: "10px",
+                                                            border: "1px solid #ddd",
+                                                            background: "#fbfdfc"
+                                                        }}
+                                                    >
+                                                        {renderInvoiceDetails(
+                                                            row,
+                                                            invoiceNo,
+                                                            items
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            )}
+
+                                            {expandedPayment === invoiceNo && (
+                                                <tr>
+                                                    <td
+                                                        colSpan={9}
+                                                        style={{
+                                                            padding: "8px 10px",
+                                                            border: "1px solid #ddd",
+                                                            background: "#fbfdfc"
+                                                        }}
+                                                    >
+                                                        <KsebPaymentDetailsModal
+                                                            inline
+                                                            invoice={row}
+                                                            onClose={() =>
+                                                                setExpandedPayment(null)
+                                                            }
+                                                        />
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </React.Fragment>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
             </div>
 
             {trackingInvoice && (

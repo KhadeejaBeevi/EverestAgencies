@@ -1,12 +1,13 @@
 <?php
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
-error_reporting(E_ALL);
-ini_set('display_errors', 1);
+require_once __DIR__ . '/kseb_ledger_master.php';
 
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Headers: Content-Type");
-header("Access-Control-Allow-Methods: POST, OPTIONS");
+// Failed queries return false instead of stopping the page (PHP 8.1+)
+mysqli_report(MYSQLI_REPORT_OFF);
+error_reporting(E_ALL);
+ini_set('display_errors', '0');
+
 header("Content-Type: application/json");
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -54,14 +55,23 @@ if ($columnCheck && $columnCheck->num_rows === 0) {
 
 
 // =====================================================
+// MAKE SURE THE MSID (LEDGER MASTER ID) COLUMN EXISTS
+// false when it is missing and could not be added:
+// then saving works as before, without the MSID.
+// =====================================================
+
+$hasMsidColumn = ensureKsebMsidColumn($conn);
+
+
+// =====================================================
 // GET EXISTING KSEB RECORD
 // =====================================================
 
-$stmt = $conn->prepare("
-    SELECT NAME, tally_name
-    FROM kseb_directory
-    WHERE id = ?
-");
+$stmt = $conn->prepare(
+    "SELECT NAME, tally_name, security_deposit_ledger" . ($hasMsidColumn ? ", msid" : "") . "
+     FROM kseb_directory
+     WHERE id = ?"
+);
 
 $stmt->bind_param("i", $id);
 $stmt->execute();
@@ -78,31 +88,74 @@ if (!$oldRow) {
 }
 
 $oldTallyName = trim($oldRow['tally_name'] ?? '');
+$oldMsid = trim($oldRow['msid'] ?? '');
 
 $newTallyName = trim($data['tally_name'] ?? '');
+$requestMsid = trim($data['msid'] ?? '');
 
 
 // =====================================================
-// TALLY NAME VALIDATION
+// TALLY NAME + MSID
+//
+// The MSID (ledger master ID) links the card to the ledger.
+// It never changes when the ledger name is edited, so the
+// name shown on every page is looked up from it.
 // =====================================================
 
-// If a Tally Name is already assigned,
-// it CANNOT be changed.
-if ($oldTallyName !== '') {
+if ($oldTallyName !== '' || $oldMsid !== '') {
 
-    if (
-        $newTallyName !== '' &&
-        $newTallyName !== $oldTallyName
-    ) {
+    // Already assigned: it cannot be changed. The page may send
+    // the newer ledger name, so keep the saved values.
+    $newTallyName = $oldTallyName;
+
+    $newMsid = $oldMsid !== ''
+        ? $oldMsid
+        : findKsebLedgerMsid($oldTallyName);
+
+} elseif ($newTallyName !== '') {
+
+    // New assignment: the MSID of the chosen ledger, sent by the page
+    // (from the ledger list). The name is used only when an older page
+    // sends no MSID.
+    if ($requestMsid !== '') {
+
+        if (
+            count(loadKsebLedgerNames()["current"]) > 0 &&
+            getKsebLedgerName($requestMsid) === ''
+        ) {
+            echo json_encode([
+                "status" => "error",
+                "message" => "The chosen ledger (MSID " . $requestMsid . ") was not found. Please choose the Tally Name from the list again."
+            ]);
+            exit;
+        }
+
+        $newMsid = $requestMsid;
+
+        // Save the ledger's own name for this MSID
+        $ledgerNameForMsid = getKsebLedgerName($requestMsid);
+
+        if ($ledgerNameForMsid !== '') {
+            $newTallyName = $ledgerNameForMsid;
+        }
+
+    } else {
+        $newMsid = findKsebLedgerMsid($newTallyName);
+    }
+
+    // Only when the ledger list could be read: a name that is not a
+    // ledger is refused. (If the lookup failed, save without MSID.)
+    if ($newMsid === '' && count(loadKsebLedgerNames()["current"]) > 0) {
         echo json_encode([
             "status" => "error",
-            "message" => "Tally Name is already assigned and cannot be changed."
+            "message" => "Ledger \"" . $newTallyName . "\" was not found. Please choose a Tally Name from the list."
         ]);
         exit;
     }
 
-    // Keep the original value
-    $newTallyName = $oldTallyName;
+} else {
+
+    $newMsid = '';
 }
 
 
@@ -116,14 +169,16 @@ if ($oldTallyName === '' && $newTallyName !== '') {
     $duplicateStmt = $conn->prepare("
         SELECT id, PLACE
         FROM kseb_directory
-        WHERE tally_name = ?
+        WHERE (tally_name = ? OR (? <> '' AND " . ($hasMsidColumn ? "msid" : "''") . " = ?))
           AND id <> ?
         LIMIT 1
     ");
 
     $duplicateStmt->bind_param(
-        "si",
+        "sssi",
         $newTallyName,
+        $newMsid,
+        $newMsid,
         $id
     );
 
@@ -152,7 +207,11 @@ if ($oldTallyName === '' && $newTallyName !== '') {
 // belongs to only one KSEB card
 // =====================================================
 
-$newSecurityDepositLedger = trim($data['security_deposit_ledger'] ?? '');
+// When the page does not send this field at all, keep the saved value
+// (an older page without the Security Deposit field must not clear it).
+$newSecurityDepositLedger = array_key_exists('security_deposit_ledger', $data)
+    ? trim((string)($data['security_deposit_ledger'] ?? ''))
+    : trim((string)($oldRow['security_deposit_ledger'] ?? ''));
 
 if ($newSecurityDepositLedger !== '') {
 
@@ -224,6 +283,7 @@ UPDATE kseb_directory SET
     SRS_ASSISTANT_EXECUTIVE_ENGINEER=?,
     MAIL_ID=?,
     tally_name=?,
+    " . ($hasMsidColumn ? "msid=?," : "") . "
     security_deposit_ledger=?,
 
     decision_maker_updated_at =
@@ -246,8 +306,7 @@ if (!$stmt) {
     exit;
 }
 
-$stmt->bind_param(
-    "sssssssssssssi",
+$params = [
     $data['NAME'],
     $data['DECISION_MAKER_DESIGNATION'],
     $data['DEPUTY_CHIEF_ENGINEER_OFF_PER'],
@@ -258,10 +317,20 @@ $stmt->bind_param(
     $data['SRS_ASSISTANT_EXECUTIVE_ENGINEER'],
     $data['MAIL_ID'],
     $newTallyName,
-    $securityDepositLedgerValue,
-    $decisionMakerDate,
-    $decisionMakerDate,
-    $id
+];
+
+if ($hasMsidColumn) {
+    $params[] = $newMsid;
+}
+
+$params[] = $securityDepositLedgerValue;
+$params[] = $decisionMakerDate;
+$params[] = $decisionMakerDate;
+$params[] = $id;
+
+$stmt->bind_param(
+    str_repeat("s", count($params) - 1) . "i",
+    ...$params
 );
 
 
@@ -269,7 +338,12 @@ if ($stmt->execute()) {
 
     echo json_encode([
         "status" => "success",
-        "tally_name" => $newTallyName,
+        // current ledger name for the MSID (what every page shows)
+        "tally_name" => ($newMsid !== '' && getKsebLedgerName($newMsid) !== '')
+            ? getKsebLedgerName($newMsid)
+            : $newTallyName,
+        "tally_name_saved" => $newTallyName,
+        "msid" => $newMsid,
         "security_deposit_ledger" => $newSecurityDepositLedger
     ]);
 

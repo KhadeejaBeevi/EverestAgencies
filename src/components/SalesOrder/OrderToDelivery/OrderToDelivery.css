@@ -1,0 +1,225 @@
+/* =========================================================
+   ORDER TO DELIVERY (uses ../OrderDespatch/OrderDespatch.css for the base look)
+========================================================= */
+
+.ov-flow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+    font-size: 13px;
+    color: #6b7280;
+}
+
+.ov-flow span.active,
+.ov-flow a {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #fff;
+    border: 1px solid #e1e4e8;
+    color: #202124;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.ov-flow a {
+    color: #0d6efd;
+}
+
+.ov-seg {
+    display: inline-flex;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 12px;
+}
+
+.ov-seg button {
+    border: 0;
+    background: #fff;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.ov-seg button.active {
+    background: #0d6efd;
+    color: #fff;
+}
+
+/* ---------- item entry ---------- */
+
+.ov-items-edit {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.ov-items-head,
+.ov-items-row {
+    display: grid;
+    grid-template-columns: 2.2fr 2fr 0.7fr 0.7fr 0.8fr 28px;
+    gap: 6px;
+    align-items: center;
+}
+
+.ov-items-head span {
+    font-size: 11px;
+    font-weight: 700;
+    color: #6b7280;
+    text-transform: uppercase;
+}
+
+.ov-items-row input,
+.ov-ac input,
+.ov-remark {
+    width: 100%;
+    height: 34px;
+    padding: 0 8px;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    font-size: 13px;
+    background: #fff;
+}
+
+.ov-items-edit > .od-btn {
+    align-self: flex-start;
+}
+
+.ov-ac {
+    position: relative;
+}
+
+.ov-ac ul {
+    position: absolute;
+    z-index: 30;
+    left: 0;
+    right: 0;
+    top: 100%;
+    margin: 2px 0 0;
+    padding: 4px 0;
+    list-style: none;
+    background: #fff;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.ov-ac li {
+    padding: 6px 10px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.ov-ac li:hover {
+    background: #eef4ff;
+}
+
+.ov-ac li span {
+    display: block;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+/* ---------- verification ---------- */
+
+.ov-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.ov-items td {
+    vertical-align: middle;
+}
+
+.ov-items tr.ov-bad td {
+    background: #fdecec;
+}
+
+.ov-items tr.ov-partial td {
+    background: #fff6e0;
+}
+
+.ov-ok {
+    color: #15803d;
+    font-weight: 700;
+}
+
+.ov-toggle {
+    display: inline-flex;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.ov-toggle button {
+    border: 0;
+    border-right: 1px solid #ddd;
+    background: #fff;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    color: #444;
+}
+
+.ov-toggle button:last-child {
+    border-right: 0;
+}
+
+.ov-toggle button.on.v-yes { background: #16a34a; color: #fff; }
+.ov-toggle button.on.v-partial { background: #f59e0b; color: #fff; }
+.ov-toggle button.on.v-no { background: #dc2626; color: #fff; }
+
+.ov-answer {
+    font-weight: 700;
+    font-size: 12px;
+}
+
+.ov-answer.v-yes { color: #15803d; }
+.ov-answer.v-partial { color: #b45309; }
+.ov-answer.v-no { color: #b91c1c; }
+
+.ov-remark {
+    min-width: 160px;
+}
+
+.ov-verdict {
+    padding: 8px 12px;
+    border-radius: 6px;
+    margin-bottom: 10px;
+    font-weight: 600;
+    font-size: 13px;
+    background: #f1f3f5;
+    color: #444;
+}
+
+.ov-verdict.ok { background: #e7f6ec; color: #15803d; }
+.ov-verdict.bad { background: #fdecec; color: #b91c1c; }
+
+@media (max-width: 700px) {
+    .ov-items-head {
+        display: none;
+    }
+
+    .ov-items-row {
+        grid-template-columns: 1fr 1fr 1fr 28px;
+        padding: 8px;
+        border: 1px solid #e1e4e8;
+        border-radius: 6px;
+        background: #fff;
+    }
+
+    .ov-items-row > :first-child,
+    .ov-items-row > :nth-child(2) {
+        grid-column: 1 / -1;
+    }
+}

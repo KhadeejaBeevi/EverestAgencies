@@ -53,7 +53,7 @@ const isImpress = (status) => IMPRESS_STATUSES.has(normalize(status));
 const isSale = (status) => isPO(status) || isImpress(status);
 const saleLabel = (status) => (isImpress(status) ? "Impress Money" : "PO Received");
 const isClosed = (status) => CLOSED_STATUSES.has(normalize(status));
-const isNotConnected = (status) => normalize(status) === "call not connected";
+const isNoResponse = (status) => normalize(status) === "no response";
 
 // Quotations with no newer call for this many days are "pending".
 const PENDING_QUOTATION_DAYS = 7;
@@ -62,7 +62,7 @@ const STAGE_FILTERS = [
   { key: "ALL", label: "All", match: () => true },
   { key: "Interested", label: "Interested", match: (s) => normalize(s) === "interested" },
   { key: "Call Back", label: "Call Back", match: (s) => normalize(s) === "call back" },
-  { key: "Call Not Connected", label: "Not Connected", match: isNotConnected },
+  { key: "No Response", label: "No Response", match: isNoResponse },
   { key: "Quotation", label: "Quotation", match: isQuotation },
   { key: "PO", label: "PO Received", match: isPO },
   { key: "Impress Money", label: "Impress Money", match: isImpress },
@@ -77,7 +77,6 @@ const stageTone = (status) => {
   if (isQuotation(s)) return "quotation";
   if (s === "interested" || s === "negotiation") return "positive";
   if (s === "call back" || s === "followup") return "pending";
-  if (isNotConnected(s)) return "missed";
   if (isClosed(s)) return "negative";
   return "neutral";
 };

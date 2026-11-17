@@ -92,16 +92,16 @@ function formatAmount(value) {
 function getPartyName(row) {
   return String(
     row?.party_name ||
-      row?.PartyLedgerName ||
-      ""
+    row?.PartyLedgerName ||
+    ""
   ).trim();
 }
 
 function getInvoiceNo(row) {
   return String(
     row?.invoice_no ||
-      row?.VoucherNumber ||
-      ""
+    row?.VoucherNumber ||
+    ""
   ).trim();
 }
 
@@ -166,10 +166,10 @@ function ReportSteps({
       label: "Detailed Report",
       path: selectedParty
         ? `/ksebdetailreport?party=${encodeURIComponent(
-            selectedParty
-          )}&year=${encodeURIComponent(
-            selectedYear || "all"
-          )}`
+          selectedParty
+        )}&year=${encodeURIComponent(
+          selectedYear || "all"
+        )}`
         : "/ksebdetailreport",
     },
   ];
@@ -257,39 +257,39 @@ function ReportSteps({
 
               {index <
                 steps.length - 1 && (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    width: 45,
-                    height: 2,
-                    background:
-                      activeStep >
-                      step.number
-                        ? "#2563eb"
-                        : "#e5e7eb",
-                    position: "relative",
-                    flexShrink: 0,
-                  }}
-                >
-                  <span
+                  <div
+                    aria-hidden="true"
                     style={{
-                      position:
-                        "absolute",
-                      right: -1,
-                      top: -5,
-                      fontSize: 14,
-                      color:
+                      width: 45,
+                      height: 2,
+                      background:
                         activeStep >
-                        step.number
+                          step.number
                           ? "#2563eb"
-                          : "#9ca3af",
-                      lineHeight: 1,
+                          : "#e5e7eb",
+                      position: "relative",
+                      flexShrink: 0,
                     }}
                   >
-                    →
-                  </span>
-                </div>
-              )}
+                    <span
+                      style={{
+                        position:
+                          "absolute",
+                        right: -1,
+                        top: -5,
+                        fontSize: 14,
+                        color:
+                          activeStep >
+                            step.number
+                            ? "#2563eb"
+                            : "#9ca3af",
+                        lineHeight: 1,
+                      }}
+                    >
+                      →
+                    </span>
+                  </div>
+                )}
             </React.Fragment>
           );
         })}
@@ -453,7 +453,7 @@ export default function KsebDetailReport() {
         if (!json.success) {
           throw new Error(
             json.message ||
-              "The KSEB PHP API returned success=false."
+            "The KSEB PHP API returned success=false."
           );
         }
 
@@ -468,7 +468,7 @@ export default function KsebDetailReport() {
         if (!cancelled) {
           setError(
             err?.message ||
-              "Unable to load KSEB detailed report."
+            "Unable to load KSEB detailed report."
           );
         }
       } finally {
@@ -512,7 +512,7 @@ export default function KsebDetailReport() {
       if (
         selectedParty &&
         getPartyName(row) !==
-          selectedParty
+        selectedParty
       ) {
         return false;
       }
@@ -632,9 +632,9 @@ export default function KsebDetailReport() {
               return (
                 date &&
                 date.getMonth() ===
-                  Number(
-                    selectedMonth
-                  )
+                Number(
+                  selectedMonth
+                )
               );
             }
           );
@@ -642,9 +642,9 @@ export default function KsebDetailReport() {
 
       if (
         amountSort ===
-          "highest" ||
+        "highest" ||
         amountSort ===
-          "lowest"
+        "lowest"
       ) {
         result.sort(
           (a, b) => {
@@ -685,39 +685,39 @@ export default function KsebDetailReport() {
               return sortOrder ===
                 "newest"
                 ? dateB -
-                    dateA
+                dateA
                 : dateA -
-                    dateB;
+                dateB;
             }
 
             return sortOrder ===
               "newest"
               ? getInvoiceNo(
-                  b
-                ).localeCompare(
-                  getInvoiceNo(
-                    a
-                  ),
-                  undefined,
-                  {
-                    numeric: true,
-                    sensitivity:
-                      "base",
-                  }
-                )
-              : getInvoiceNo(
+                b
+              ).localeCompare(
+                getInvoiceNo(
                   a
-                ).localeCompare(
-                  getInvoiceNo(
-                    b
-                  ),
-                  undefined,
-                  {
-                    numeric: true,
-                    sensitivity:
-                      "base",
-                  }
-                );
+                ),
+                undefined,
+                {
+                  numeric: true,
+                  sensitivity:
+                    "base",
+                }
+              )
+              : getInvoiceNo(
+                a
+              ).localeCompare(
+                getInvoiceNo(
+                  b
+                ),
+                undefined,
+                {
+                  numeric: true,
+                  sensitivity:
+                    "base",
+                }
+              );
           }
         );
       }
@@ -780,9 +780,9 @@ export default function KsebDetailReport() {
     selectedYear === "all"
       ? "All Financial Years"
       : `FY ${selectedYear}-${String(
-          Number(selectedYear) +
-            1
-        ).slice(-2)}`;
+        Number(selectedYear) +
+        1
+      ).slice(-2)}`;
 
   const clearFilters = () => {
     setSearchTerm("");
@@ -814,7 +814,7 @@ export default function KsebDetailReport() {
       0
     );
   };
-    const renderInvoice = (
+  const renderInvoice = (
     row,
     index
   ) => {
@@ -842,10 +842,10 @@ export default function KsebDetailReport() {
       )
         ? row.items
         : Array.isArray(
-            row?.invoice_items
-          )
-        ? row.invoice_items
-        : [];
+          row?.invoice_items
+        )
+          ? row.invoice_items
+          : [];
 
     return (
       <React.Fragment
@@ -1040,29 +1040,32 @@ export default function KsebDetailReport() {
                           style={{
                             background:
                               "#f1f5f9",
-                              
+
                           }}
                         >
                           <th
-                            style={
-                              itemThStyle
-                            }
+                            style={{
+                              ...itemThStyle,
+                              color: "white",
+                            }}
                           >
                             S.No
                           </th>
 
                           <th
-                            style={
-                              itemThStyle
-                            }
+                            style={{
+                              ...itemThStyle,
+                              color: "white",
+                            }}
                           >
                             Item
                           </th>
 
                           <th
-                            style={
-                              itemThStyle
-                            }
+                            style={{
+                              ...itemThStyle,
+                              color: "white",
+                            }}
                           >
                             Quantity
                           </th>
@@ -1070,8 +1073,7 @@ export default function KsebDetailReport() {
                           <th
                             style={{
                               ...itemThStyle,
-                              textAlign:
-                                "right",
+                              color: "white",
                             }}
                           >
                             Rate
@@ -1082,6 +1084,7 @@ export default function KsebDetailReport() {
                               ...itemThStyle,
                               textAlign:
                                 "right",
+                                color: "white",
                             }}
                           >
                             Amount
@@ -1098,24 +1101,24 @@ export default function KsebDetailReport() {
                             const quantity =
                               Number(
                                 item?.quantity ||
-                                  item?.qty ||
-                                  0
+                                item?.qty ||
+                                0
                               );
 
                             const rate =
                               Number(
                                 item?.rate ||
-                                  item?.price ||
-                                  0
+                                item?.price ||
+                                0
                               );
 
                             const itemAmount =
                               Number(
                                 item?.amount ||
-                                  item?.value ||
-                                  quantity *
-                                    rate ||
-                                  0
+                                item?.value ||
+                                quantity *
+                                rate ||
+                                0
                               );
 
                             return (
@@ -1253,22 +1256,22 @@ export default function KsebDetailReport() {
         (month) => {
           if (
             selectedMonth !==
-              "all" &&
+            "all" &&
             month.monthIndex !==
-              Number(
-                selectedMonth
-              )
+            Number(
+              selectedMonth
+            )
           ) {
             return false;
           }
 
           if (
             selectedYear !==
-              "all" &&
+            "all" &&
             Number(selectedYear) ===
-              currentFY &&
+            currentFY &&
             month.monthIndex >
-              currentCalendarMonth
+            currentCalendarMonth
           ) {
             return false;
           }
@@ -1285,7 +1288,7 @@ export default function KsebDetailReport() {
               return (
                 date &&
                 date.getMonth() ===
-                  month.monthIndex
+                month.monthIndex
               );
             }
           );
@@ -1631,13 +1634,13 @@ export default function KsebDetailReport() {
               title="Financial Year"
               value={
                 selectedYear ===
-                "all"
+                  "all"
                   ? "All"
                   : `FY ${selectedYear}-${String(
-                      Number(
-                        selectedYear
-                      ) + 1
-                    ).slice(-2)}`
+                    Number(
+                      selectedYear
+                    ) + 1
+                  ).slice(-2)}`
               }
               subtitle="April – March"
             />
@@ -1770,345 +1773,345 @@ export default function KsebDetailReport() {
             </button>
           </div>
         </div>
-                  {loading && (
+        {loading && (
+          <div
+            style={{
+              background: "#fff",
+              border: "1px solid #e5e7eb",
+              borderRadius: 10,
+              padding: 25,
+              textAlign: "center",
+              color: "#6b7280",
+              fontSize: 13,
+              fontWeight: 650,
+            }}
+          >
+            Loading KSEB detailed report...
+          </div>
+        )}
+
+        {!loading && error && (
+          <div
+            style={{
+              background: "#fff",
+              border: "1px solid #fecaca",
+              borderRadius: 10,
+              padding: 18,
+              color: "#b91c1c",
+              fontSize: 13,
+              fontWeight: 650,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {!loading && !error && (
+          <div
+            className="kseb-detail-scroll"
+            style={{
+              paddingBottom: 30,
+            }}
+          >
             <div
               style={{
                 background: "#fff",
                 border: "1px solid #e5e7eb",
                 borderRadius: 10,
-                padding: 25,
-                textAlign: "center",
-                color: "#6b7280",
-                fontSize: 13,
-                fontWeight: 650,
-              }}
-            >
-              Loading KSEB detailed report...
-            </div>
-          )}
-
-          {!loading && error && (
-            <div
-              style={{
-                background: "#fff",
-                border: "1px solid #fecaca",
-                borderRadius: 10,
-                padding: 18,
-                color: "#b91c1c",
-                fontSize: 13,
-                fontWeight: 650,
-              }}
-            >
-              {error}
-            </div>
-          )}
-
-          {!loading && !error && (
-            <div
-              className="kseb-detail-scroll"
-              style={{
-                paddingBottom: 30,
+                overflow: "hidden",
+                boxShadow:
+                  "0 2px 8px rgba(15,23,42,.04)",
               }}
             >
               <div
                 style={{
-                  background: "#fff",
-                  border: "1px solid #e5e7eb",
-                  borderRadius: 10,
-                  overflow: "hidden",
-                  boxShadow:
-                    "0 2px 8px rgba(15,23,42,.04)",
+                  padding:
+                    screenWidth < 700
+                      ? "10px 12px"
+                      : "11px 14px",
+                  borderBottom:
+                    "1px solid #e5e7eb",
+                  display: "flex",
+                  justifyContent:
+                    "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  flexWrap: "wrap",
                 }}
               >
-                <div
-                  style={{
-                    padding:
-                      screenWidth < 700
-                        ? "10px 12px"
-                        : "11px 14px",
-                    borderBottom:
-                      "1px solid #e5e7eb",
-                    display: "flex",
-                    justifyContent:
-                      "space-between",
-                    alignItems: "center",
-                    gap: 10,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div>
-                    <div
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 850,
-                        color: "#111827",
-                      }}
-                    >
-                      Invoice Transactions
-                    </div>
-
-                    <div
-                      style={{
-                        marginTop: 2,
-                        fontSize: 11,
-                        color: "#6b7280",
-                      }}
-                    >
-                      Month • Invoice Date •
-                      Invoice No • Reference •
-                      Amount • Voucher Type
-                    </div>
+                <div>
+                  <div
+                    style={{
+                      fontSize: 15,
+                      fontWeight: 850,
+                      color: "#111827",
+                    }}
+                  >
+                    Invoice Transactions
                   </div>
 
                   <div
                     style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 7,
-                      flexWrap: "wrap",
+                      marginTop: 2,
+                      fontSize: 11,
+                      color: "#6b7280",
                     }}
                   >
-                    <span
-                      style={{
-                        padding:
-                          "5px 8px",
-                        borderRadius: 6,
-                        background:
-                          "#f8fafc",
-                        border:
-                          "1px solid #e5e7eb",
-                        color: "#475569",
-                        fontSize: 11,
-                        fontWeight: 750,
-                      }}
-                    >
-                      {tableRows.length}{" "}
-                      records
-                    </span>
-
-                    <span
-                      style={{
-                        padding:
-                          "5px 8px",
-                        borderRadius: 6,
-                        background:
-                          "#eff6ff",
-                        border:
-                          "1px solid #bfdbfe",
-                        color: "#1d4ed8",
-                        fontSize: 11,
-                        fontWeight: 750,
-                      }}
-                    >
-                      Future invoices hidden
-                    </span>
+                    Month • Invoice Date •
+                    Invoice No • Reference •
+                    Amount • Voucher Type
                   </div>
                 </div>
 
-                {tableRows.length === 0 ? (
-                  <div
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 7,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span
                     style={{
-                      padding: 35,
-                      textAlign: "center",
-                      color: "#6b7280",
-                      fontSize: 13,
+                      padding:
+                        "5px 8px",
+                      borderRadius: 6,
+                      background:
+                        "#f8fafc",
+                      border:
+                        "1px solid #e5e7eb",
+                      color: "#475569",
+                      fontSize: 11,
+                      fontWeight: 750,
                     }}
                   >
-                    No invoice transactions
-                    found for the selected
-                    filters.
-                  </div>
-                ) : (
-                  <div
+                    {tableRows.length}{" "}
+                    records
+                  </span>
+
+                  <span
                     style={{
-                      overflowX: "auto",
-                      overflowY: "visible",
-                      width: "100%",
+                      padding:
+                        "5px 8px",
+                      borderRadius: 6,
+                      background:
+                        "#eff6ff",
+                      border:
+                        "1px solid #bfdbfe",
+                      color: "#1d4ed8",
+                      fontSize: 11,
+                      fontWeight: 750,
                     }}
                   >
-                    <table className="kseb-detail-main-table">
-                      <thead>
-                        <tr>
-                          <th
-                            style={{
-                              padding:
-                                "9px 10px",
-                              width: 55,
-                              textAlign:
-                                "center",
-                              fontSize: 11,
-                              fontWeight: 800,
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            S.No
-                          </th>
+                    Future invoices hidden
+                  </span>
+                </div>
+              </div>
 
-                          <th
-                            style={{
-                              padding:
-                                "9px 10px",
-                              width: 90,
-                              textAlign:
-                                "center",
-                              fontSize: 11,
-                              fontWeight: 800,
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            Month
-                          </th>
-
-                          <th
-                            style={{
-                              padding:
-                                "9px 10px",
-                              width: 125,
-                              fontSize: 11,
-                              fontWeight: 800,
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            Invoice Date
-                          </th>
-
-                          <th
-                            style={{
-                              padding:
-                                "9px 10px",
-                              minWidth: 135,
-                              fontSize: 11,
-                              fontWeight: 800,
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            Invoice No
-                          </th>
-
-                          <th
-                            style={{
-                              padding:
-                                "9px 10px",
-                              minWidth: 180,
-                              fontSize: 11,
-                              fontWeight: 800,
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            Order / Reference
-                          </th>
-
-                          <th
-                            style={{
-                              padding:
-                                "9px 10px",
-                              width: 150,
-                              textAlign:
-                                "right",
-                              fontSize: 11,
-                              fontWeight: 800,
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            Invoice Amount
-                          </th>
-
-                          <th
-                            style={{
-                              padding:
-                                "9px 10px",
-                              minWidth: 125,
-                              fontSize: 11,
-                              fontWeight: 800,
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            Voucher Type
-                          </th>
-                        </tr>
-                      </thead>
-
-                      <tbody>
-                        {tableRows.map(
-                          (
-                            row,
-                            index
-                          ) =>
-                            renderInvoice(
-                              row,
-                              index
-                            )
-                        )}
-                      </tbody>
-
-                      <tfoot>
-                        <tr
+              {tableRows.length === 0 ? (
+                <div
+                  style={{
+                    padding: 35,
+                    textAlign: "center",
+                    color: "#6b7280",
+                    fontSize: 13,
+                  }}
+                >
+                  No invoice transactions
+                  found for the selected
+                  filters.
+                </div>
+              ) : (
+                <div
+                  style={{
+                    overflowX: "auto",
+                    overflowY: "visible",
+                    width: "100%",
+                  }}
+                >
+                  <table className="kseb-detail-main-table">
+                    <thead>
+                      <tr>
+                        <th
                           style={{
-                            background:
-                              "#f8fafc",
-                            borderTop:
-                              "2px solid #cbd5e1",
+                            padding:
+                              "9px 10px",
+                            width: 55,
+                            textAlign:
+                              "center",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            whiteSpace:
+                              "nowrap",
                           }}
                         >
-                          <td
-                            colSpan={5}
-                            style={{
-                              padding:
-                                "10px 12px",
-                              textAlign:
-                                "right",
-                              fontSize: 12,
-                              fontWeight: 850,
-                              color:
-                                "#374151",
-                            }}
-                          >
-                            Total
-                          </td>
+                          S.No
+                        </th>
 
-                          <td
-                            style={{
-                              padding:
-                                "10px 12px",
-                              textAlign:
-                                "right",
-                              fontSize: 13,
-                              fontWeight: 900,
-                              color:
-                                "#111827",
-                              whiteSpace:
-                                "nowrap",
-                            }}
-                          >
-                            ₹{" "}
-                            {formatAmount(
-                              totalAmount
-                            )}
-                          </td>
+                        <th
+                          style={{
+                            padding:
+                              "9px 10px",
+                            width: 90,
+                            textAlign:
+                              "center",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            whiteSpace:
+                              "nowrap",
+                          }}
+                        >
+                          Month
+                        </th>
 
-                          <td
-                            style={{
-                              padding:
-                                "10px 12px",
-                            }}
-                          />
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                )}
-              </div>
+                        <th
+                          style={{
+                            padding:
+                              "9px 10px",
+                            width: 125,
+                            fontSize: 11,
+                            fontWeight: 800,
+                            whiteSpace:
+                              "nowrap",
+                          }}
+                        >
+                          Invoice Date
+                        </th>
+
+                        <th
+                          style={{
+                            padding:
+                              "9px 10px",
+                            minWidth: 135,
+                            fontSize: 11,
+                            fontWeight: 800,
+                            whiteSpace:
+                              "nowrap",
+                          }}
+                        >
+                          Invoice No
+                        </th>
+
+                        <th
+                          style={{
+                            padding:
+                              "9px 10px",
+                            minWidth: 180,
+                            fontSize: 11,
+                            fontWeight: 800,
+                            whiteSpace:
+                              "nowrap",
+                          }}
+                        >
+                          Order / Reference
+                        </th>
+
+                        <th
+                          style={{
+                            padding:
+                              "9px 10px",
+                            width: 150,
+                            textAlign:
+                              "right",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            whiteSpace:
+                              "nowrap",
+                          }}
+                        >
+                          Invoice Amount
+                        </th>
+
+                        <th
+                          style={{
+                            padding:
+                              "9px 10px",
+                            minWidth: 125,
+                            fontSize: 11,
+                            fontWeight: 800,
+                            whiteSpace:
+                              "nowrap",
+                          }}
+                        >
+                          Voucher Type
+                        </th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {tableRows.map(
+                        (
+                          row,
+                          index
+                        ) =>
+                          renderInvoice(
+                            row,
+                            index
+                          )
+                      )}
+                    </tbody>
+
+                    <tfoot>
+                      <tr
+                        style={{
+                          background:
+                            "#f8fafc",
+                          borderTop:
+                            "2px solid #cbd5e1",
+                        }}
+                      >
+                        <td
+                          colSpan={5}
+                          style={{
+                            padding:
+                              "10px 12px",
+                            textAlign:
+                              "right",
+                            fontSize: 12,
+                            fontWeight: 850,
+                            color:
+                              "#374151",
+                          }}
+                        >
+                          Total
+                        </td>
+
+                        <td
+                          style={{
+                            padding:
+                              "10px 12px",
+                            textAlign:
+                              "right",
+                            fontSize: 13,
+                            fontWeight: 900,
+                            color:
+                              "#111827",
+                            whiteSpace:
+                              "nowrap",
+                          }}
+                        >
+                          ₹{" "}
+                          {formatAmount(
+                            totalAmount
+                          )}
+                        </td>
+
+                        <td
+                          style={{
+                            padding:
+                              "10px 12px",
+                          }}
+                        />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      
+          </div>
+        )}
+      </div>
+
     </>
   );
 }

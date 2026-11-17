@@ -1,14 +1,10 @@
 <?php
 
-require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/db_connect.php';
 
 date_default_timezone_set("Asia/Kolkata");
 
 header("Content-Type: application/json; charset=UTF-8");
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Methods: POST, GET, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, x-api-key");
 
 if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
     http_response_code(200);

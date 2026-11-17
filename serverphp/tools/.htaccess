@@ -1,0 +1,10 @@
+# Nothing in this folder may be opened from the browser
+# (Google key, scraped results, logs, Python code).
+# The web app only uses serverphp/run_webscraper.php.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

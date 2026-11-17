@@ -3,8 +3,8 @@ import { apiFetch } from "../../api/apiClient";
 import { auth, db } from "../../components/firebase";
 import { doc, getDoc } from "firebase/firestore";
 
-export default function CreatePartyModal({ onClose, onPartyCreated }) {
-  const [formData, setFormData] = useState({
+export default function CreatePartyModal({ onClose, onPartyCreated, initialData }) {
+  const [formData, setFormData] = useState(() => ({
     party_ledger_name: "",
     group_name: "",
     gst_registration_type: "",
@@ -24,7 +24,9 @@ export default function CreatePartyModal({ onClose, onPartyCreated }) {
     decision_maker: "",
     referred_by: "",
     added_by: "",
-  });
+    // Values filled in from Shop Finder (web scraper), if any.
+    ...(initialData || {}),
+  }));
 
   const [loading, setLoading] = useState(false);
   const [loggedInUser, setLoggedInUser] = useState("");

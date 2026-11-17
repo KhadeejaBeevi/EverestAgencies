@@ -2,9 +2,6 @@
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
 
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Methods: POST, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type");
 header("Content-Type: application/json");
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -60,6 +57,29 @@ $tender_dispatched_date =
 
 $tender_everest_executive_email =
     $_POST["tender_everest_executive_email"] ?? "";
+
+/*
+|--------------------------------------------------------------------------
+| SENT VIA (how the quotation was sent to KSEB)
+|--------------------------------------------------------------------------
+| dispatch_mode: "Mail", "Courier", "Both" or empty (not dispatched yet)
+*/
+
+$dispatch_mode = trim($_POST["dispatch_mode"] ?? "");
+
+if (!in_array($dispatch_mode, ["Mail", "Courier", "Both"], true)) {
+    $dispatch_mode = null;
+}
+
+// Empty dates must be NULL for DATE columns
+$nullIfEmpty = function ($v) {
+    return ($v === "" || $v === null) ? null : $v;
+};
+
+$opening_date                   = $nullIfEmpty($opening_date);
+$quotation_date                 = $nullIfEmpty($quotation_date);
+$quotation_submission_last_date = $nullIfEmpty($quotation_submission_last_date);
+$tender_dispatched_date         = $nullIfEmpty($tender_dispatched_date);
 
 /*
 |--------------------------------------------------------------------------
@@ -191,15 +211,16 @@ $stmt = $conn->prepare("
         executive_name,
         tender_receipt_email,
         tender_dispatched_date,
-        tender_everest_executive_email
+        tender_everest_executive_email,
+        dispatch_mode
     )
     VALUES (
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     )
 ");
 
 $stmt->bind_param(
-    "ssssssssssss",
+    "sssssssssssss",
     $tender_invited_kseb_office,
     $opening_date,
     $opening_time,
@@ -211,7 +232,8 @@ $stmt->bind_param(
     $executive_name,
     $tender_receipt_email,
     $tender_dispatched_date,
-    $tender_everest_executive_email
+    $tender_everest_executive_email,
+    $dispatch_mode
 );
 
 if ($stmt->execute()) {

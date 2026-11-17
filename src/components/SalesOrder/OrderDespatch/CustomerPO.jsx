@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Banner from "../../Banner/Banner.jsx";
-import "./OrderDelivery.css";
+import "./OrderDespatch.css";
 import {
     Attachments,
     PassToDeliveryModal,
@@ -13,14 +13,14 @@ import {
     useCurrentUser,
     RefLines,
     splitRefs
-} from "./orderDeliveryShared.jsx";
+} from "./orderDespatchShared.jsx";
 
 /* =========================================================
    CUSTOMER PO
    POs received from customers. Each PO can be linked to its
    quotation number(s); invoices made in Tally against those
    quotations (or typed on the PO) are found automatically.
-   Invoiced POs are passed to the Order To Delivery page.
+   Invoiced POs are passed to the Order To Despatch page.
 ========================================================= */
 
 const emptyForm = {
@@ -174,7 +174,7 @@ export default function CustomerPO() {
                 <div className="od-header">
                     <div>
                         <h1>Customer PO</h1>
-                        <p>Purchase orders received from customers. Invoiced POs go to <Link to="/ordertodelivery">Order To Delivery</Link>.</p>
+                        <p>Purchase orders received from customers. Invoiced POs go to <Link to="/ordertodespatch">Order To Despatch</Link>.</p>
                     </div>
                     <button className="od-btn od-btn-green" onClick={() => openForm()}>+ Add PO</button>
                 </div>

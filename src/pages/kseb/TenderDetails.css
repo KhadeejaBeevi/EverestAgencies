@@ -211,7 +211,7 @@
     border-collapse: collapse;
 
     /*
-       Keep enough width for all 18 columns
+       Keep enough width for all 19 columns
     */
     min-width: 3200px;
     width: max-content;
@@ -306,14 +306,14 @@
    SECOND COLUMN - STICKY
 ========================================================= */
 
-.tender-table th:nth-child(2) {
+.tender_table-wrapper .tender-table th:nth-child(2) {
     position: sticky;
     left: 70px;
     background: #1e3a8a;
     z-index: 200;
 }
 
-.tender-table td:nth-child(2) {
+.tender_table-wrapper .tender-table td:nth-child(2) {
     position: sticky;
     left: 70px;
     background: #fff;
@@ -325,14 +325,14 @@
    THIRD COLUMN - STICKY
 ========================================================= */
 
-.tender-table th:nth-child(3) {
+.tender_table-wrapper .tender-table th:nth-child(3) {
     position: sticky;
     left: 220px;
     background: #1e3a8a;
     z-index: 200;
 }
 
-.tender-table td:nth-child(3) {
+.tender_table-wrapper .tender-table td:nth-child(3) {
     position: sticky;
     left: 220px;
     background: #fff;
@@ -344,8 +344,8 @@
    KSEB OFFICE COLUMN
 ========================================================= */
 
-.tender-table th:nth-child(3),
-.tender-table td:nth-child(3) {
+.tender_table-wrapper .tender-table th:nth-child(3),
+.tender_table-wrapper .tender-table td:nth-child(3) {
     min-width: 220px;
     max-width: 220px;
     width: 220px;
@@ -362,8 +362,8 @@
    QUOTATION NOTICE NUMBER
 ========================================================= */
 
-.tender-table th:nth-child(6),
-.tender-table td:nth-child(6) {
+.tender_table-wrapper .tender-table th:nth-child(6),
+.tender_table-wrapper .tender-table td:nth-child(6) {
     min-width: 220px;
     max-width: 220px;
     width: 220px;
@@ -373,6 +373,20 @@
     overflow-wrap: anywhere;
 
     vertical-align: top;
+}
+
+
+/* =========================================================
+   SENT VIA - COLUMN 9
+   (column widths below are by position: if you add or
+   remove a column, renumber the nth-child selectors)
+========================================================= */
+
+.tender_table-wrapper .tender-table th:nth-child(9),
+.tender_table-wrapper .tender-table td:nth-child(9) {
+    min-width: 140px;
+    width: 140px;
+    white-space: nowrap;
 }
 
 
@@ -380,8 +394,8 @@
    TENDER ITEM DATA
 ========================================================= */
 
-.tender-table th:nth-child(10),
-.tender-table td:nth-child(10) {
+.tender_table-wrapper .tender-table th:nth-child(11),
+.tender_table-wrapper .tender-table td:nth-child(11) {
     min-width: 220px;
     max-width: 220px;
     width: 220px;
@@ -395,12 +409,12 @@
 
 
 /* =========================================================
-   EXECUTIVE EMAIL - COLUMN 14
+   EXECUTIVE EMAIL - COLUMN 15
    IMPORTANT FIX
 ========================================================= */
 
-.tender-table th:nth-child(14),
-.tender-table td:nth-child(14) {
+.tender_table-wrapper .tender-table th:nth-child(15),
+.tender_table-wrapper .tender-table td:nth-child(15) {
     min-width: 250px;
     max-width: 250px;
     width: 250px;
@@ -420,11 +434,11 @@
 
 
 /* =========================================================
-   TENDER DISPATCHED DATE - COLUMN 15
+   TENDER DISPATCHED DATE - COLUMN 16
 ========================================================= */
 
-.tender-table th:nth-child(15),
-.tender-table td:nth-child(15) {
+.tender_table-wrapper .tender-table th:nth-child(16),
+.tender_table-wrapper .tender-table td:nth-child(16) {
     min-width: 180px;
     max-width: 180px;
     width: 180px;
@@ -435,11 +449,11 @@
 
 
 /* =========================================================
-   COMPARISON - COLUMN 16
+   COMPARISON - COLUMN 17
 ========================================================= */
 
-.tender-table th:nth-child(16),
-.tender-table td:nth-child(16) {
+.tender_table-wrapper .tender-table th:nth-child(17),
+.tender_table-wrapper .tender-table td:nth-child(17) {
     min-width: 300px;
     max-width: 350px;
     width: 300px;
@@ -453,11 +467,11 @@
 
 
 /* =========================================================
-   ORDER RECEIVED STATUS - COLUMN 17
+   ORDER RECEIVED STATUS - COLUMN 18
 ========================================================= */
 
-.tender-table th:nth-child(17),
-.tender-table td:nth-child(17) {
+.tender_table-wrapper .tender-table th:nth-child(18),
+.tender_table-wrapper .tender-table td:nth-child(18) {
     min-width: 160px;
     max-width: 180px;
     width: 160px;
@@ -467,11 +481,11 @@
 
 
 /* =========================================================
-   ACTION - COLUMN 18
+   ACTION - COLUMN 19
 ========================================================= */
 
-.tender-table th:nth-child(18),
-.tender-table td:nth-child(18) {
+.tender_table-wrapper .tender-table th:nth-child(19),
+.tender_table-wrapper .tender-table td:nth-child(19) {
     min-width: 180px;
     width: 180px;
 
@@ -1144,7 +1158,7 @@
 /*
    KSEB Office
 */
-.tender-table td:nth-child(3) {
+.tender_table-wrapper .tender-table td:nth-child(3) {
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
@@ -1153,7 +1167,7 @@
 /*
    Quotation Notice
 */
-.tender-table td:nth-child(6) {
+.tender_table-wrapper .tender-table td:nth-child(6) {
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
@@ -1162,7 +1176,7 @@
 /*
    Tender Item Data
 */
-.tender-table td:nth-child(10) {
+.tender_table-wrapper .tender-table td:nth-child(11) {
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
@@ -1171,7 +1185,7 @@
 /*
    Executive Email
 */
-.tender-table td:nth-child(14) {
+.tender_table-wrapper .tender-table td:nth-child(15) {
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
@@ -1184,7 +1198,7 @@
 /*
    Comparison
 */
-.tender-table td:nth-child(16) {
+.tender_table-wrapper .tender-table td:nth-child(17) {
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
@@ -1226,7 +1240,7 @@
    SELECT INSIDE STATUS COLUMN
 ========================================================= */
 
-.tender-table td:nth-child(17) select {
+.tender_table-wrapper .tender-table td:nth-child(18) select {
     min-width: 130px;
 }
 
@@ -1235,7 +1249,7 @@
    EDIT MODE - EMAIL
 ========================================================= */
 
-.tender-table td:nth-child(14) input {
+.tender_table-wrapper .tender-table td:nth-child(15) input {
     min-width: 220px;
 
     width: 220px;
@@ -1248,7 +1262,7 @@
    EDIT MODE - COMPARISON
 ========================================================= */
 
-.tender-table td:nth-child(16) textarea {
+.tender_table-wrapper .tender-table td:nth-child(17) textarea {
     width: 280px;
 
     min-width: 280px;
@@ -1282,4 +1296,54 @@
 
 .tender_table-wrapper::-webkit-scrollbar-thumb:hover {
     background: #64748b;
+}
+/* =========================================================
+   SENT VIA (MAIL / COURIER / BOTH)
+========================================================= */
+
+.dispatch-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.dispatch-mail {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.dispatch-courier {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.dispatch-both {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dispatch-pending {
+    color: #9ca3af;
+    font-style: italic;
+    font-size: 13px;
+}
+
+
+/* =========================================================
+   EDIT TENDER MODAL
+========================================================= */
+
+.edit-tender-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+    margin-bottom: 16px;
+    padding: 10px 14px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    font-size: 14px;
 }

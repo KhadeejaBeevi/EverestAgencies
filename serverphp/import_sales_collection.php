@@ -370,7 +370,7 @@ class XlsxStreamReader
 /* =========================================================
    COLUMN MAPPING  (database column => Excel header)
 
-   The Excel export currently has 69 columns (A..BQ).
+   The Excel export currently has 73 columns (A..BU).
    Columns are located by their header text in row 1, so
    inserting / reordering columns in the Excel export will
    not break the import.
@@ -380,6 +380,7 @@ class XlsxStreamReader
    Excel columns NOT imported:
      $MasterId, $VoucherId, $AlteredOn, $BasicDueDateOfPymt,
      $BasicOrderRef, $VchOrderIndexExecutive, $PartyGSTIN,
+     $LedgerName, $Name, $BillType, $BillCreditPeriod,
      $EvePymtDueDate, $EveEVE_COMMON_FIELDEXE_ENTRY,
      $EveEVE_COMMON_TELECALLER_ENTRY, $EveEVE_COMMON_SALESCO_ENTRY
 ========================================================= */
@@ -445,7 +446,7 @@ $columnMap = [
     ["db" => "EveEveRoundOffAmt",     "excel" => '$EveEveRoundOffAmt',                    "type" => "d", "optional" => true],
     ["db" => "EveEveHandChrgsAmt",    "excel" => '$EveEveHandChrgsAmt',                   "type" => "d", "optional" => true],
 
-    /* Bill-wise details of the voucher (69-column export) */
+    /* Bill-wise details of the voucher (new in the 73-column export) */
     ["db" => "ADCBillName",           "excel" => '$ADCBillName',                          "type" => "s", "optional" => true],
     ["db" => "ADCBillType",           "excel" => '$ADCBillType',                          "type" => "s", "optional" => true],
     ["db" => "ADCBillCrPeriod",       "excel" => '$ADCBillCrPeriod',                      "type" => "s", "optional" => true],
@@ -484,6 +485,7 @@ try {
 $possibleFiles = [
     __DIR__ . "/EverestCRMSALES COLLECTION.xlsx",
     __DIR__ . "/EverestCRMSALES_COLLECTION.xlsx",
+    __DIR__ . "/EverestCRMSALES_COLLECTION1.xlsx",
     __DIR__ . "/EverestCRMSALES COLLECTION (1).xlsx"
 ];
 

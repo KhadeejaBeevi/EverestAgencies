@@ -72,8 +72,8 @@
     background: #fee2e2;
 }
 
-.tender-table th:nth-child(12),
-.tender-table td:nth-child(12) {
+.tender-table-wrapper .tender-table th:nth-child(12),
+.tender-table-wrapper .tender-table td:nth-child(12) {
     min-width: 220px;
     max-width: 220px;
     width: 220px;
@@ -495,8 +495,8 @@
    COMPARISON COLUMN - DESKTOP
    ========================================================= */
 
-.tender-table th:nth-child(13),
-.tender-table td:nth-child(13),
+.tender-table-wrapper .tender-table th:nth-child(14),
+.tender-table-wrapper .tender-table td:nth-child(14),
 .comparison-column {
     width: 460px;
     min-width: 460px;
@@ -506,8 +506,8 @@
     overflow: hidden;
 }
 
-.tender-table th:nth-child(14),
-.tender-table td:nth-child(14) {
+.tender-table-wrapper .tender-table th:nth-child(15),
+.tender-table-wrapper .tender-table td:nth-child(15) {
     width: 150px;
     min-width: 150px;
     max-width: 150px;
@@ -633,13 +633,13 @@
     color: #374151;
 }
 
-.tender-table td:nth-child(14) {
+.tender-table-wrapper .tender-table td:nth-child(15) {
     white-space: normal;
 }
 
-.tender-table td:nth-child(14) .tender-save-btn,
-.tender-table td:nth-child(14) .tender-cancel-btn,
-.tender-table td:nth-child(14) .tender-edit-btn {
+.tender-table-wrapper .tender-table td:nth-child(15) .tender-save-btn,
+.tender-table-wrapper .tender-table td:nth-child(15) .tender-cancel-btn,
+.tender-table-wrapper .tender-table td:nth-child(15) .tender-edit-btn {
     display: inline-block;
     margin: 3px;
     box-sizing: border-box;
@@ -717,4 +717,49 @@
         box-sizing: border-box;
     }
 
+}
+
+
+/* =========================================================
+   SENT VIA - COLUMN 13 (read only)
+   Column widths in this file are by position and scoped to
+   .tender-table-wrapper so they don't leak onto Tender Details.
+   ========================================================= */
+
+.tender-table-wrapper .tender-table th:nth-child(13),
+.tender-table-wrapper .tender-table td:nth-child(13) {
+    min-width: 140px;
+    width: 140px;
+    white-space: nowrap;
+    vertical-align: top;
+}
+
+.dispatch-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.dispatch-mail {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.dispatch-courier {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.dispatch-both {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dispatch-pending {
+    color: #9ca3af;
+    font-style: italic;
+    font-size: 13px;
 }

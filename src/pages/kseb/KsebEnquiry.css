@@ -1,0 +1,466 @@
+.kenq-container {
+    min-height: 100vh;
+    padding: 24px;
+    background: #f5f7fb;
+    font-family: "Segoe UI", sans-serif;
+    color: #1f2937;
+    box-sizing: border-box;
+}
+
+.kenq-container *,
+.kenq-overlay * {
+    box-sizing: border-box;
+}
+
+/* HEADER */
+.kenq-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.kenq-header h2 {
+    margin: 0;
+    color: #1e3a8a;
+    font-size: 28px;
+    font-weight: 700;
+}
+
+.kenq-sub {
+    margin: 4px 0 0;
+    color: #6b7280;
+    font-size: 14px;
+}
+
+/* BUTTONS */
+.kenq-primary,
+.kenq-secondary,
+.kenq-attach,
+.kenq-delete {
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: 600;
+    font-family: inherit;
+}
+
+.kenq-primary {
+    background: #16a34a;
+    color: #fff;
+    padding: 11px 20px;
+}
+.kenq-primary:hover { background: #15803d; }
+
+/* Another page sets a global button[type="submit"] style; undo it here */
+.kenq-container .kenq-primary,
+.kenq-modal button.kenq-primary[type="submit"] {
+    width: auto;
+    margin: 0;
+    border-radius: 8px;
+    font-size: 15px;
+    box-shadow: none;
+    background: #16a34a;
+    padding: 11px 22px;
+}
+.kenq-modal button.kenq-primary[type="submit"]:hover { background: #15803d; }
+.kenq-modal button.kenq-primary[type="submit"]:disabled { opacity: 0.6; }
+
+.kenq-box {
+    margin: 0;
+    max-width: none;
+    width: auto;
+    box-shadow: none;
+}
+.kenq-primary:disabled { opacity: 0.6; cursor: default; }
+
+.kenq-secondary {
+    background: #e5e7eb;
+    color: #374151;
+    padding: 11px 20px;
+}
+
+.kenq-attach {
+    display: block;
+    margin-top: 6px;
+    background: #1e3a8a;
+    color: #fff;
+    padding: 7px 12px;
+    font-size: 13px;
+}
+.kenq-attach:disabled { opacity: 0.6; }
+
+.kenq-delete {
+    background: #fee2e2;
+    color: #b91c1c;
+    padding: 6px 10px;
+    font-size: 13px;
+}
+
+.kenq-link-btn {
+    background: none;
+    border: none;
+    padding: 4px 0;
+    color: #1d4ed8;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.kenq-icon-btn {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    background: #fff;
+    color: #6b7280;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+}
+.kenq-icon-btn:hover { color: #b91c1c; border-color: #fca5a5; }
+
+/* INPUTS */
+.kenq-input {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 14px;
+    font-family: inherit;
+    background: #fff;
+    color: inherit;
+}
+.kenq-input:focus {
+    outline: none;
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+.kenq-input[readonly] { background: #f3f4f6; color: #374151; }
+
+.kenq-textarea {
+    min-height: 180px;
+    resize: vertical;
+    line-height: 1.5;
+}
+
+/* TOOLBAR */
+.kenq-toolbar {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 14px;
+}
+.kenq-toolbar .kenq-input { max-width: 380px; }
+
+.kenq-tabs {
+    display: flex;
+    background: #e5e7eb;
+    border-radius: 8px;
+    padding: 3px;
+}
+.kenq-tabs button {
+    border: none;
+    background: none;
+    padding: 7px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+    color: #4b5563;
+    font-family: inherit;
+}
+.kenq-tabs button.active { background: #fff; color: #1e3a8a; }
+
+/* TABLE */
+.kenq-table-wrap {
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    overflow-x: auto;
+}
+
+.kenq-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+.kenq-table th {
+    background: #1e3a8a;
+    color: #fff;
+    text-align: left;
+    padding: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.kenq-table td {
+    padding: 12px;
+    border-bottom: 1px solid #eef0f4;
+    vertical-align: top;
+}
+.kenq-table tbody tr:hover { background: #f9fafb; }
+.kenq-table a { color: #1d4ed8; text-decoration: none; word-break: break-all; }
+
+.kenq-details {
+    white-space: pre-wrap;
+    min-width: 220px;
+    max-width: 420px;
+}
+
+.kenq-muted { color: #6b7280; font-size: 12px; margin-top: 2px; }
+.kenq-empty { text-align: center; color: #6b7280; padding: 30px !important; }
+
+.kenq-badge {
+    display: inline-block;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+}
+
+.kenq-pdf {
+    display: inline-block;
+    background: #dcfce7;
+    color: #166534 !important;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+}
+
+/* ENQUIRY ATTACHMENTS */
+.kenq-upload {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 8px 14px;
+    border: 1px dashed #93c5fd;
+    border-radius: 8px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.kenq-upload:hover { background: #dbeafe; }
+.kenq-upload input { display: none; }
+
+.kenq-file-list {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 0;
+}
+.kenq-file-list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    margin-bottom: 6px;
+    font-size: 13px;
+    word-break: break-all;
+}
+.kenq-file-list small { color: #6b7280; }
+.kenq-file-list .kenq-icon-btn { width: 28px; height: 28px; font-size: 16px; }
+
+.kenq-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    white-space: normal;
+}
+.kenq-thumb {
+    width: 56px;
+    height: 56px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid #e5e7eb;
+    display: block;
+}
+.kenq-file-chip {
+    display: inline-block;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: #f3f4f6;
+    color: #1f2937;
+    padding: 5px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+}
+
+/* AREA PICKER */
+.kenq-picker { position: relative; }
+
+.kenq-picker-btn {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 14px;
+    font-family: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.kenq-picker-btn em { color: #6b7280; font-style: normal; font-size: 13px; }
+.kenq-placeholder { color: #9ca3af; }
+.kenq-caret { color: #6b7280; }
+
+.kenq-picker-menu {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    background: #fff;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.12);
+    padding: 8px;
+}
+.kenq-picker-menu ul {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    max-height: 260px;
+    overflow-y: auto;
+}
+.kenq-picker-menu li {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+.kenq-picker-menu li:hover,
+.kenq-picker-menu li.active { background: #eff6ff; }
+.kenq-picker-menu li small { color: #6b7280; white-space: nowrap; }
+
+/* MODAL */
+.kenq-overlay {
+    position: fixed;
+    inset: 0;
+    /* above the sticky top menu bar (z-index 99999) */
+    z-index: 100000;
+    background: rgba(15, 23, 42, 0.5);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 30px 16px;
+    overflow-y: auto;
+}
+
+.kenq-modal {
+    width: 100%;
+    max-width: 1100px;
+    background: #f5f7fb;
+    border-radius: 12px;
+    font-family: "Segoe UI", sans-serif;
+    color: #1f2937;
+}
+
+.kenq-modal-head,
+.kenq-modal-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 20px;
+    background: #fff;
+}
+.kenq-modal-head { border-radius: 12px 12px 0 0; border-bottom: 1px solid #e5e7eb; }
+.kenq-modal-head h3 { margin: 0; color: #1e3a8a; }
+.kenq-modal-foot {
+    justify-content: flex-end;
+    gap: 10px;
+    border-radius: 0 0 12px 12px;
+    border-top: 1px solid #e5e7eb;
+}
+
+.kenq-modal-body {
+    display: grid;
+    grid-template-columns: 1.1fr 1.4fr 0.7fr;
+    gap: 16px;
+    padding: 20px;
+}
+
+.kenq-box {
+    background: #fff;
+    border-radius: 10px;
+    padding: 16px;
+    border: 1px solid #e5e7eb;
+}
+.kenq-box h4 {
+    margin: 0 0 12px;
+    font-size: 15px;
+    color: #1e3a8a;
+}
+
+.kenq-field { margin-bottom: 14px; }
+.kenq-field label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: #4b5563;
+    margin-bottom: 6px;
+}
+
+.kenq-multi-row {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+/* MOBILE */
+@media (max-width: 900px) {
+    .kenq-modal-body { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 768px) {
+    .kenq-container { padding: 16px; }
+    .kenq-header h2 { font-size: 22px; }
+    .kenq-toolbar { flex-direction: column; align-items: stretch; }
+    .kenq-toolbar .kenq-input { max-width: none; }
+
+    .kenq-table-wrap { background: none; box-shadow: none; }
+    .kenq-table thead { display: none; }
+    .kenq-table,
+    .kenq-table tbody,
+    .kenq-table tr,
+    .kenq-table td { display: block; width: 100%; }
+    .kenq-table tr {
+        background: #fff;
+        border-radius: 10px;
+        margin-bottom: 12px;
+        padding: 6px 0;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    .kenq-table td {
+        border: none;
+        padding: 6px 14px;
+        max-width: none;
+    }
+    .kenq-table td[data-label]:not([data-label=""])::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: #9ca3af;
+        margin-bottom: 2px;
+    }
+    .kenq-table td[data-label="#"] { display: none; }
+}

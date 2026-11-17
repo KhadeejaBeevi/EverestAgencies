@@ -526,7 +526,13 @@ function kseb_receipt_vouchers(mysqli $conn, ?string $invoiceKey = null): array
             $key = kseb_invoice_key($billName);
 
             if (!isset($voucher["bills"][$key])) {
-                $voucher["bills"][$key] = ["bill_name" => $billName, "amount" => 0.0];
+                $voucher["bills"][$key] = [
+                    "bill_name" => $billName,
+                    // KSEB ledger (office) the invoice belongs to: one
+                    // receipt can pay invoices of several offices.
+                    "ledger" => $ledger !== "" ? $ledger : $voucher["party"],
+                    "amount" => 0.0
+                ];
             }
 
             $voucher["bills"][$key]["amount"] += $amount;
@@ -628,7 +634,11 @@ function kseb_resolve_unnamed_bills(mysqli $conn, array &$vouchers): void
             $key = (string)array_key_first($matches);
 
             if (!isset($voucher["bills"][$key])) {
-                $voucher["bills"][$key] = ["bill_name" => $matches[$key], "amount" => 0.0];
+                $voucher["bills"][$key] = [
+                    "bill_name" => $matches[$key],
+                    "ledger" => $line["ledger"],
+                    "amount" => 0.0
+                ];
             }
 
             $voucher["bills"][$key]["amount"] += $line["amount"];
@@ -639,21 +649,105 @@ function kseb_resolve_unnamed_bills(mysqli $conn, array &$vouchers): void
     unset($voucher);
 }
 
+/*
+| Office part of a ledger name: "Security Deposit with KSEB ESD Udma"
+| and "KSEB-ESD-Udma C/o Revathy" are both "ksebesdudma". Same rule as
+| officeKey() of get_kseb_outstanding.php (double letters count once,
+| oo = u, ee = i, so small spelling differences still match).
+*/
+function kseb_office_key(string $name): string
+{
+    $text = strtolower($name);
+    $text = preg_replace('/\bc\s*\/\s*o\b.*$/', '', $text);
+    $text = preg_replace('/security\s*deposit|deposit|retention|\bwith\b|\bsd\b/', '', $text);
+    $text = preg_replace('/with\s*(?=kseb)/', '', $text);
+    $text = preg_replace('/\bsub[\s.\-]*stat(ion)?\b\.?|\bs\s*\/\s*s\b/', 'substation', $text);
+    $text = preg_replace('/[^a-z0-9]/', '', $text);
+    $text = str_replace(['oo', 'ee'], ['u', 'i'], $text);
+
+    return (string)preg_replace('/(.)\1+/', '$1', $text);
+}
+
+/*
+| This invoice's part of one deduction of a receipt.
+|
+| KSEB sometimes pays the bills of two offices in one receipt, e.g.
+| KSEB ED Kasaragod 4,81,440 + KSEB ESD Udma 1,92,930, less
+| "Security Deposit with KSEB ED Kasaragod" 24,072 and
+| "Security Deposit with KSEB ESD Udma" 9,647. A deduction whose
+| ledger names an office (same office key as a KSEB ledger of the
+| receipt) belongs only to that office's invoices: the Udma SD goes
+| fully to the Udma invoice(s), the Kasaragod SD to Kasaragod's.
+| Deductions without an office in their name (TDS, "Penalty- KSEB" ...)
+| belong to the receipt's own party (the first account line in Tally,
+| e.g. KSEB ED Kasaragod) when that office has invoices on the receipt.
+| Only when that is not known are they shared by all invoices in
+| proportion to the amount each one settled.
+*/
+function kseb_deduction_share(array $voucher, string $invoiceKey, string $ledger, float $amount): float
+{
+    $bill = $voucher["bills"][$invoiceKey] ?? null;
+
+    if ($bill === null || $voucher["bills_total"] <= 0) {
+        return 0.0;
+    }
+
+    // Settled amount per office on this receipt.
+    $officeTotals = [];
+
+    foreach ($voucher["bills"] as $other) {
+        $otherOffice = kseb_office_key((string)($other["ledger"] ?? ""));
+        $officeTotals[$otherOffice] = ($officeTotals[$otherOffice] ?? 0) + $other["amount"];
+    }
+
+    // One office only: every deduction is shared by its invoices.
+    if (count($officeTotals) > 1) {
+        // Office named in the deduction ledger, else the receipt's party.
+        $officeKey = kseb_office_key($ledger);
+
+        if (!isset($officeTotals[$officeKey])) {
+            $officeKey = kseb_office_key((string)$voucher["party"]);
+        }
+
+        if (($officeTotals[$officeKey] ?? 0) > 0) {
+            return kseb_office_key((string)($bill["ledger"] ?? "")) === $officeKey
+                ? $amount * $bill["amount"] / $officeTotals[$officeKey]
+                : 0.0;
+        }
+    }
+
+    return $amount * $bill["amount"] / $voucher["bills_total"];
+}
+
 // One invoice's part of one receipt voucher.
 function kseb_receipt_entry(array $voucher, string $invoiceKey): array
 {
     $settled = $voucher["bills"][$invoiceKey]["amount"] ?? 0.0;
     $share = $voucher["bills_total"] > 0 ? $settled / $voucher["bills_total"] : 0;
-    $bankShare = $voucher["bank_amount"] * $share;
 
     $deductions = [];
+    $deductionsTotal = 0.0;
+    $voucherDeductions = 0.0;
 
     foreach ($voucher["deductions"] as $ledger => $amount) {
+        $part = kseb_deduction_share($voucher, $invoiceKey, (string)$ledger, (float)$amount);
         $deductions[] = [
             "ledger" => $ledger,
-            "amount" => round($amount * $share, 2)
+            "amount" => round($part, 2)
         ];
+        $deductionsTotal += $part;
+        $voucherDeductions += $amount;
     }
+
+    /* Bank part of this invoice: what it settled less its own
+       deductions, when the voucher balances (bills = bank + deductions).
+       Otherwise in proportion, as before. */
+    $balanced = $voucher["bank_amount"] > 0.005
+        && abs($voucher["bills_total"] - $voucher["bank_amount"] - $voucherDeductions) < KSEB_RECEIPT_TOLERANCE;
+    $bankShare = $balanced
+        ? $settled - $deductionsTotal
+        : $voucher["bank_amount"] * $share;
+    $bankRatio = $voucher["bank_amount"] > 0.005 ? $bankShare / $voucher["bank_amount"] : $share;
 
     $bankAccounts = [];
     $bankLines = [];
@@ -663,7 +757,7 @@ function kseb_receipt_entry(array $voucher, string $invoiceKey): array
             $bankAccounts[] = $ledger;
             $bankLines[] = [
                 "ledger" => $ledger,
-                "amount" => round($amount * $share, 2)
+                "amount" => round($amount * $bankRatio, 2)
             ];
         }
     }

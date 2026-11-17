@@ -4,6 +4,8 @@ import { auth, db } from "../../components/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import { apiFetch } from "../../api/apiClient";
+import ShopFinderPanel from "../../components/ShopFinder/ShopFinderPanel";
+import { bestPhone, samePhone } from "../../components/ShopFinder/shopFinderUtils";
 import { FaWhatsapp } from "react-icons/fa";
 import WhatsappLogModal from "../../components/SalesOrder/QuotationWise/WhatsappLogModal.jsx";
 import {
@@ -123,6 +125,7 @@ const SolarNewLeads = () => {
   const [executiveFilter, setExecutiveFilter] = useState("All");
   const [selectedLetter, setSelectedLetter] = useState("All");
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showShopFinder, setShowShopFinder] = useState(false);
   const [showNotesModal, setShowNotesModal] = useState(false);
   const [loggedInUser, setLoggedInUser] = useState("");
   const [noteDate, setNoteDate] = useState("");
@@ -993,6 +996,74 @@ const SolarNewLeads = () => {
     setShowAddModal(true);
   };
 
+  // Shop Finder: is this shop already a solar lead? (same name or same number)
+  const isShopInLeadList = (shop, list) => {
+    const name = String(shop.name || "").trim().toLowerCase();
+    const phone = bestPhone(shop);
+    if (!Array.isArray(list)) return false;
+    return list.some(
+      (lead) =>
+        (name && String(lead.company_name || "").trim().toLowerCase() === name) ||
+        samePhone(lead.contact_no, phone)
+    );
+  };
+
+  const isShopAlreadyLead = (shop) => isShopInLeadList(shop, leads);
+
+  const shopToSolarLead = (shop) => ({
+    lead_type: "New Lead",
+    company_name: shop.name || "",
+    address: shop.address || "",
+    decision_maker: "",
+    contact_no: bestPhone(shop),
+    group_name: "",
+    sales_coordinator: "",
+    field_executive: "",
+    source: "Google",
+  });
+
+  // Shop Finder "Add all as leads": saves the shops one after another.
+  const addShopsAsSolarLeads = async (shops, onProgress) => {
+    const taken = Array.isArray(leads) ? [...leads] : [];
+    const added = [];
+    const skipped = [];
+    const failed = [];
+    const newRows = [];
+
+    for (let i = 0; i < shops.length; i++) {
+      const shop = shops[i];
+
+      if (isShopInLeadList(shop, taken)) {
+        skipped.push(shop);
+      } else {
+        const payload = shopToSolarLead(shop);
+        try {
+          const response = await apiFetch(`${API_BASE}add_solar_lead.php`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (result.success) {
+            added.push(shop);
+            taken.push(payload); // also stops duplicates inside this batch
+            newRows.push({ ...payload, id: result.id });
+          } else {
+            failed.push({ shop, message: result.message || "Failed to add lead" });
+          }
+        } catch (error) {
+          failed.push({ shop, message: error.message || "Server Error" });
+        }
+      }
+
+      onProgress(i + 1, shops.length);
+    }
+
+    if (newRows.length) setLeads((prev) => [...prev, ...newRows]);
+
+    return { added, skipped, failed };
+  };
+
   const resetLeadForm = () => {
     setEditLeadId(null);
 
@@ -1054,7 +1125,28 @@ const SolarNewLeads = () => {
           >
             <FaWhatsapp className="text-lg" /> WhatsApp Log ({whatsappLog.length})
           </button>
+
+          <button
+            onClick={() => setShowShopFinder((v) => !v)}
+            className="bg-indigo-600 hover:bg-indigo-700 transition text-white px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-semibold shadow-lg text-sm sm:text-base w-full sm:w-auto"
+          >
+            🔎 Find Shops
+          </button>
         </div>
+
+        {showShopFinder && (
+          <ShopFinderPanel
+            defaultQuery="hardware shops in Kochi"
+            onClose={() => setShowShopFinder(false)}
+            isExisting={isShopAlreadyLead}
+            onAddAll={addShopsAsSolarLeads}
+            onAddLead={(shop) => {
+              setEditLeadId(null);
+              setNewLead(shopToSolarLead(shop));
+              setShowAddModal(true);
+            }}
+          />
+        )}
 
         <div className="bg-white rounded-3xl shadow-xl p-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">

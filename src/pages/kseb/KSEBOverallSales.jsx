@@ -2125,7 +2125,6 @@ export default function KsebOverallSales() {
       <div
         style={{
           width: "100%",
-          width: "100%",
           maxWidth: 1800,
           margin: "0 auto",
           boxSizing: "border-box",

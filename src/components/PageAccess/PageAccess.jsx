@@ -37,6 +37,7 @@ const ALL_PAGES = [
     "Tender Details",
     "Tender Executive",
     "PO Details",
+    "KSEB Enquiry",
 
     "Sales CRM",
     "New Party",
@@ -56,6 +57,7 @@ const ALL_PAGES = [
     "Quotation Wise Followup",
     "Customer PO",
     "Order To Delivery",
+    "Order To Despatch",
     "Order To Delivery Assign",
 
     "Telecaller Report",
@@ -174,7 +176,7 @@ export default function PageAccess() {
 
 
 
-    
+
 
     const savePermissions = async () => {
 

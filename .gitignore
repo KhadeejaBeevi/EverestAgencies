@@ -72,5 +72,5 @@ serverphp/chat.php
 zip
 
 
-# WhatsApp agent: login keys and downloaded media
-whatsapp-agent/data/
+# Anthropic API key for serverphp/read_lr.php (never commit)
+serverphp/anthropic_key.php

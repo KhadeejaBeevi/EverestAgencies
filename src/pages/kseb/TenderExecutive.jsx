@@ -40,6 +40,19 @@ const getFileUrl = (path) => {
     return `${API}${path.startsWith("/") ? "" : "/"}${path}`;
 };
 
+// How the quotation was sent to KSEB (set by the office on Tender Details)
+const dispatchModeLabel = (mode) => (mode === "Both" ? "Mail + Courier" : mode);
+
+const renderDispatchMode = (item) => {
+    const mode = item.dispatch_mode || "";
+    if (!mode) return <span className="dispatch-pending">Not Dispatched</span>;
+    return (
+        <span className={`dispatch-badge dispatch-${mode.toLowerCase()}`}>
+            {dispatchModeLabel(mode)}
+        </span>
+    );
+};
+
 const TenderExecutive = () => {
 
     const [tenders, setTenders] = useState([]);
@@ -678,6 +691,8 @@ const TenderExecutive = () => {
 
                                 <th>Order Received Status</th>
 
+                                <th>Sent Via</th>
+
                                 <th>Comparison</th>
 
                                 <th>Action</th>
@@ -996,6 +1011,10 @@ const TenderExecutive = () => {
 
                                                     </td>
 
+                                                    {/* SENT VIA (read only) */}
+
+                                                    <td>{renderDispatchMode(item)}</td>
+
                                                     <td className="comparison-column">
 
                                                         {isTenderOpened(item.opening_date, item.opening_time) ? (
@@ -1161,7 +1180,7 @@ const TenderExecutive = () => {
 
                                 <tr>
 
-                                    <td colSpan="14">No Data Found</td>
+                                    <td colSpan="15">No Data Found</td>
 
                                 </tr>
 
@@ -1246,6 +1265,8 @@ const TenderExecutive = () => {
                                                     <p><strong>Quotation Notice No:</strong> {item.quotation_notice_no}</p>
 
                                                     <p><strong>Quotation Date:</strong> {formatDate(item.quotation_date)}</p>
+
+                                                    <p><strong>Sent Via:</strong> {renderDispatchMode(item)}</p>
 
                                                     <p><strong>Submission Last Date:</strong> {formatDate(item.quotation_submission_last_date)}</p>
 

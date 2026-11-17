@@ -1,5 +1,5 @@
 import Banner from "../../components/Banner/Banner.jsx";
-import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import "./TenderDetails.css";
 import { useNavigate } from "react-router-dom";
 
@@ -20,6 +20,21 @@ const API_ENDPOINTS = {
     DELETE_TENDER: `${API}/delete_tender.php`,
 };
 
+// How the quotation was sent to KSEB
+const DISPATCH_MODES = ["Mail", "Courier", "Both"];
+
+const usesMail = (mode) => mode === "Mail" || mode === "Both";
+const usesCourier = (mode) => mode === "Courier" || mode === "Both";
+
+const dispatchModeLabel = (mode) => (mode === "Both" ? "Mail + Courier" : mode);
+
+// Keep only YYYY-MM-DD so the value fits an <input type="date">
+const toDateInputValue = (value) => {
+    const v = String(value || "").trim();
+    if (!v || v.startsWith("0000")) return "";
+    return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : "";
+};
+
 const TenderDetails = () => {
 
     const [tenders, setTenders] = useState([]);
@@ -28,7 +43,8 @@ const TenderDetails = () => {
 
     const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
-    const [editingId, setEditingId] = useState(null);
+    // Tender being edited in the Edit modal (null = modal closed)
+    const [editTender, setEditTender] = useState(null);
 
     const [filterDate, setFilterDate] = useState("");
     const [showAddModal, setShowAddModal] = useState(false);
@@ -42,6 +58,7 @@ const TenderDetails = () => {
 
     const [showFilters, setShowFilters] = useState(false);
     const [statusFilter, setStatusFilter] = useState("All");
+    const [dispatchFilter, setDispatchFilter] = useState("All");
 
     // LIVE DUPLICATE RECORD
     const [duplicateTender, setDuplicateTender] = useState(null);
@@ -68,30 +85,33 @@ const TenderDetails = () => {
         tender_receipt_email: "",
         tender_dispatched_date: "",
         tender_everest_executive_email: "",
+        dispatch_mode: "",
         tender_photo: null,
     };
 
     const [newTender, setNewTender] = useState(emptyTender);
 
     // =========================================================
-    // EDIT DATA
-    // Kept in a ref (inputs are uncontrolled) so typing in an
-    // edit field doesn't re-render the whole table.
+    // EDIT DATA (Edit modal)
+    // Only these fields are sent to update_tender.php, which
+    // updates just the fields it receives - so the comparison
+    // IMAGE (`comparison`) and other columns are never touched.
     // comparison_text = typed comparison (same field the
-    // executive page uses). The comparison IMAGE path is in
-    // `comparison` and is never sent from this page, so it
-    // can't be overwritten here.
+    // executive page uses).
+    // tender_dispatched_date + dispatch_mode ("Sent Via") can
+    // be set in the Add modal and changed later here.
     // =========================================================
 
-    const editDataRef = useRef({
-        tender_info_given_to_gibin: "",
-        tender_info_given_date: "",
-        rate_given_by_gibin: "",
+    const emptyEditData = {
         everest_quotation_no: "",
         sku_rate: "",
         order_received_status: "",
         comparison_text: "",
-    });
+        tender_dispatched_date: "",
+        dispatch_mode: "",
+    };
+
+    const [editData, setEditData] = useState(emptyEditData);
 
     // =========================================================
     // AUTHORIZATION
@@ -308,7 +328,7 @@ const TenderDetails = () => {
 
     const handleEditChange = (e) => {
         const { name, value } = e.target;
-        editDataRef.current = { ...editDataRef.current, [name]: value };
+        setEditData((prev) => ({ ...prev, [name]: value }));
     };
 
     // =========================================================
@@ -387,17 +407,16 @@ const TenderDetails = () => {
 
     const openEdit = (tender) => {
 
-        editDataRef.current = {
-            tender_info_given_to_gibin: tender.tender_info_given_to_gibin || "",
-            tender_info_given_date: tender.tender_info_given_date || "",
-            rate_given_by_gibin: tender.rate_given_by_gibin || "",
+        setEditData({
             everest_quotation_no: tender.everest_quotation_no || "",
             sku_rate: tender.sku_rate || "",
             order_received_status: tender.order_received_status || "",
             comparison_text: getComparisonText(tender),
-        };
+            tender_dispatched_date: toDateInputValue(tender.tender_dispatched_date),
+            dispatch_mode: tender.dispatch_mode || "",
+        });
 
-        setEditingId(tender.id);
+        setEditTender(tender);
     };
 
     // =========================================================
@@ -435,21 +454,30 @@ const TenderDetails = () => {
     // UPDATE
     // =========================================================
 
-    const updateTender = async (id) => {
+    const closeEdit = () => {
+        setEditTender(null);
+        setEditData(emptyEditData);
+    };
+
+    const updateTender = async (e) => {
+
+        e.preventDefault();
+
+        if (!editTender) return;
 
         try {
 
             const res = await apiFetch(API_ENDPOINTS.UPDATE_TENDER, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id, ...editDataRef.current }),
+                body: JSON.stringify({ id: editTender.id, ...editData }),
             });
 
             const result = await res.json();
 
             if (result.success) {
                 alert("Tender Updated Successfully");
-                setEditingId(null);
+                closeEdit();
                 fetchTenders();
             } else {
                 alert(result.message || "Failed to update tender.");
@@ -513,21 +541,22 @@ const TenderDetails = () => {
         );
     };
 
-    const renderComparisonEditor = (item, extraStyle = {}) => (
-        <>
-            {renderComparisonImage(item)}
+    // =========================================================
+    // SENT VIA (MAIL / COURIER / BOTH)
+    // =========================================================
 
-            <textarea
-                className="comparison-edit-box"
-                name="comparison_text"
-                defaultValue={editDataRef.current.comparison_text}
-                onChange={handleEditChange}
-                placeholder="Enter comparison details..."
-                rows={4}
-                style={extraStyle}
-            />
-        </>
-    );
+    const renderDispatchMode = (item) => {
+
+        const mode = item.dispatch_mode || "";
+
+        if (!mode) return <span className="dispatch-pending">Not Dispatched</span>;
+
+        return (
+            <span className={`dispatch-badge dispatch-${mode.toLowerCase()}`}>
+                {dispatchModeLabel(mode)}
+            </span>
+        );
+    };
 
     // =========================================================
     // FILTER + GROUP BY MONTH / WEEK (memoized)
@@ -556,10 +585,19 @@ const TenderDetails = () => {
 
             const matchesStatus = statusFilter === "All" ? true : status === statusFilter;
 
-            return matchesSearch && matchesDate && matchesStatus;
+            const mode = item.dispatch_mode || "";
+
+            const matchesDispatch =
+                dispatchFilter === "All" ||
+                (dispatchFilter === "Mail" && usesMail(mode)) ||
+                (dispatchFilter === "Courier" && usesCourier(mode)) ||
+                (dispatchFilter === "Both" && mode === "Both") ||
+                (dispatchFilter === "None" && !mode);
+
+            return matchesSearch && matchesDate && matchesStatus && matchesDispatch;
         });
 
-    }, [tenders, searchIndex, deferredSearch, filterDate, statusFilter]);
+    }, [tenders, searchIndex, deferredSearch, filterDate, statusFilter, dispatchFilter]);
 
     const sortedMonths = useMemo(() => {
 
@@ -665,6 +703,7 @@ const TenderDetails = () => {
             "Everest Quotation No": item.everest_quotation_no,
             "SKU Rate": item.sku_rate,
             "Tender Dispatched Date": item.tender_dispatched_date,
+            "Sent Via": item.dispatch_mode ? dispatchModeLabel(item.dispatch_mode) : "",
             "Order Received Status": item.order_received_status,
             "Comparison Text": getComparisonText(item),
             "Comparison Image": item.comparison
@@ -730,6 +769,7 @@ const TenderDetails = () => {
                             <th>Quotation Notice No</th>
                             <th>Quotation Date</th>
                             <th>Everest Quotation No</th>
+                            <th>Sent Via</th>
                             <th>SKU Rate</th>
                             <th>Tender Item Data</th>
                             <th>Submission Last Date</th>
@@ -811,39 +851,26 @@ const TenderDetails = () => {
                                                 {/* EVEREST QUOTATION */}
 
                                                 <td>
-                                                    {editingId === item.id ? (
-                                                        <input
-                                                            type="text"
-                                                            name="everest_quotation_no"
-                                                            defaultValue={editDataRef.current.everest_quotation_no}
-                                                            onChange={handleEditChange}
-                                                        />
-                                                    ) : (
-                                                        item.everest_quotation_no 
-                                                    )}
+                                                    {item.everest_quotation_no || "-"}
+                                                </td>
+
+                                                {/* SENT VIA (MAIL / COURIER / BOTH) */}
+
+                                                <td>
+                                                    {renderDispatchMode(item)}
                                                 </td>
 
                                                 {/* SKU RATE */}
 
                                                 <td className="sku-rate-column">
-                                                    {editingId === item.id ? (
-                                                        <textarea
-                                                            className="sku-rate-box"
-                                                            name="sku_rate"
-                                                            defaultValue={editDataRef.current.sku_rate}
-                                                            onChange={handleEditChange}
-                                                            rows={4}
-                                                        />
-                                                    ) : (
-                                                        <div className="sku-rate-text">
-                                                            {item.sku_rate
-                                                                ?.split("\n")
-                                                                .map((line, index) => (
-                                                                    <div key={index}>{line}</div>
-                                                                ))}
-                                                            {!item.sku_rate && "-"}
-                                                        </div>
-                                                    )}
+                                                    <div className="sku-rate-text">
+                                                        {item.sku_rate
+                                                            ?.split("\n")
+                                                            .map((line, index) => (
+                                                                <div key={index}>{line}</div>
+                                                            ))}
+                                                        {!item.sku_rate && "-"}
+                                                    </div>
                                                 </td>
 
                                                 {/* TENDER ITEM DATA */}
@@ -887,68 +914,34 @@ const TenderDetails = () => {
                                                 {/* COMPARISON (IMAGE + TEXT) */}
 
                                                 <td className="comparison-column">
-                                                    {editingId === item.id
-                                                        ? renderComparisonEditor(item)
-                                                        : (
-                                                            <div className="comparison-display">
-                                                                {renderComparison(item)}
-                                                            </div>
-                                                        )}
+                                                    <div className="comparison-display">
+                                                        {renderComparison(item)}
+                                                    </div>
                                                 </td>
 
                                                 {/* ORDER STATUS */}
 
                                                 <td>
-                                                    {editingId === item.id ? (
-                                                        <select
-                                                            name="order_received_status"
-                                                            defaultValue={editDataRef.current.order_received_status}
-                                                            onChange={handleEditChange}
-                                                        >
-                                                            <option value="">Select</option>
-                                                            <option value="Active">Active</option>
-                                                            <option value="Won">Won</option>
-                                                            <option value="Lost">Lost</option>
-                                                        </select>
-                                                    ) : (
-                                                        item.order_received_status || "Active"
-                                                    )}
+                                                    {item.order_received_status || "Active"}
                                                 </td>
 
                                                 {/* ACTION */}
 
                                                 <td>
-                                                    {editingId === item.id ? (
-                                                        <>
-                                                            <button
-                                                                className="tender_save-btn"
-                                                                onClick={() => updateTender(item.id)}
-                                                            >
-                                                                Save
-                                                            </button>
-                                                            <button
-                                                                className="tender_cancel-btn"
-                                                                onClick={() => setEditingId(null)}
-                                                            >
-                                                                Cancel
-                                                            </button>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <button
-                                                                className="tender_edit-btn"
-                                                                onClick={() => openEdit(item)}
-                                                            >
-                                                                Edit
-                                                            </button>
-                                                            <button
-                                                                className="tender_delete-btn"
-                                                                onClick={() => deleteTender(item.id)}
-                                                            >
-                                                                Delete
-                                                            </button>
-                                                        </>
-                                                    )}
+                                                    <>
+                                                        <button
+                                                            className="tender_edit-btn"
+                                                            onClick={() => openEdit(item)}
+                                                        >
+                                                            Edit
+                                                        </button>
+                                                        <button
+                                                            className="tender_delete-btn"
+                                                            onClick={() => deleteTender(item.id)}
+                                                        >
+                                                            Delete
+                                                        </button>
+                                                    </>
                                                 </td>
 
                                             </tr>
@@ -1021,7 +1014,14 @@ const TenderDetails = () => {
 
                                                 <p><strong>Status:</strong> {item.order_received_status || "Active"}</p>
 
-                                                <p><strong>Quotation No:</strong> {item.everest_quotation_no }</p>
+                                                <p><strong>Quotation No:</strong> {item.everest_quotation_no}</p>
+
+                                                <p><strong>Dispatched Date:</strong> {formatDate(item.tender_dispatched_date)}</p>
+
+                                                <p>
+                                                    <strong>Sent Via:</strong>{" "}
+                                                    {renderDispatchMode(item)}
+                                                </p>
 
                                                 {/* MOBILE COMPARISON (IMAGE + TEXT) */}
 
@@ -1030,13 +1030,9 @@ const TenderDetails = () => {
                                                     <strong>Comparison:</strong>
 
                                                     <div style={{ marginTop: "6px" }}>
-                                                        {editingId === item.id
-                                                            ? renderComparisonEditor(item, { marginTop: "6px" })
-                                                            : (
-                                                                <div className="comparison-display">
-                                                                    {renderComparison(item, "160px")}
-                                                                </div>
-                                                            )}
+                                                        <div className="comparison-display">
+                                                            {renderComparison(item, "160px")}
+                                                        </div>
                                                     </div>
 
                                                 </div>
@@ -1053,37 +1049,20 @@ const TenderDetails = () => {
                                             )}
 
                                             <div className="mobile-card-actions">
-                                                {editingId === item.id ? (
-                                                    <>
-                                                        <button
-                                                            className="tender_save-btn"
-                                                            onClick={() => updateTender(item.id)}
-                                                        >
-                                                            Save
-                                                        </button>
-                                                        <button
-                                                            className="tender_cancel-btn"
-                                                            onClick={() => setEditingId(null)}
-                                                        >
-                                                            Cancel
-                                                        </button>
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <button
-                                                            className="tender_edit-btn"
-                                                            onClick={() => openEdit(item)}
-                                                        >
-                                                            Edit
-                                                        </button>
-                                                        <button
-                                                            className="tender_delete-btn"
-                                                            onClick={() => deleteTender(item.id)}
-                                                        >
-                                                            Delete
-                                                        </button>
-                                                    </>
-                                                )}
+                                                <>
+                                                    <button
+                                                        className="tender_edit-btn"
+                                                        onClick={() => openEdit(item)}
+                                                    >
+                                                        Edit
+                                                    </button>
+                                                    <button
+                                                        className="tender_delete-btn"
+                                                        onClick={() => deleteTender(item.id)}
+                                                    >
+                                                        Delete
+                                                    </button>
+                                                </>
                                             </div>
 
                                         </div>
@@ -1105,7 +1084,7 @@ const TenderDetails = () => {
         </div>
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    ), [sortedMonths, filteredTenders.length, isMobile, editingId, today]);
+    ), [sortedMonths, filteredTenders.length, isMobile, today]);
 
     // =========================================================
     // ACCESS CHECK
@@ -1194,6 +1173,23 @@ const TenderDetails = () => {
 
                         </div>
 
+                        <div className="tender_filter-group">
+
+                            <label>Sent Via</label>
+
+                            <select
+                                value={dispatchFilter}
+                                onChange={(e) => setDispatchFilter(e.target.value)}
+                            >
+                                <option value="All">All</option>
+                                <option value="Mail">Mail (incl. both)</option>
+                                <option value="Courier">Courier (incl. both)</option>
+                                <option value="Both">Mail + Courier</option>
+                                <option value="None">Not Dispatched</option>
+                            </select>
+
+                        </div>
+
                         <button
                             className="clear-filter-btn"
                             onClick={() => {
@@ -1202,6 +1198,7 @@ const TenderDetails = () => {
                                 setFromDate("");
                                 setToDate("");
                                 setStatusFilter("All");
+                                setDispatchFilter("All");
                             }}
                         >
                             Clear Filters
@@ -1330,6 +1327,122 @@ const TenderDetails = () => {
                             }}
                         />
                     </div>
+                </div>
+            )}
+
+            {/* EDIT TENDER MODAL */}
+
+            {editTender && (
+
+                <div className="modal-overlay">
+
+                    <div className="modal large-modal">
+
+                        <h3 className="modal-title">Edit Tender #{editTender.id}</h3>
+
+                        <div className="edit-tender-summary">
+                            <div><strong>KSEB Office:</strong> {editTender.tender_invited_kseb_office || "-"}</div>
+                            <div><strong>Quotation Notice No:</strong> {editTender.quotation_notice_no || "-"}</div>
+                            <div><strong>Opening Date:</strong> {formatDate(editTender.opening_date)}</div>
+                        </div>
+
+                        <form onSubmit={updateTender}>
+
+                            <div className="form-grid">
+
+                                <div className="form-group">
+                                    <label>Everest Quotation No</label>
+                                    <input
+                                        type="text"
+                                        name="everest_quotation_no"
+                                        value={editData.everest_quotation_no}
+                                        onChange={handleEditChange}
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Order Received Status</label>
+                                    <select
+                                        name="order_received_status"
+                                        value={editData.order_received_status}
+                                        onChange={handleEditChange}
+                                    >
+                                        <option value="">Select</option>
+                                        <option value="Active">Active</option>
+                                        <option value="Won">Won</option>
+                                        <option value="Lost">Lost</option>
+                                    </select>
+                                </div>
+
+                                {/* DISPATCHED DATE */}
+
+                                <div className="form-group">
+                                    <label>Tender Dispatched Date</label>
+                                    <input
+                                        type="date"
+                                        name="tender_dispatched_date"
+                                        value={editData.tender_dispatched_date}
+                                        onChange={handleEditChange}
+                                    />
+                                </div>
+
+                                {/* SENT VIA */}
+
+                                <div className="form-group">
+                                    <label>Sent to KSEB Via</label>
+                                    <select
+                                        name="dispatch_mode"
+                                        value={editData.dispatch_mode}
+                                        onChange={handleEditChange}
+                                    >
+                                        <option value="">Not Dispatched Yet</option>
+                                        {DISPATCH_MODES.map((mode) => (
+                                            <option key={mode} value={mode}>{dispatchModeLabel(mode)}</option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="form-group">
+                                    <label>SKU Rate</label>
+                                    <textarea
+                                        name="sku_rate"
+                                        value={editData.sku_rate}
+                                        onChange={handleEditChange}
+                                        rows={4}
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label>Comparison</label>
+                                    {renderComparisonImage(editTender)}
+                                    <textarea
+                                        name="comparison_text"
+                                        value={editData.comparison_text}
+                                        onChange={handleEditChange}
+                                        placeholder="Enter comparison details..."
+                                        rows={4}
+                                    />
+                                </div>
+
+                            </div>
+
+                            <div className="modal-buttons">
+                                <button type="submit" className="tender_save-btn">
+                                    Save
+                                </button>
+                                <button
+                                    type="button"
+                                    className="tender_cancel-btn"
+                                    onClick={closeEdit}
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+
+                        </form>
+
+                    </div>
+
                 </div>
             )}
 
@@ -1480,6 +1593,22 @@ const TenderDetails = () => {
                                         value={newTender.tender_dispatched_date}
                                         onChange={handleAddChange}
                                     />
+                                </div>
+
+                                {/* SENT VIA */}
+
+                                <div className="form-group">
+                                    <label>Sent to KSEB Via</label>
+                                    <select
+                                        name="dispatch_mode"
+                                        value={newTender.dispatch_mode}
+                                        onChange={handleAddChange}
+                                    >
+                                        <option value="">Not Dispatched Yet</option>
+                                        {DISPATCH_MODES.map((mode) => (
+                                            <option key={mode} value={mode}>{dispatchModeLabel(mode)}</option>
+                                        ))}
+                                    </select>
                                 </div>
 
                                 {/* EXECUTIVE */}

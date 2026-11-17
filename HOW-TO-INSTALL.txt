@@ -1,0 +1,28 @@
+LR AUTOFILL - HOW TO INSTALL
+============================
+
+Copy every file in this folder into your EverestAgencies project, into the
+same folder it is in here (replace the old files when asked).
+
+  src/pages/Sales/LorryReceipt.jsx   REPLACE  - LR page (autofill added)
+  src/pages/Sales/lrFreeReader.js    NEW      - free reader (no key needed)
+  serverphp/read_lr.php              REPLACE  - Claude reader (server)
+  serverphp/anthropic_key.php        NEW      - put your API key in it
+  package.json                       REPLACE  - adds tesseract.js
+  composer.json                      REPLACE  - adds anthropic-ai/sdk, guzzle
+  .gitignore                         REPLACE  - keeps the key file out of git
+
+Then, in the project folder (where package.json is), run:
+
+  npm install --legacy-peer-deps
+  composer install
+  npm run build
+
+API key (for the Claude reader):
+  Open serverphp/anthropic_key.php in Notepad, replace PASTE-YOUR-KEY-HERE
+  with your key from console.anthropic.com (keep the quotes), save.
+  If you skip this, the page uses the free reader for every LR.
+
+How it works:
+  Key set up and credit left  -> Claude reader (most accurate)
+  No key / credit finished    -> free reader in the browser, automatically

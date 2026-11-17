@@ -60,6 +60,9 @@ export default function KsebDirectory() {
   const [tallyLedgers, setTallyLedgers] = useState([]);
   const [securityDepositLedgers, setSecurityDepositLedgers] = useState([]);
 
+  // Ledger name -> MSID (ledger master ID, never changes on rename)
+  const [tallyLedgerMsids, setTallyLedgerMsids] = useState({});
+
   // Sales CRM percentage per ledger (sales_summary_table4)
   const [salesPercentMap, setSalesPercentMap] = useState({});
 
@@ -115,11 +118,16 @@ export default function KsebDirectory() {
       .then((res) => res.json())
       .then((result) => {
         if (result.status === "success") {
+          // tally_name on each card is already the current ledger
+          // name for its MSID (looked up by ksebdirectory.php)
           setData(result.data || []);
           setFilteredData(result.data || []);
 
           // Tally ledger names coming from salesdatalatest33
           setTallyLedgers(result.tallyLedgers || []);
+
+          // Ledger name -> MSID, sent back when a ledger is chosen
+          setTallyLedgerMsids(result.tallyLedgerMsids || {});
 
           // Security Deposit ledgers (start with "Security Deposit", contain KSEB)
           setSecurityDepositLedgers(
@@ -128,6 +136,23 @@ export default function KsebDirectory() {
 
           // Sales CRM percentage per ledger (sales_summary_table4)
           setSalesPercentMap(result.salesPercentMap || {});
+
+          // Shown only when the MSID lookup had a problem
+          if (result.msidErrors && result.msidErrors.length > 0) {
+            console.warn("MSID lookup problems:", result.msidErrors, result.msidStatus);
+          }
+
+          // Tally Names refreshed from MSID / MSIDs filled in on this load
+          if (result.msidStatus) {
+            console.log("MSID SYNC:", result.msidStatus);
+          }
+
+          // Server warnings (e.g. no Security Deposit ledgers found)
+          if (result.warning) {
+            console.warn("KSEB DIRECTORY WARNING:", result.warning);
+          }
+        } else {
+          console.error("KSEB DIRECTORY ERROR:", result.message || result);
         }
       })
       .catch(console.error);
@@ -341,8 +366,6 @@ export default function KsebDirectory() {
   // BUILD CIRCLE TREE
   // =========================================================
 
-  // =========================================================
-
   const buildTree = (circleObj) => {
     const tree = {
       pmu: {},
@@ -403,8 +426,6 @@ export default function KsebDirectory() {
           !area.includes("subdivision"));
 
       if (!isDivision) return;
-
-      const h = hierarchyMap[item.id];
 
       parents.forEach((parent) => {
         if (!parent.divisions[item.PLACE]) {
@@ -485,7 +506,7 @@ export default function KsebDirectory() {
     return tree;
   };
 
-// =========================================================
+  // =========================================================
   // HANDLE CLICK OUTSIDE
   // =========================================================
 
@@ -814,80 +835,100 @@ export default function KsebDirectory() {
   // SAVE
   // =========================================================
 
-const handleSave = async () => {
-  try {
-    const payload = {
-      ...editData,
-      tally_name: (editData?.tally_name || "").trim(),
-      security_deposit_ledger: (
-        editData?.security_deposit_ledger || ""
-      ).trim(),
-    };
-
-    // Security Deposit Ledger must be one of the listed ledgers
-    if (
-      payload.security_deposit_ledger &&
-      !securityDepositLedgers.some(
-        (ledger) =>
-          (ledger || "").trim() === payload.security_deposit_ledger
-      )
-    ) {
-      alert("Please choose a Security Deposit Ledger from the list.");
-      return;
-    }
-
-    const response = await apiFetch(`${API}/update_kseb.php`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-
-    const responseText = await response.text();
-
-    let result;
-
+  const handleSave = async () => {
     try {
-      result = JSON.parse(responseText);
-    } catch (jsonError) {
-      console.error("PHP RESPONSE:", responseText);
-      alert("Server returned an invalid response. Check update_kseb.php.");
-      return;
+      const tallyName = (editData?.tally_name || "").trim();
+      const oldTallyName = (selectedItem?.tally_name || "").trim();
+
+      // A changed Tally Name must be picked from the ledger list
+      if (
+        tallyName &&
+        tallyName !== oldTallyName &&
+        !tallyLedgerMsids[tallyName]
+      ) {
+        alert("Please choose a Tally Name from the list.");
+        return;
+      }
+
+      const payload = {
+        ...editData,
+        tally_name: tallyName,
+        // MSID of the chosen ledger (server checks it and saves it).
+        // The old MSID is only reused when the name was not changed.
+        msid: tallyName
+          ? tallyLedgerMsids[tallyName] ||
+            (tallyName === oldTallyName ? editData?.msid || "" : "")
+          : "",
+        security_deposit_ledger: (
+          editData?.security_deposit_ledger || ""
+        ).trim(),
+      };
+
+      // Security Deposit Ledger must be one of the listed ledgers
+      if (
+        payload.security_deposit_ledger &&
+        !securityDepositLedgers.some(
+          (ledger) =>
+            (ledger || "").trim() === payload.security_deposit_ledger
+        )
+      ) {
+        alert("Please choose a Security Deposit Ledger from the list.");
+        return;
+      }
+
+      const response = await apiFetch(`${API}/update_kseb.php`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const responseText = await response.text();
+
+      let result;
+
+      try {
+        result = JSON.parse(responseText);
+      } catch (jsonError) {
+        console.error("PHP RESPONSE:", responseText);
+        alert("Server returned an invalid response. Check update_kseb.php.");
+        return;
+      }
+
+      if (result.status !== "success") {
+        alert(result.message || "Update failed");
+        return;
+      }
+
+      const updatedItem = {
+        ...selectedItem,
+        ...payload,
+        tally_name: result.tally_name ?? payload.tally_name ?? "",
+        msid: result.msid ?? payload.msid ?? "",
+        security_deposit_ledger:
+          result.security_deposit_ledger ??
+          payload.security_deposit_ledger ??
+          "",
+      };
+
+      const updatedData = data.map((item) =>
+        item.id === payload.id ? updatedItem : item
+      );
+
+      setData(updatedData);
+      setFilteredData(updatedData);
+      setSelectedItem(updatedItem);
+      setEditData(updatedItem);
+      setIsEditing(false);
+
+      alert("Saved successfully");
+
+    } catch (error) {
+      console.error("SAVE ERROR:", error);
+      alert("Save failed: " + error.message);
     }
-
-    if (result.status !== "success") {
-      alert(result.message || "Update failed");
-      return;
-    }
-
-    const updatedItem = {
-      ...selectedItem,
-      ...payload,
-      tally_name: result.tally_name ?? payload.tally_name ?? "",
-      security_deposit_ledger:
-        result.security_deposit_ledger ??
-        payload.security_deposit_ledger ??
-        "",
-    };
-
-    const updatedData = data.map((item) =>
-      item.id === payload.id ? updatedItem : item
-    );
-
-    setData(updatedData);
-    setFilteredData(updatedData);
-    setSelectedItem(updatedItem);
-    setEditData(updatedItem);
-    setIsEditing(false);
-
-    alert("Saved successfully");
-
-  } catch (error) {
-    console.error("SAVE ERROR:", error);
-    alert("Save failed: " + error.message);
-  }
-};
+  };
 
   // =========================================================
   // MONTH LIST
@@ -1592,17 +1633,6 @@ const handleSave = async () => {
               item.AREA
             );
 
-          const hasTallyName =
-            !!(
-              item.tally_name &&
-              item.tally_name.trim()
-            );
-
-          const availableTallyLedgers =
-            getAvailableTallyLedgers(
-              item
-            );
-
           const salesIndicator =
             getSalesIndicator(item);
 
@@ -1726,7 +1756,7 @@ const handleSave = async () => {
                   )}
                 </p>
 
-                {/* TALLY NAME */}
+                {/* TALLY NAME (current ledger name for the card's MSID) */}
                 <p style={{ fontSize: "14px", fontWeight: "400", margin: "8px 0" }}>
                   <strong>Tally Name:</strong>{" "}
                   {item.tally_name ? (
@@ -2122,59 +2152,60 @@ const handleSave = async () => {
                 )}
 
                 {/* =================================================
-                    TALLY NAME
+                    TALLY NAME (editable when Edit is clicked,
+                    even if a name is already assigned)
                 ================================================= */}
 
                 <tr>
-  <td>
-    <strong>Tally Name</strong>
-  </td>
+                  <td>
+                    <strong>Tally Name</strong>
+                  </td>
 
-  <td>
-    {selectedItem?.tally_name ? (
-      <span style={{ fontSize: "14px", fontWeight: "400" }}>
-        {selectedItem.tally_name}
-      </span>
-    ) : isEditing ? (
-      <>
-        <input
-          type="text"
-          list="tally-ledger-options"
-          value={editData?.tally_name || ""}
-          onChange={(e) => handleChange(e, "tally_name")}
-          placeholder="Select or type Tally Name"
-          autoComplete="off"
-          style={{
-            width: "100%",
-            padding: "7px 10px",
-            fontSize: "14px",
-            fontWeight: "400",
-            border: "1px solid #ccc",
-            borderRadius: "4px",
-            backgroundColor: "#fff",
-            boxSizing: "border-box",
-          }}
-        />
+                  <td>
+                    {isEditing ? (
+                      <>
+                        <input
+                          type="text"
+                          list="tally-ledger-options"
+                          value={editData?.tally_name || ""}
+                          onChange={(e) => handleChange(e, "tally_name")}
+                          placeholder="Select or type Tally Name"
+                          autoComplete="off"
+                          style={{
+                            width: "100%",
+                            padding: "7px 10px",
+                            fontSize: "14px",
+                            fontWeight: "400",
+                            border: "1px solid #ccc",
+                            borderRadius: "4px",
+                            backgroundColor: "#fff",
+                            boxSizing: "border-box",
+                          }}
+                        />
 
-        <datalist id="tally-ledger-options">
-          {getAvailableTallyLedgers(selectedItem).map((ledger) => (
-            <option key={ledger} value={ledger} />
-          ))}
-        </datalist>
-      </>
-    ) : (
-      <span
-        style={{
-          fontSize: "14px",
-          fontWeight: "400",
-          color: "#777",
-        }}
-      >
-        Not Assigned
-      </span>
-    )}
-  </td>
-</tr>
+                        <datalist id="tally-ledger-options">
+                          {getAvailableTallyLedgers(selectedItem).map((ledger) => (
+                            <option key={ledger} value={ledger} />
+                          ))}
+                        </datalist>
+                      </>
+                    ) : selectedItem?.tally_name ? (
+                      <span style={{ fontSize: "14px", fontWeight: "400" }}>
+                        {selectedItem.tally_name}
+                      </span>
+                    ) : (
+                      <span
+                        style={{
+                          fontSize: "14px",
+                          fontWeight: "400",
+                          color: "#777",
+                        }}
+                      >
+                        Not Assigned
+                      </span>
+                    )}
+                  </td>
+                </tr>
 
                 {/* =================================================
                     SECURITY DEPOSIT LEDGER
@@ -2188,34 +2219,47 @@ const handleSave = async () => {
                   <td>
                     {isEditing ? (
                       <>
-                      <input
-                        type="text"
-                        list="security-deposit-ledger-options"
-                        value={editData?.security_deposit_ledger || ""}
-                        onChange={(e) =>
-                          handleChange(e, "security_deposit_ledger")
-                        }
-                        placeholder="Type to search Security Deposit Ledger"
-                        autoComplete="off"
-                        style={{
-                          width: "100%",
-                          padding: "7px 10px",
-                          fontSize: "14px",
-                          fontWeight: "400",
-                          border: "1px solid #ccc",
-                          borderRadius: "4px",
-                          backgroundColor: "#fff",
-                          boxSizing: "border-box",
-                        }}
-                      />
+                        <select
+                          value={editData?.security_deposit_ledger || ""}
+                          onChange={(e) =>
+                            handleChange(e, "security_deposit_ledger")
+                          }
+                          style={{
+                            width: "100%",
+                            padding: "7px 10px",
+                            fontSize: "14px",
+                            fontWeight: "400",
+                            border: "1px solid #ccc",
+                            borderRadius: "4px",
+                            backgroundColor: "#fff",
+                            boxSizing: "border-box",
+                          }}
+                        >
+                          <option value="">
+                            -- Not Assigned --
+                          </option>
 
-                      <datalist id="security-deposit-ledger-options">
-                        {getAvailableSecurityDepositLedgers(selectedItem).map(
-                          (ledger) => (
-                            <option key={ledger} value={ledger} />
-                          )
+                          {getAvailableSecurityDepositLedgers(selectedItem).map(
+                            (ledger) => (
+                              <option key={ledger} value={ledger}>
+                                {ledger}
+                              </option>
+                            )
+                          )}
+                        </select>
+
+                        {securityDepositLedgers.length === 0 && (
+                          <span
+                            style={{
+                              display: "block",
+                              marginTop: "4px",
+                              fontSize: "12px",
+                              color: "#b00",
+                            }}
+                          >
+                            No Security Deposit ledgers found in Tally data.
+                          </span>
                         )}
-                      </datalist>
                       </>
                     ) : selectedItem?.security_deposit_ledger ? (
                       <span style={{ fontSize: "14px", fontWeight: "400" }}>
@@ -2452,7 +2496,7 @@ const handleSave = async () => {
                     navigate(
                       `/call-entry/${selectedItem.id}`,
                       {
-                        // ✅ "from" tells Call Update to come back here after Save
+                        // "from" tells Call Update to come back here after Save
                         state: {
                           ...selectedItem,
                           from: "/ksebdirectory",
@@ -2467,6 +2511,9 @@ const handleSave = async () => {
             </div>
           </div>
         </div>
+
+
+
       )}
     </div>
   );

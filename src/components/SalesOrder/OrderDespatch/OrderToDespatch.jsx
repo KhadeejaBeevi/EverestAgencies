@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Banner from "../../Banner/Banner.jsx";
-import "./OrderDelivery.css";
+import "./OrderDespatch.css";
 import {
     Attachments,
     ItemList,
@@ -17,10 +17,10 @@ import {
     splitRefs,
     todayKey,
     useCurrentUser
-} from "./orderDeliveryShared.jsx";
+} from "./orderDespatchShared.jsx";
 
 /* =========================================================
-   ORDER TO DELIVERY
+   ORDER TO DESPATCH
 
    Ready to Pass   : invoiced POs / quotations from Tally that are
                      not yet passed. Passing assigns a salesman.
@@ -48,7 +48,7 @@ function progressOf(order) {
     return Math.min(100, Math.round((Number(order.delivered_total || 0) / ordered) * 100));
 }
 
-export default function OrderToDelivery() {
+export default function OrderToDespatch() {
     const user = useCurrentUser();
 
     const [tab, setTab] = useState("orders");
@@ -158,7 +158,7 @@ export default function OrderToDelivery() {
             <div className="od-page">
                 <div className="od-header">
                     <div>
-                        <h1>Order To Delivery</h1>
+                        <h1>Order To Despatch</h1>
                         <p>
                             {user.canAssign
                                 ? "Pass invoiced orders to a salesman and track delivery until completed."

@@ -56,6 +56,7 @@ import IdleLogout from "./components/IdleLogout";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import DeleteAccount from "./DeleteAccount";
 import POEntry from "./pages/kseb/PODetails/POEntry"
+import KsebEnquiry from "./pages/kseb/KsebEnquiry";
 import JobApplication from "./components/JobApplication/JobApplication";
 import JobApplicationResponse from "./components/JobApplication/JobApplicationResponse";
 import QuotationFollowup from "./pages/QuotationFollowup/QuotationFollowup";
@@ -63,9 +64,11 @@ import EnquiryReport from "./components/SalesOrder/EnquiryReport/EnquiryReport";
 import QuotationWise from "./components/SalesOrder/QuotationWise/QuotationWise";
 import GlobalAlterationAlert from "./components/GlobalAlterationAlert";
 import QuotationReadyAlert from "./components/QuotationReadyAlert";
+import KsebEnquiryAlert from "./components/KsebEnquiryAlert";
 import TelecallerReport from "./components/SalesOrder/TelecallerReport/TelecallerReport";
-import CustomerPO from "./components/SalesOrder/OrderDelivery/CustomerPO";
-import OrderToDelivery from "./components/SalesOrder/OrderDelivery/OrderToDelivery";
+import CustomerPO from "./components/SalesOrder/OrderDespatch/CustomerPO";
+import OrderToDespatch from "./components/SalesOrder/OrderDespatch/OrderToDespatch";
+import OrderToDelivery from "./components/SalesOrder/OrderToDelivery/OrderToDelivery";
 import KSEBInvoices from "./pages/kseb/KSEBInvoices";
 import KSEBOutstanding from "./pages/kseb/KSEBOutstanding";
 import KsebOverallSales from "./pages/kseb/KSEBOverallSales";
@@ -97,9 +100,10 @@ function App() {
   return (
     <Router>
       <UserSessionManager />
-       
+
        <GlobalAlterationAlert/>
        <QuotationReadyAlert/>
+       <KsebEnquiryAlert/>
       <Routes>
          <Route path="/" element={<Home />} /> {/* ✅ Home is now the first page */}
 
@@ -304,6 +308,13 @@ function App() {
             </ProtectedRoute>
           } />
 
+        {/* KSEB Enquiry: sales add enquiries, quotation team attaches PDF */}
+        <Route path="/ksebenquiry" element={
+          <ProtectedRoute page="KSEB Enquiry">
+            <KsebEnquiry />
+          </ProtectedRoute>
+        } />
+
             <Route path="/quotationfollowup" element={
           <ProtectedRoute page="Quotation Followup">
             <QuotationFollowup/>
@@ -342,6 +353,12 @@ function App() {
             </ProtectedRoute>
           }/>
 
+          <Route path="/ordertodespatch" element={
+            <ProtectedRoute page="Order To Despatch">
+              <OrderToDespatch />
+            </ProtectedRoute>
+          }/>
+
           <Route path="/leadcontributionreport" element={
             <ProtectedRoute page="Lead Contribution Report">
               <LeadContributionReport />
@@ -367,7 +384,7 @@ function App() {
             </ProtectedRoute>
           }/>
 
-          
+
           <Route path="/kseboverallsales" element={
             <ProtectedRoute page="KSEB Overall Sales">
               <KsebOverallSales />
@@ -437,4 +454,3 @@ function App() {
 }
 
 export default App;
-

@@ -8,7 +8,7 @@ import { apiFetch } from "../../../api/apiClient";
    SHARED CODE FOR THE CUSTOMER PO AND ORDER TO DELIVERY PAGES
 ========================================================= */
 
-export const API_URL = "/serverphp/order_delivery.php";
+export const API_URL = "/serverphp/order_despatch.php";
 
 /* ---------------------------------------------------------
    PO / QUOTATION NUMBERS, ONE PER LINE
@@ -312,7 +312,7 @@ export function PassToDeliveryModal({ group, salesmen, userName, onClose, onPass
             <form className="od-modal" onSubmit={submit}>
                 <div className="od-modal-header">
                     <div>
-                        <h2>Pass to Order To Delivery</h2>
+                        <h2>Pass to Order To Despatch</h2>
                         <p>{group.party_name}</p>
                     </div>
                     <button type="button" className="od-close" onClick={onClose} aria-label="Close">×</button>
