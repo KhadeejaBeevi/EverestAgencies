@@ -1,0 +1,80 @@
+/* Row action icons (WhatsApp / Edit / Delete) on the KSEB Enquiry table */
+.kenq-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+}
+
+.kenq-action-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    flex-shrink: 0;
+}
+
+.kenq-action-btn:focus-visible {
+    outline: 2px solid #1e3a8a;
+    outline-offset: 2px;
+}
+
+.kenq-action-whatsapp {
+    background: #e8f8ee;
+    border-color: #b7e8c8;
+    color: #128c4a;
+}
+.kenq-action-whatsapp:hover {
+    background: #25d366;
+    border-color: #25d366;
+    color: #fff;
+}
+
+.kenq-action-edit {
+    background: #eef2ff;
+    border-color: #c7d2fe;
+    color: #1e3a8a;
+}
+.kenq-action-edit:hover {
+    background: #1e3a8a;
+    border-color: #1e3a8a;
+    color: #fff;
+}
+
+.kenq-action-delete {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #b91c1c;
+}
+.kenq-action-delete:hover {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #fff;
+}
+
+.kenq-actions-col {
+    width: 1%;
+    white-space: nowrap;
+}
+
+/* Send on WhatsApp popup: message + attachments side by side */
+.kenq-wa-modal {
+    max-width: 860px;
+}
+.kenq-modal-body.kenq-wa-body {
+    grid-template-columns: 3fr 2fr;
+}
+.kenq-modal-body.kenq-wa-single {
+    grid-template-columns: 1fr;
+}
+@media (max-width: 900px) {
+    .kenq-modal-body.kenq-wa-body {
+        grid-template-columns: 1fr;
+    }
+}

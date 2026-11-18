@@ -29,6 +29,18 @@ const formatDate = (value) => {
   return y && m && d ? `${d}-${m}-${y}` : value;
 };
 
+// get_notes.php returns dates as dd-mm-yyyy; convert to yyyy-mm-dd
+const toIsoDate = (value) => {
+  if (!value) return "";
+  const m = String(value).match(/^(\d{2})-(\d{2})-(\d{4})/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : String(value).substring(0, 10);
+};
+
+const notesText = (list = []) =>
+  list
+    .map((n) => `${formatDate(n.date)} ${n.username || ""}: ${n.note || ""}`.trim())
+    .join("\n");
+
 const formatMoney = (value) =>
   `₹${Number(value || 0).toLocaleString("en-IN", {
     maximumFractionDigits: 0,
@@ -109,6 +121,9 @@ const LeadCallReport = () => {
   const [daily, setDaily] = useState([]);
   const [leads, setLeads] = useState([]);
 
+  const [notesByParty, setNotesByParty] = useState({});
+  const [openNotes, setOpenNotes] = useState(null);
+
   const [stageFilter, setStageFilter] = useState("all");
   const [search, setSearch] = useState("");
 
@@ -121,6 +136,13 @@ const LeadCallReport = () => {
     setError("");
 
     try {
+      const notesPromise = apiFetch(`${API}/get_notes.php`)
+        .then((res) => res.json())
+        .catch((err) => {
+          console.error("Error fetching notes:", err);
+          return [];
+        });
+
       const response = await apiFetch(`${API}/lead_call_report.php`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -142,6 +164,21 @@ const LeadCallReport = () => {
       setCallers(Array.isArray(result.callers) ? result.callers : []);
       setDaily(Array.isArray(result.daily) ? result.daily : []);
       setLeads(Array.isArray(result.leads) ? result.leads : []);
+
+      // Notes saved in the selected period (and by the selected caller),
+      // grouped by party, latest first.
+      const allNotes = await notesPromise;
+      const grouped = {};
+      (Array.isArray(allNotes) ? allNotes : []).forEach((n) => {
+        const iso = toIsoDate(n.date);
+        if (!n.partyLedger || !iso || iso < from || iso > to) return;
+        if (caller !== "all" && n.username !== caller) return;
+        (grouped[n.partyLedger] ||= []).push({ ...n, date: iso });
+      });
+      Object.values(grouped).forEach((list) =>
+        list.sort((a, b) => b.date.localeCompare(a.date) || Number(b.id) - Number(a.id))
+      );
+      setNotesByParty(grouped);
 
       // Keep previously seen names so the dropdown does not shrink
       // when a single caller is selected.
@@ -198,10 +235,12 @@ const LeadCallReport = () => {
       return (
         (lead.party_name || "").toLowerCase().includes(q) ||
         (lead.group_name || "").toLowerCase().includes(q) ||
-        (lead.callers || []).join(" ").toLowerCase().includes(q)
+        (lead.callers || []).join(" ").toLowerCase().includes(q) ||
+        (notesByParty[lead.party_name] || [])
+          .some((n) => (n.note || "").toLowerCase().includes(q))
       );
     });
-  }, [leads, stageFilter, search]);
+  }, [leads, stageFilter, search, notesByParty]);
 
   const funnel = [
     { label: "Leads Called", value: summary.leads_called, color: "bg-slate-500" },
@@ -278,6 +317,7 @@ const LeadCallReport = () => {
     "First Quotation",
     "First Invoice",
     "Billed Value",
+    "Notes",
   ];
 
   const leadRows = () =>
@@ -297,6 +337,7 @@ const LeadCallReport = () => {
       l.first_quotation ? formatDate(l.first_quotation) : "",
       l.first_invoice ? formatDate(l.first_invoice) : "",
       Number(l.billed_value || 0),
+      notesText(notesByParty[l.party_name]),
     ]);
 
   const downloadExcel = () => {
@@ -315,7 +356,24 @@ const LeadCallReport = () => {
       [["Date", "Calls", "Enquiries"], ...daily.map((d) => [formatDate(d.date), d.calls, d.enquiries])],
       [12, 8, 10]
     );
-    addSheet("Leads", [leadHead, ...leadRows()], [30, 16, 14, 12, 24, 7, 12, 14, 8, 9, 14, 14, 13]);
+    addSheet("Leads", [leadHead, ...leadRows()], [30, 16, 14, 12, 24, 7, 12, 14, 8, 9, 14, 14, 13, 60]);
+    addSheet(
+      "Notes",
+      [
+        ["Party", "Date", "Name", "Note", "Status", "Next Follow Up"],
+        ...filteredLeads.flatMap((l) =>
+          (notesByParty[l.party_name] || []).map((n) => [
+            l.party_name,
+            formatDate(n.date),
+            n.username || "",
+            n.note || "",
+            n.followUpStatus === "Hidden Party" ? "Do Not Call" : n.followUpStatus || "",
+            n.followUpDate || "",
+          ])
+        ),
+      ],
+      [30, 12, 14, 60, 14, 14]
+    );
 
     XLSX.writeFile(wb, `${fileName}.xlsx`);
   };
@@ -359,6 +417,7 @@ const LeadCallReport = () => {
       body: leadRows().map((r) => r.map((v, i) => (i === 12 ? (v ? money(v) : "-") : v))),
       theme: "grid",
       styles: { fontSize: 7.5 },
+      columnStyles: { 13: { cellWidth: 60 } },
       headStyles,
     });
 
@@ -706,12 +765,13 @@ const LeadCallReport = () => {
                     <th className="border p-2 text-left whitespace-nowrap">Quotation</th>
                     <th className="border p-2 text-left whitespace-nowrap">Invoice</th>
                     <th className="border p-2 text-right whitespace-nowrap">Billed Value</th>
+                    <th className="border p-2 text-left min-w-[220px]">Notes</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredLeads.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="border p-4 text-center text-gray-500">
+                      <td colSpan={11} className="border p-4 text-center text-gray-500">
                         No leads to show.
                       </td>
                     </tr>
@@ -757,6 +817,34 @@ const LeadCallReport = () => {
                         </td>
                         <td className="border p-2 text-right whitespace-nowrap">
                           {lead.billed_value ? formatMoney(lead.billed_value) : "-"}
+                        </td>
+                        <td className="border p-2 align-top">
+                          {(() => {
+                            const list = notesByParty[lead.party_name] || [];
+                            if (!list.length) return <span className="text-gray-400">-</span>;
+                            const expanded = openNotes === lead.id;
+                            return (
+                              <div className="space-y-1">
+                                {(expanded ? list : list.slice(0, 1)).map((n) => (
+                                  <div key={n.id} className="leading-snug">
+                                    <span className="text-[11px] text-gray-500">
+                                      {formatDate(n.date)} · {n.username}
+                                    </span>
+                                    <div className="whitespace-pre-wrap break-words">{n.note}</div>
+                                  </div>
+                                ))}
+                                {list.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenNotes(expanded ? null : lead.id)}
+                                    className="text-blue-600 hover:underline text-xs"
+                                  >
+                                    {expanded ? "Show less" : `+${list.length - 1} more`}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                       </tr>
                     ))

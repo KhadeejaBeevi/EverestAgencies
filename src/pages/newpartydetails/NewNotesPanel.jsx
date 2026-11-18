@@ -74,6 +74,18 @@ export default function NewNotesPanel({
     }
   }, [showPopup, partyLedger]);
 
+  // Statuses that skip the note form and go to their own list
+  const SPECIAL_STATUSES = ["Do Not Call", "Call Later", "Sorry Call", "Hidden Party"];
+
+  // What still has to be filled in before a normal note can be saved.
+  // Next Follow Up is only needed while the lead stays "Open".
+  const missingFields = SPECIAL_STATUSES.includes(followUpStatus)
+    ? []
+    : [
+        !note.trim() && "a note",
+        followUpStatus === "Open" && !followUpDate.trim() && "the Next Follow Up date",
+      ].filter(Boolean);
+
   // ✅ Save note handler
   const handleSave = () => {
     if (!partyLedger) return;
@@ -128,7 +140,10 @@ export default function NewNotesPanel({
     }
 
     // ✅ Normal save (non-special statuses)
-    if (!note.trim() || !followUpDate.trim()) return;
+    if (missingFields.length) {
+      alert("Please enter " + missingFields.join(" and ") + " before saving.");
+      return;
+    }
 
     apiFetch("/serverphp/add_note.php", {
       method: "POST",
@@ -370,23 +385,8 @@ export default function NewNotesPanel({
                   <div className="flex gap-3">
                     <button
                       onClick={handleSave}
-                      disabled={
-                        ![
-                          "Do Not Call",
-                          "Call Later",
-                          "Sorry Call",
-                          "Hidden Party",
-                        ].includes(followUpStatus) &&
-                        (!note.trim() || !followUpDate.trim())
-                      }
-                      className={`flex-1 px-6 py-2 rounded text-white font-medium text-sm ${![
-                          "Do Not Call",
-                          "Call Later",
-                          "Sorry Call",
-                          "Hidden Party",
-                        ].includes(followUpStatus) &&
-                          (!note.trim() || !followUpDate.trim())
-                          ? "bg-gray-400 cursor-not-allowed"
+                      className={`flex-1 px-6 py-2 rounded text-white font-medium text-sm ${missingFields.length
+                          ? "bg-blue-400 hover:bg-blue-500"
                           : "bg-blue-600 hover:bg-blue-700"
                         }`}
                     >

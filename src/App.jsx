@@ -78,7 +78,7 @@ import KsebDashboard from "./pages/kseb/KsebDashboard";
 import SolarCustomers from "./pages/Solar/SolarCustomers";
 import LeadContributionReport from "./pages/newpartydetails/LeadContributionReport";
 import LeadCallReport from "./pages/newpartydetails/LeadCallReport";
-import { AdminOnly } from "./pages/newpartydetails/LeadGenReportGuard";
+import { SignedInOnly } from "./pages/newpartydetails/LeadGenReportGuard";
 import LedgerChanges from "./pages/LedgerChanges/LedgerChanges";
 import SalesSiteVisit from "./pages/Sales/SalesSiteVisit";
 
@@ -365,11 +365,11 @@ function App() {
             </ProtectedRoute>
           }/>
 
-          {/* Lead GEN reports are for admins only */}
+          {/* Call & Conversion report is open to every logged-in user */}
           <Route path="/leadcallreport" element={
-            <AdminOnly>
+            <SignedInOnly>
               <LeadCallReport />
-            </AdminOnly>
+            </SignedInOnly>
           }/>
 
           <Route path="/ksebinvoices" element={

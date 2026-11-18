@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { auth } from "./firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { X, Bell, CheckCircle, Download } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api/apiClient";
-import { downloadFile } from "../utils/downloadFile";
+import { downloadKsebFile } from "../utils/downloadFile";
 
 const API = "/serverphp";
 const SPECIAL_UID = "Zj0y6xogiIQLiP0qnYWoHFSLGrf2";
@@ -36,13 +37,86 @@ export default function KsebEnquiryAlert() {
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(null);
 
+    const navigate = useNavigate();
     const known = useRef(new Set());
     const audio = useRef(null);
 
+    const soundPending = useRef(false);
+
+    /* ---------- sound ----------
+       Browsers block sound until the user has clicked / tapped / pressed
+       a key on the page once. The first interaction "unlocks" the audio,
+       and a sound that was blocked plays right then. The same click asks
+       for permission to show Windows / phone notifications. */
     useEffect(() => {
-        audio.current = new Audio("/notification.mp3");
-        return () => audio.current?.pause();
+        const a = new Audio("/notification.mp3");
+        a.preload = "auto";
+        audio.current = a;
+
+        const unlock = () => {
+            if (soundPending.current) {
+                soundPending.current = false;
+                a.currentTime = 0;
+                a.play().catch(() => {});
+            } else {
+                a.muted = true;
+                a.play()
+                    .then(() => {
+                        a.pause();
+                        a.currentTime = 0;
+                    })
+                    .catch(() => {})
+                    .finally(() => {
+                        a.muted = false;
+                    });
+            }
+            if ("Notification" in window && Notification.permission === "default") {
+                Notification.requestPermission().catch(() => {});
+            }
+            window.removeEventListener("pointerdown", unlock);
+            window.removeEventListener("keydown", unlock);
+        };
+
+        window.addEventListener("pointerdown", unlock);
+        window.addEventListener("keydown", unlock);
+        return () => {
+            window.removeEventListener("pointerdown", unlock);
+            window.removeEventListener("keydown", unlock);
+            a.pause();
+        };
     }, []);
+
+    const playSound = () => {
+        const a = audio.current;
+        if (!a) return;
+        a.currentTime = 0;
+        a.play().catch(() => {
+            soundPending.current = true; // blocked: play on the next click
+        });
+    };
+
+    /* Windows / phone notification, for when this tab is not in front */
+    const showSystemNotification = (ne, qr) => {
+        if (!("Notification" in window) || Notification.permission !== "granted") return;
+        const lines = [
+            ...ne.map((r) => `New enquiry: ${r.area_name}${r.added_by ? ` (by ${r.added_by})` : ""}`),
+            ...qr.map((r) => `Quotation ready: ${r.area_name}`),
+        ];
+        try {
+            const n = new Notification("KSEB Enquiry", {
+                body: lines.slice(0, 4).join("\n") + (lines.length > 4 ? `\n+${lines.length - 4} more` : ""),
+                icon: "/everestlogo.png",
+                tag: "kseb-enquiry",
+                renotify: true,
+            });
+            n.onclick = () => {
+                window.focus();
+                n.close();
+            };
+        } catch (err) {
+            console.error("System notification error:", err);
+        }
+    };
 
     useEffect(
         () =>
@@ -67,15 +141,17 @@ export default function KsebEnquiryAlert() {
             const ne = json.new_enquiries || [];
             const qr = json.quotations_ready || [];
 
-            const keys = [...ne.map((r) => keyOf("new", r)), ...qr.map((r) => keyOf("quotation", r))];
-            const fresh = keys.some((k) => !known.current.has(k));
-            keys.forEach((k) => known.current.add(k));
+            const freshNe = ne.filter((r) => !known.current.has(keyOf("new", r)));
+            const freshQr = qr.filter((r) => !known.current.has(keyOf("quotation", r)));
+            ne.forEach((r) => known.current.add(keyOf("new", r)));
+            qr.forEach((r) => known.current.add(keyOf("quotation", r)));
 
             setNewEnquiries(ne);
             setQuotations(qr);
-            if (fresh) {
+            if (freshNe.length || freshQr.length) {
                 setOpen(true);
-                audio.current?.play().catch(() => {});
+                playSound();
+                if (document.hidden) showSystemNotification(freshNe, freshQr);
             }
         } catch (err) {
             console.error("KSEB enquiry notification error:", err);
@@ -85,11 +161,36 @@ export default function KsebEnquiryAlert() {
     useEffect(() => {
         if (!uid) return;
         load();
+        // Every 20 s while the tab is open in front; every 60 s while it is
+        // in the background, so the sound + notification still arrive.
+        let ticks = 0;
         const t = setInterval(() => {
-            if (!document.hidden) load();
+            ticks += 1;
+            if (!document.hidden || ticks % 3 === 0) load();
         }, 20000);
-        return () => clearInterval(t);
+        // Check straight away when the user comes back to the tab
+        const onVisible = () => {
+            if (!document.hidden) load();
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+            clearInterval(t);
+            document.removeEventListener("visibilitychange", onVisible);
+        };
     }, [uid]);
+
+    // Reminder: while notifications are still unseen and the popup is
+    // closed, open it again with the sound every few minutes.
+    const REMIND_MINUTES = 5;
+    const unseenCount = newEnquiries.length + quotations.length;
+    useEffect(() => {
+        if (open || unseenCount === 0) return;
+        const t = setTimeout(() => {
+            setOpen(true);
+            playSound();
+        }, REMIND_MINUTES * 60 * 1000);
+        return () => clearTimeout(t);
+    }, [open, unseenCount]);
 
     const markSeen = async (kind, rows) => {
         const tag = rows.length === 1 ? keyOf(kind, rows[0]) : `all-${kind}`;
@@ -115,11 +216,28 @@ export default function KsebEnquiryAlert() {
         }
     };
 
-    const download = (r) =>
-        downloadFile(r.quotation_pdf, r.quotation_name || String(r.quotation_pdf).split("/").pop());
+    const download = (r) => downloadKsebFile(r.id);
 
     const total = newEnquiries.length + quotations.length;
-    if (!open || total === 0) return null;
+    if (total === 0) return null;
+
+    // Popup closed but notifications not yet marked seen: a bell stays in the
+    // corner of every page; click it to open the list again.
+    if (!open) {
+        return (
+            <button
+                type="button"
+                onClick={() => setOpen(true)}
+                title={`${total} KSEB Enquiry notification${total !== 1 ? "s" : ""}`}
+                className="fixed bottom-5 right-5 z-[999996] bg-blue-700 hover:bg-blue-800 text-white rounded-full shadow-2xl w-14 h-14 flex items-center justify-center"
+            >
+                <Bell size={26} />
+                <span className="absolute -top-1 -right-1 bg-red-600 text-white text-xs font-bold rounded-full min-w-[22px] h-[22px] px-1 flex items-center justify-center border-2 border-white animate-pulse">
+                    {total}
+                </span>
+            </button>
+        );
+    }
 
     const btn =
         "text-white px-3 py-1.5 rounded-xl text-sm font-bold transition disabled:opacity-60";
@@ -252,7 +370,16 @@ export default function KsebEnquiryAlert() {
                     )}
                 </div>
 
-                <div className="p-4 border-t flex justify-end">
+                <div className="p-4 border-t flex justify-end gap-3">
+                    <button
+                        onClick={() => {
+                            setOpen(false);
+                            navigate("/ksebenquiry");
+                        }}
+                        className="bg-blue-700 hover:bg-blue-800 text-white px-5 py-2 rounded-xl font-bold transition"
+                    >
+                        Go to KSEB Enquiry
+                    </button>
                     <button
                         onClick={() => setOpen(false)}
                         className="bg-gray-700 hover:bg-gray-800 text-white px-6 py-2 rounded-xl font-bold transition"

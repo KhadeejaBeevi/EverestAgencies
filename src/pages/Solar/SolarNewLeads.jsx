@@ -36,6 +36,12 @@ const LEAD_SOURCES = [
   "Other",
 ];
 
+// Popups: the overlay sits above the sticky navbar (z-index 99999 in
+// Banner.css) and the popup never grows taller than the window, so its
+// title/close button and Save buttons stay reachable on small screens.
+const MODAL_OVERLAY =
+  "fixed inset-0 bg-black/50 z-[100000] flex justify-center items-center p-4";
+
 const isMobileDevice = () =>
   /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
 
@@ -1419,7 +1425,7 @@ const SolarNewLeads = () => {
                   <th className="p-3 text-left align-top break-words whitespace-normal">Decision Maker</th>
                   <th className="p-3 text-left align-top break-words whitespace-normal">Contact No</th>
                   <th className="p-3 text-left align-top break-words whitespace-normal">Group</th>
-                  
+
                   <th className="p-3 text-left align-top break-words whitespace-normal">
                     Sales Coordinator
                   </th>
@@ -1469,7 +1475,7 @@ const SolarNewLeads = () => {
                         {item.group_name }
                       </td>
 
-                  
+
 
                       <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
                         {item.sales_coordinator }
@@ -1573,9 +1579,10 @@ const SolarNewLeads = () => {
 
       {/* ADD / EDIT MODAL */}
       {showAddModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white w-full h-full sm:h-auto sm:max-w-3xl rounded-none sm:rounded-3xl p-4 sm:p-8 shadow-2xl overflow-y-auto">
-            <div className="flex justify-between items-center mb-6">
+        <div className={MODAL_OVERLAY}>
+          <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-3xl rounded-none sm:rounded-3xl p-4 sm:p-8 shadow-2xl overflow-y-auto">
+            {/* Title + close stay at the top while the form scrolls */}
+            <div className="sticky -top-4 sm:-top-8 z-10 bg-white -mt-4 sm:-mt-8 pt-4 sm:pt-8 pb-3 mb-4 flex justify-between items-center">
               <h2 className="text-3xl font-bold text-blue-700">
                 {editLeadId ? "Edit Solar Lead" : "Add Solar Lead"}
               </h2>
@@ -1740,7 +1747,8 @@ const SolarNewLeads = () => {
               </div>
             </div>
 
-            <div className="flex justify-end gap-4 mt-8">
+            {/* Cancel / Save stay at the bottom while the form scrolls */}
+            <div className="sticky -bottom-4 sm:-bottom-8 z-10 bg-white border-t flex justify-end gap-4 mt-6 pt-4 -mb-4 sm:-mb-8 pb-4 sm:pb-8">
               <button
                 onClick={() => {
                   setShowAddModal(false);
@@ -1828,9 +1836,10 @@ const SolarNewLeads = () => {
 
       {/* NOTES MODAL */}
       {showNotesModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex justify-center items-center p-4">
-          <div className="bg-white w-full h-full sm:h-auto sm:max-w-3xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
-            <div className="flex justify-between items-center mb-6">
+        <div className={MODAL_OVERLAY}>
+          <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-3xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
+            {/* Title + close stay at the top while the notes scroll */}
+            <div className="sticky -top-4 sm:-top-6 z-10 bg-white -mt-4 sm:-mt-6 pt-4 sm:pt-6 pb-3 mb-4 flex justify-between items-center">
               <div>
                 <h2 className="text-3xl font-bold text-blue-700">
                   Lead Notes
@@ -1984,9 +1993,10 @@ const SolarNewLeads = () => {
 
       {/* WHATSAPP MODAL */}
       {showWhatsappModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex justify-center items-center p-4">
-          <div className="bg-white w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-3xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
-            <div className="flex justify-between items-center mb-6">
+        <div className={MODAL_OVERLAY}>
+          <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-3xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
+            {/* Title + close stay at the top while the popup scrolls */}
+            <div className="sticky -top-4 sm:-top-6 z-10 bg-white -mt-4 sm:-mt-6 pt-4 sm:pt-6 pb-3 mb-4 flex justify-between items-center">
               <div>
                 <h2 className="text-3xl font-bold text-green-700">
                   Send WhatsApp
@@ -2337,3 +2347,4 @@ const SolarNewLeads = () => {
 
 
 export default SolarNewLeads;
+

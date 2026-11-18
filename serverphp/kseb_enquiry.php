@@ -5,6 +5,7 @@
 
    GET  ?action=list                 -> all enquiries (newest first)
    GET  ?action=download&id=ID       -> quotation PDF with its ORIGINAL name
+        &quotation=N                    (quotation 1, 2 or 3; default 1)
         &file=N                         (enquiry attachment N instead)
         &inline=1                       (open in the browser instead of saving)
    GET  ?action=notifications&uid=UID[&special=1]
@@ -12,11 +13,19 @@
                                         everyone: their enquiries whose quotation
                                         was attached and not yet seen
    POST action=add                   -> sales person adds an enquiry (multipart)
+   POST action=update                -> edit an enquiry (multipart, keep_files = JSON paths)
    POST action=upload_quotation      -> quotation team attaches a PDF (multipart)
+        slot=1|2|3                      (2 and 3 only when three_quotation = 1)
    POST action=delete                -> remove an enquiry (JSON body)
    POST action=mark_seen             -> {"kind":"new"|"quotation","ids":[..]} (JSON body)
 
-   The table is created automatically on first use.
+   3 QUOTATION
+     three_quotation = 1  -> the enquiry needs 3 quotations.
+     Quotation 1 is stored in the original quotation_* columns (so the
+     notifications keep working); quotations 2 and 3 are stored in
+     extra_quotations as JSON: {"2": {path,name,uploaded_by,uploaded_at}, "3": {...}}
+
+   The table is created / upgraded automatically on first use.
 ===================================================== */
 
 /* ---------------- DOWNLOAD (original file name) ----------------
@@ -29,7 +38,7 @@ if (($_GET['action'] ?? '') === 'download') {
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
-        $st = $dl->prepare("SELECT quotation_pdf, quotation_original_name, enquiry_files FROM kseb_enquiries WHERE id = ?");
+        $st = $dl->prepare("SELECT * FROM kseb_enquiries WHERE id = ?");
         $st->execute([(int)($_GET['id'] ?? 0)]);
         $row = $st->fetch();
     } catch (Throwable $e) {
@@ -41,11 +50,18 @@ if (($_GET['action'] ?? '') === 'download') {
         exit('Enquiry not found');
     }
 
+    $slot = (int)($_GET['quotation'] ?? 1);
+
     if (isset($_GET['file'])) {
         $files = json_decode($row['enquiry_files'] ?: '[]', true) ?: [];
         $f     = $files[(int)$_GET['file']] ?? [];
         $path  = (string)($f['path'] ?? '');
         $name  = (string)($f['name'] ?? '');
+    } elseif ($slot === 2 || $slot === 3) {
+        $extra = json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [];
+        $q     = $extra[$slot] ?? [];
+        $path  = (string)($q['path'] ?? '');
+        $name  = (string)($q['name'] ?? '');
     } else {
         $path = (string)$row['quotation_pdf'];
         $name = (string)$row['quotation_original_name'];
@@ -100,10 +116,12 @@ try {
             added_by VARCHAR(255) NULL,
             added_by_uid VARCHAR(128) NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            three_quotation TINYINT(1) NOT NULL DEFAULT 0,
             quotation_pdf VARCHAR(500) NULL,
             quotation_original_name VARCHAR(255) NULL,
             quotation_uploaded_by VARCHAR(255) NULL,
             quotation_uploaded_at DATETIME NULL,
+            extra_quotations TEXT NULL,
             admin_seen TINYINT(1) NOT NULL DEFAULT 0,
             quotation_seen TINYINT(1) NOT NULL DEFAULT 0
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -125,6 +143,13 @@ try {
             $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN $col TINYINT(1) NOT NULL DEFAULT 1");
             $pdo->exec("ALTER TABLE kseb_enquiries ALTER COLUMN $col SET DEFAULT 0");
         }
+    }
+    // Added later: "3 Quotation" tick box + quotation 2 / 3 PDFs
+    if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE 'three_quotation'")->fetch()) {
+        $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN three_quotation TINYINT(1) NOT NULL DEFAULT 0 AFTER created_at");
+    }
+    if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE 'extra_quotations'")->fetch()) {
+        $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN extra_quotations TEXT NULL AFTER quotation_uploaded_at");
     }
 } catch (PDOException $e) {
     respond(["success" => false, "message" => "Could not prepare table"], 500);
@@ -153,6 +178,7 @@ function saveEnquiryFiles($field)
 
     $saved = [];
     for ($i = 0; $i < $count; $i++) {
+        if ($_FILES[$field]['error'][$i] === UPLOAD_ERR_NO_FILE) continue;
         if ($_FILES[$field]['error'][$i] !== UPLOAD_ERR_OK) {
             respond(["success" => false, "message" => "Upload failed for " . $_FILES[$field]['name'][$i]], 400);
         }
@@ -176,6 +202,25 @@ function saveEnquiryFiles($field)
     return $saved;
 }
 
+/* Number of files actually chosen in a multi-file field */
+function uploadCount($field)
+{
+    if (empty($_FILES[$field]['name']) || !is_array($_FILES[$field]['name'])) return 0;
+    $n = 0;
+    foreach ($_FILES[$field]['error'] as $err) {
+        if ($err !== UPLOAD_ERR_NO_FILE) $n++;
+    }
+    return $n;
+}
+
+/* Delete a stored upload (only inside uploads/kseb_enquiry/) */
+function removeUpload($rel)
+{
+    $rel = (string)$rel;
+    if ($rel === '' || strpos($rel, 'uploads/kseb_enquiry/') !== 0 || strpos($rel, '..') !== false) return;
+    @unlink(__DIR__ . "/" . $rel);
+}
+
 /* Keep only non-empty, trimmed, unique strings */
 function cleanList($list)
 {
@@ -188,7 +233,20 @@ function cleanList($list)
     return $out;
 }
 
-/* Row as the page expects it: lists decoded, quotation_name = original name */
+/* Form value that may be an array or a JSON string */
+function listOf($v)
+{
+    return is_array($v) ? $v : (json_decode((string)$v, true) ?: []);
+}
+
+/* "1" / "true" / "on" -> 1, everything else -> 0 */
+function flag($v)
+{
+    return in_array(strtolower(trim((string)$v)), ['1', 'true', 'on', 'yes'], true) ? 1 : 0;
+}
+
+/* Row as the page expects it: lists decoded, quotation_name = original name,
+   quotations = [slot1, slot2, slot3] each {path, name, uploaded_by, uploaded_at} or null */
 function formatRow($r)
 {
     $r['emails'] = json_decode($r['emails'] ?: '[]', true) ?: [];
@@ -198,6 +256,20 @@ function formatRow($r)
         ?: ($r['quotation_pdf'] ? basename($r['quotation_pdf']) : null);
     $r['admin_seen'] = (int)$r['admin_seen'];
     $r['quotation_seen'] = (int)$r['quotation_seen'];
+    $r['three_quotation'] = (int)($r['three_quotation'] ?? 0);
+
+    $extra = json_decode($r['extra_quotations'] ?? '' ?: '{}', true) ?: [];
+    $r['quotations'] = [
+        $r['quotation_pdf'] ? [
+            "path"        => $r['quotation_pdf'],
+            "name"        => $r['quotation_name'],
+            "uploaded_by" => $r['quotation_uploaded_by'],
+            "uploaded_at" => $r['quotation_uploaded_at'],
+        ] : null,
+        !empty($extra[2]['path']) ? $extra[2] : null,
+        !empty($extra[3]['path']) ? $extra[3] : null,
+    ];
+    unset($r['extra_quotations']);
     return $r;
 }
 
@@ -253,15 +325,12 @@ if ($action === 'mark_seen') {
 if ($action === 'add') {
     // Sent as multipart form (so files can come with it); emails/phones are JSON strings
     $in = $_POST ?: $json;
-    $listOf = function ($v) {
-        return is_array($v) ? $v : (json_decode((string)$v, true) ?: []);
-    };
 
     $areaName = trim($in['area_name'] ?? '');
     $details  = trim($in['enquiry_details'] ?? '');
-    $emails   = cleanList($listOf($in['emails'] ?? []));
-    $phones   = cleanList($listOf($in['phones'] ?? []));
-    $hasUpload = !empty($_FILES['enquiry_files']['name'][0]);
+    $emails   = cleanList(listOf($in['emails'] ?? []));
+    $phones   = cleanList(listOf($in['phones'] ?? []));
+    $hasUpload = uploadCount('enquiry_files') > 0;
 
     if ($areaName === '') respond(["success" => false, "message" => "Area is required"], 400);
     if ($details === '' && !$hasUpload) {
@@ -280,8 +349,8 @@ if ($action === 'add') {
     $stmt = $pdo->prepare("
         INSERT INTO kseb_enquiries
             (area_id, area_name, area_type, emails, phones, enquiry_details, enquiry_files,
-             added_by, added_by_uid, admin_seen, quotation_seen)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+             added_by, added_by_uid, three_quotation, admin_seen, quotation_seen)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
     ");
     $stmt->execute([
         isset($in['area_id']) && $in['area_id'] !== '' ? (int)$in['area_id'] : null,
@@ -293,20 +362,102 @@ if ($action === 'add') {
         json_encode($files),
         trim($in['added_by'] ?? ''),
         trim($in['added_by_uid'] ?? ''),
+        flag($in['three_quotation'] ?? 0),
     ]);
 
     respond(["success" => true, "message" => "Enquiry added", "id" => (int)$pdo->lastInsertId()]);
 }
 
-/* ---------------- UPLOAD QUOTATION PDF ---------------- */
-if ($action === 'upload_quotation') {
-    $id = (int)($_POST['id'] ?? 0);
+/* ---------------- UPDATE (edit) ---------------- */
+if ($action === 'update') {
+    $in = $_POST ?: $json;
+    $id = (int)($in['id'] ?? 0);
     if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
 
-    $existing = $pdo->prepare("SELECT quotation_pdf FROM kseb_enquiries WHERE id = ?");
+    $sel = $pdo->prepare("SELECT * FROM kseb_enquiries WHERE id = ?");
+    $sel->execute([$id]);
+    $row = $sel->fetch();
+    if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
+
+    $areaName = trim($in['area_name'] ?? '');
+    $details  = trim($in['enquiry_details'] ?? '');
+    $emails   = cleanList(listOf($in['emails'] ?? []));
+    $phones   = cleanList(listOf($in['phones'] ?? []));
+    $three    = flag($in['three_quotation'] ?? 0);
+
+    if ($areaName === '') respond(["success" => false, "message" => "Area is required"], 400);
+    foreach ($emails as $e) {
+        if (!filter_var($e, FILTER_VALIDATE_EMAIL)) {
+            respond(["success" => false, "message" => "Invalid email: $e"], 400);
+        }
+    }
+
+    // Saved attachments: keep the ones still listed in keep_files, remove the rest
+    $keepPaths = cleanList(listOf($in['keep_files'] ?? []));
+    $existing  = json_decode($row['enquiry_files'] ?: '[]', true) ?: [];
+    $kept = [];
+    $removed = [];
+    foreach ($existing as $f) {
+        if (in_array($f['path'] ?? '', $keepPaths, true)) $kept[] = $f;
+        else $removed[] = $f['path'] ?? '';
+    }
+
+    $newCount = uploadCount('enquiry_files');
+    if (count($kept) + $newCount > 10) {
+        respond(["success" => false, "message" => "Attach at most 10 files"], 400);
+    }
+    if ($details === '' && count($kept) + $newCount === 0) {
+        respond(["success" => false, "message" => "Type the enquiry details or attach a file"], 400);
+    }
+
+    $files = array_merge($kept, saveEnquiryFiles('enquiry_files'));
+
+    // "3 Quotation" unticked -> quotation 2 / 3 PDFs are removed
+    $extra = json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [];
+    if (!$three) {
+        foreach ($extra as $q) $removed[] = $q['path'] ?? '';
+        $extra = [];
+    }
+
+    $stmt = $pdo->prepare("
+        UPDATE kseb_enquiries
+        SET area_id = ?, area_name = ?, area_type = ?, emails = ?, phones = ?,
+            enquiry_details = ?, enquiry_files = ?, three_quotation = ?, extra_quotations = ?
+        WHERE id = ?
+    ");
+    $stmt->execute([
+        isset($in['area_id']) && $in['area_id'] !== '' ? (int)$in['area_id'] : null,
+        $areaName,
+        trim($in['area_type'] ?? ''),
+        json_encode($emails),
+        json_encode($phones),
+        $details,
+        json_encode($files),
+        $three,
+        $extra ? json_encode($extra) : null,
+        $id,
+    ]);
+
+    foreach ($removed as $p) removeUpload($p);
+
+    respond(["success" => true, "message" => "Enquiry updated"]);
+}
+
+/* ---------------- UPLOAD QUOTATION PDF ---------------- */
+if ($action === 'upload_quotation') {
+    $id   = (int)($_POST['id'] ?? 0);
+    $slot = (int)($_POST['slot'] ?? 1);
+    if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
+    if ($slot < 1 || $slot > 3) respond(["success" => false, "message" => "Invalid quotation number"], 400);
+
+    $existing = $pdo->prepare("SELECT quotation_pdf, three_quotation, extra_quotations FROM kseb_enquiries WHERE id = ?");
     $existing->execute([$id]);
     $row = $existing->fetch();
     if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
+
+    if ($slot > 1 && !(int)$row['three_quotation']) {
+        respond(["success" => false, "message" => "This enquiry is not marked as 3 Quotation"], 400);
+    }
 
     if (!isset($_FILES['quotation_pdf']) || $_FILES['quotation_pdf']['error'] !== UPLOAD_ERR_OK) {
         respond(["success" => false, "message" => "Please choose a PDF file"], 400);
@@ -331,34 +482,44 @@ if ($action === 'upload_quotation') {
     $absDir = __DIR__ . "/" . $relDir;
     if (!is_dir($absDir)) mkdir($absDir, 0755, true);
 
-    $fileName = "enquiry_{$id}_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
+    $fileName = "enquiry_{$id}_q{$slot}_" . time() . "_" . bin2hex(random_bytes(4)) . ".pdf";
     if (!move_uploaded_file($file['tmp_name'], $absDir . $fileName)) {
         respond(["success" => false, "message" => "Could not save the file"], 500);
     }
 
-    // Replace: remove the previous PDF if there was one
-    if (!empty($row['quotation_pdf'])) {
-        $old = __DIR__ . "/" . $row['quotation_pdf'];
-        if (strpos(realpath($old) ?: '', realpath($absDir)) === 0) @unlink($old);
+    $originalName = mb_substr(basename($file['name']), 0, 255);
+    $uploadedBy   = trim($_POST['uploaded_by'] ?? '');
+
+    if ($slot === 1) {
+        // Replace: remove the previous PDF if there was one
+        removeUpload($row['quotation_pdf'] ?? '');
+
+        // quotation_seen = 0 -> the person who added the enquiry is notified
+        // (again, when the quotation is replaced)
+        $stmt = $pdo->prepare("
+            UPDATE kseb_enquiries
+            SET quotation_pdf = ?, quotation_original_name = ?, quotation_uploaded_by = ?,
+                quotation_uploaded_at = NOW(), quotation_seen = 0
+            WHERE id = ?
+        ");
+        $stmt->execute([$relDir . $fileName, $originalName, $uploadedBy, $id]);
+    } else {
+        $extra = json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [];
+        removeUpload($extra[$slot]['path'] ?? '');
+
+        $extra[$slot] = [
+            "path"        => $relDir . $fileName,
+            "name"        => $originalName,
+            "uploaded_by" => $uploadedBy,
+            "uploaded_at" => $pdo->query("SELECT NOW()")->fetchColumn(),
+        ];
+        ksort($extra);
+
+        $stmt = $pdo->prepare("UPDATE kseb_enquiries SET extra_quotations = ?, quotation_seen = 0 WHERE id = ?");
+        $stmt->execute([json_encode($extra, JSON_FORCE_OBJECT), $id]);
     }
 
-    // quotation_seen = 0 -> the person who added the enquiry is notified
-    // (again, when the quotation is replaced)
-    $originalName = mb_substr(basename($file['name']), 0, 255);
-    $stmt = $pdo->prepare("
-        UPDATE kseb_enquiries
-        SET quotation_pdf = ?, quotation_original_name = ?, quotation_uploaded_by = ?,
-            quotation_uploaded_at = NOW(), quotation_seen = 0
-        WHERE id = ?
-    ");
-    $stmt->execute([
-        $relDir . $fileName,
-        $originalName,
-        trim($_POST['uploaded_by'] ?? ''),
-        $id,
-    ]);
-
-    respond(["success" => true, "message" => "Quotation attached", "quotation_name" => $originalName]);
+    respond(["success" => true, "message" => "Quotation $slot attached", "quotation_name" => $originalName]);
 }
 
 /* ---------------- DELETE ---------------- */
@@ -366,7 +527,7 @@ if ($action === 'delete') {
     $id = (int)($json['id'] ?? 0);
     if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
 
-    $sel = $pdo->prepare("SELECT quotation_pdf, enquiry_files FROM kseb_enquiries WHERE id = ?");
+    $sel = $pdo->prepare("SELECT quotation_pdf, enquiry_files, extra_quotations FROM kseb_enquiries WHERE id = ?");
     $sel->execute([$id]);
     $row = $sel->fetch();
 
@@ -375,11 +536,10 @@ if ($action === 'delete') {
     if ($row) {
         $paths = array_column(json_decode($row['enquiry_files'] ?: '[]', true) ?: [], 'path');
         if (!empty($row['quotation_pdf'])) $paths[] = $row['quotation_pdf'];
-        foreach ($paths as $p) {
-            if (strpos($p, 'uploads/kseb_enquiry/') === 0 && strpos($p, '..') === false) {
-                @unlink(__DIR__ . "/" . $p);
-            }
+        foreach (json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [] as $q) {
+            $paths[] = $q['path'] ?? '';
         }
+        foreach ($paths as $p) removeUpload($p);
     }
 
     respond(["success" => true, "message" => "Enquiry deleted"]);

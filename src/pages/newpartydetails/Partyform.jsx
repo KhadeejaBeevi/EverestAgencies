@@ -52,6 +52,12 @@ export default function PartyTable() {
   const [contactStatus, setContactStatus] =
     useState("non_contacted");
 
+  // Called-date filter (based on saved notes)
+  const [calledFrom, setCalledFrom] = useState("");
+  const [calledTo, setCalledTo] = useState("");
+  const [calledBy, setCalledBy] = useState("All");
+  const [callsByParty, setCallsByParty] = useState({});
+
   const [doNotCallList, setDoNotCallList] = useState([]);
   const [callLaterList, setCallLaterList] = useState([]);
   const [sorryCallList, setSorryCallList] = useState([]);
@@ -138,12 +144,43 @@ export default function PartyTable() {
     }
   };
 
+  // Load every saved note (call) grouped by party, latest first.
+  const fetchCalls = useCallback(async () => {
+    try {
+      const res = await apiFetch("/serverphp/get_notes.php");
+      const notes = await res.json();
+      const grouped = {};
+
+      (Array.isArray(notes) ? notes : []).forEach((n) => {
+        // get_notes.php returns dd-mm-yyyy
+        const m = String(n.date || "").match(/^(\d{2})-(\d{2})-(\d{4})/);
+        if (!n.partyLedger || !m) return;
+
+        (grouped[n.partyLedger] ||= []).push({
+          date: `${m[3]}-${m[2]}-${m[1]}`,
+          username: n.username || "",
+          status: n.followUpStatus || "",
+        });
+      });
+
+      Object.values(grouped).forEach((list) =>
+        list.sort((a, b) => b.date.localeCompare(a.date))
+      );
+
+      setCallsByParty(grouped);
+    } catch (err) {
+      console.error("Error fetching calls:", err);
+    }
+  }, []);
+
   // =========================================================
   // NOTE SAVED
   // =========================================================
 
   const handleNoteSaved = useCallback(
     (id, status) => {
+      fetchCalls();
+
       console.log(
         "🔄 handleNoteSaved CALLED!",
         id,
@@ -200,7 +237,7 @@ export default function PartyTable() {
         return updated;
       });
     },
-    []
+    [fetchCalls]
   );
 
   // =========================================================
@@ -547,6 +584,53 @@ export default function PartyTable() {
   }, []);
 
   // =========================================================
+  // CALLS (NOTES) PER PARTY - for the called-date filter
+  // =========================================================
+
+
+  useEffect(() => {
+    fetchCalls();
+  }, [fetchCalls]);
+
+  const calledFilterActive =
+    Boolean(calledFrom || calledTo) || calledBy !== "All";
+
+  const callerNames = [
+    ...new Set(
+      Object.values(callsByParty)
+        .flat()
+        .map((c) => c.username)
+        .filter(Boolean)
+    ),
+  ].sort((a, b) => a.localeCompare(b));
+
+  // Calls on a party that match the selected dates / caller
+  const matchingCalls = (partyName) =>
+    (callsByParty[partyName] || []).filter(
+      (c) =>
+        (!calledFrom || c.date >= calledFrom) &&
+        (!calledTo || c.date <= calledTo) &&
+        (calledBy === "All" || c.username === calledBy)
+    );
+
+  const formatDMY = (iso) => {
+    const [y, m, d] = String(iso).split("-");
+    return y && m && d ? `${d}-${m}-${y}` : iso;
+  };
+
+  const clearCalledFilter = () => {
+    setCalledFrom("");
+    setCalledTo("");
+    setCalledBy("All");
+  };
+
+  // Choosing a called date only makes sense for contacted parties
+  const updateCalledFilter = (setter) => (e) => {
+    setter(e.target.value);
+    setContactStatus("contacted");
+  };
+
+  // =========================================================
   // PARTY CLICK
   // =========================================================
 
@@ -638,6 +722,42 @@ export default function PartyTable() {
     ).filter(Boolean);
 
   // =========================================================
+  // SEARCH - name, mobile / phone numbers, address, email,
+  // GSTIN, place and every other saved field of a party.
+  // Digits-only matching lets "9876543210" find "+91 98765 43210".
+  // =========================================================
+
+  const partyMatchesSearch = (row, term) => {
+    const q = (term || "").trim().toLowerCase();
+    if (!q) return true;
+
+    const values = Object.entries(row || {})
+      .filter(
+        ([key, v]) =>
+          key !== "id" &&
+          (typeof v === "string" ||
+            typeof v === "number")
+      )
+      .map(([, v]) => String(v).toLowerCase());
+
+    if (values.some((v) => v.includes(q))) {
+      return true;
+    }
+
+    const qDigits = q.replace(/\D/g, "");
+    if (
+      qDigits.length >= 4 &&
+      qDigits.length === q.replace(/[\s+\-()]/g, "").length
+    ) {
+      return values.some((v) =>
+        v.replace(/\D/g, "").includes(qDigits)
+      );
+    }
+
+    return false;
+  };
+
+  // =========================================================
   // FILTER PARTIES
   // =========================================================
 
@@ -648,8 +768,9 @@ export default function PartyTable() {
           ?.toLowerCase() || "";
 
       const searchMatch =
-        name.includes(
-          searchTerm.toLowerCase()
+        partyMatchesSearch(
+          row,
+          searchTerm
         );
 
       const groupMatch =
@@ -700,13 +821,18 @@ export default function PartyTable() {
           "non_contacted" &&
           !isContacted);
 
+      const calledMatch =
+        !calledFilterActive ||
+        matchingCalls(row.party_ledger_name).length > 0;
+
       return (
         searchMatch &&
         groupMatch &&
         gstMatch &&
         executiveMatch &&
         alphaMatch &&
-        contactMatch
+        contactMatch &&
+        calledMatch
       );
     });
 
@@ -879,7 +1005,7 @@ export default function PartyTable() {
           <div className="w-full sm:w-[220px] relative">
 
             <label className="text-sm font-medium text-gray-700">
-              Search Party:
+              Search (Name / Mobile / Address):
             </label>
 
             <input
@@ -895,11 +1021,10 @@ export default function PartyTable() {
                   const matches =
                     partyList
                       .filter((p) =>
-                        p.party_ledger_name
-                          ?.toLowerCase()
-                          .includes(
-                            value.toLowerCase()
-                          )
+                        partyMatchesSearch(
+                          p,
+                          value
+                        )
                       )
                       .map(
                         (p) =>
@@ -919,7 +1044,7 @@ export default function PartyTable() {
                   );
                 }
               }}
-              placeholder="Enter party name..."
+              placeholder="Name, mobile, address, GSTIN..."
               className="w-full border border-gray-300 rounded px-3 py-1 text-sm pr-8"
             />
 
@@ -1096,6 +1221,67 @@ export default function PartyTable() {
         </div>
 
         {/* =====================================================
+            CALLED DATE FILTER
+        ====================================================== */}
+
+        <div className="flex flex-wrap justify-center items-end gap-2 sm:gap-3 mb-4">
+
+          <div className="w-[calc(50%-4px)] sm:w-[160px]">
+            <label className="text-xs sm:text-sm font-medium text-gray-700 block mb-1">
+              Called From:
+            </label>
+            <input
+              type="date"
+              value={calledFrom}
+              max={calledTo || undefined}
+              onChange={updateCalledFilter(setCalledFrom)}
+              className="w-full border border-gray-300 rounded px-2 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="w-[calc(50%-4px)] sm:w-[160px]">
+            <label className="text-xs sm:text-sm font-medium text-gray-700 block mb-1">
+              Called To:
+            </label>
+            <input
+              type="date"
+              value={calledTo}
+              min={calledFrom || undefined}
+              onChange={updateCalledFilter(setCalledTo)}
+              className="w-full border border-gray-300 rounded px-2 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div className="w-full sm:w-[180px]">
+            <label className="text-xs sm:text-sm font-medium text-gray-700 block mb-1">
+              Called By:
+            </label>
+            <select
+              value={calledBy}
+              onChange={updateCalledFilter(setCalledBy)}
+              className="w-full border border-gray-300 rounded px-2 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="All">All</option>
+              {callerNames.map((name) => (
+                <option key={`caller-${name}`} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {calledFilterActive && (
+            <button
+              onClick={clearCalledFilter}
+              className="w-full sm:w-auto px-3 py-2 text-xs sm:text-sm font-medium bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg"
+            >
+              ✕ Clear Dates
+            </button>
+          )}
+
+        </div>
+
+        {/* =====================================================
             CONTACT STATUS
         ====================================================== */}
 
@@ -1191,6 +1377,7 @@ export default function PartyTable() {
               setContactStatus(
                 "non_contacted"
               );
+              clearCalledFilter();
             }}
             className="w-full sm:w-auto px-3 py-2 sm:px-4 text-xs sm:text-sm font-medium bg-red-500 hover:bg-red-600 text-white rounded-lg shadow-sm whitespace-nowrap transition-colors"
           >
@@ -1254,6 +1441,17 @@ export default function PartyTable() {
             📑 Enquiry Report
           </button>
 
+          {/* CALL & CONVERSION REPORT (ALL USERS) */}
+
+          <button
+            onClick={
+              openLeadCallReport
+            }
+            className="w-full sm:w-auto px-3 py-2 sm:px-4 text-xs sm:text-sm font-medium bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg shadow-sm whitespace-nowrap transition-colors font-semibold"
+          >
+            📞 Call &amp; Conversion Report
+          </button>
+
           {/* REPORTS (ADMIN ONLY) */}
 
           {isAdmin && (
@@ -1265,15 +1463,6 @@ export default function PartyTable() {
                 className="w-full sm:w-auto px-3 py-2 sm:px-4 text-xs sm:text-sm font-medium bg-blue-800 hover:bg-blue-900 text-white rounded-lg shadow-sm whitespace-nowrap transition-colors font-semibold"
               >
                 📊 Lead Contribution
-              </button>
-
-              <button
-                onClick={
-                  openLeadCallReport
-                }
-                className="w-full sm:w-auto px-3 py-2 sm:px-4 text-xs sm:text-sm font-medium bg-indigo-700 hover:bg-indigo-800 text-white rounded-lg shadow-sm whitespace-nowrap transition-colors font-semibold"
-              >
-                📞 Call &amp; Conversion Report
               </button>
             </>
           )}
@@ -1433,6 +1622,27 @@ export default function PartyTable() {
                         {
                           row.party_ledger_name
                         }
+                        {calledFilterActive &&
+                          (() => {
+                            const calls =
+                              matchingCalls(
+                                row.party_ledger_name
+                              );
+                            if (!calls.length) return null;
+                            return (
+                              <div className="inline-block w-full text-[11px] text-gray-600 no-underline mt-0.5">
+                                📞 {calls.length} call
+                                {calls.length > 1 ? "s" : ""} · last{" "}
+                                {formatDMY(calls[0].date)}
+                                {calls[0].username
+                                  ? ` by ${calls[0].username}`
+                                  : ""}
+                                {calls[0].status
+                                  ? ` · ${calls[0].status === "Hidden Party" ? "Do Not Call" : calls[0].status}`
+                                  : ""}
+                              </div>
+                            );
+                          })()}
                       </td>
 
                       {/* RATING */}

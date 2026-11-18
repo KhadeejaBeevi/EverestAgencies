@@ -1,4 +1,7 @@
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, Navigate } from "react-router-dom";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "../../components/firebase";
 import Banner from "../../components/Banner/Banner.jsx";
 import useIsAdmin from "./useIsAdmin";
 
@@ -20,6 +23,21 @@ export function AdminOnly({ children }) {
       </div>
     );
   }
+
+  return children;
+}
+
+// Any logged-in user can open the report.
+export function SignedInOnly({ children }) {
+  const [state, setState] = useState("loading");
+
+  useEffect(
+    () => onAuthStateChanged(auth, (user) => setState(user ? "in" : "out")),
+    []
+  );
+
+  if (state === "loading") return <div>Loading...</div>;
+  if (state === "out") return <Navigate to="/" replace />;
 
   return children;
 }

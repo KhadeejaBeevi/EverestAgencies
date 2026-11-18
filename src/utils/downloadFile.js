@@ -1,29 +1,27 @@
 const API = "/serverphp";
 
 /*
- * Link to an uploaded file that is served with its ORIGINAL name
- * (the name it had when it was uploaded), through
- * serverphp/download_attachment.php.
+ * KSEB Enquiry files, served by kseb_enquiry.php with the ORIGINAL
+ * file name (the name it had when it was uploaded), the same way the
+ * Enquiry Capture page downloads through enquiry_report.php?download=1.
  *
- *   path      stored path, e.g. "uploads/kseb_enquiry/20261117_ab12.pdf"
- *   name      original file name, e.g. "Quotation Palakkad.pdf"
- *   download  true  -> browser saves the file
- *             false -> opens in the browser; saving from the PDF
- *                      viewer still uses the original name
+ *   id      enquiry id
+ *   file    index of an enquiry attachment; leave out for the quotation PDF
+ *   inline  true -> open in the browser instead of saving
  */
-export function namedFileUrl(path, name, download = false) {
-    const params = new URLSearchParams({ path: `${API}/${path}` });
-    if (name) params.set("name", name);
-    if (download) params.set("download", "1");
-    return `${API}/download_attachment.php?${params.toString()}`;
+export function ksebFileUrl(id, { file, inline = false } = {}) {
+    const params = new URLSearchParams({ action: "download", id: String(id) });
+    if (file !== undefined && file !== null) params.set("file", String(file));
+    if (inline) params.set("inline", "1");
+    return `${API}/kseb_enquiry.php?${params.toString()}`;
 }
 
-/* Saves an uploaded file under its original name. */
-export function downloadFile(path, name) {
-    const a = document.createElement("a");
-    a.href = namedFileUrl(path, name, true);
-    a.download = name || "";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+/* Saves the file: the server's Content-Disposition gives the original name. */
+export function downloadKsebFile(id, options = {}) {
+    const link = document.createElement("a");
+    link.href = ksebFileUrl(id, options);
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
 }
