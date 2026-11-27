@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/solar_lead_source_column.php';
+require_once __DIR__ . '/solar_lead_access.php';
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Headers: Content-Type");
 header("Access-Control-Allow-Methods: POST");
@@ -15,6 +16,9 @@ ensure_solar_source_column($conn);
 $data = json_decode(file_get_contents("php://input"), true);
 
 $id = (int)($data['id'] ?? 0);
+
+ensure_solar_assign_columns($conn);
+solar_require_lead_access($conn, firebase_require_user(), $id);
 
 $company_name = $data['company_name'] ?? '';
 $address = $data['address'] ?? '';

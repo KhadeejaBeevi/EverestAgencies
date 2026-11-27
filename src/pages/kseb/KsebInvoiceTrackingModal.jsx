@@ -223,7 +223,10 @@ const KsebInvoiceTrackingModal = ({
     invoice,
     initialDocType = "PO",
     onClose,
-    onChanged
+    onChanged,
+    // PO / Invoice uploaded -> parent also saves it on the PO Details
+    // page. Gets (file, docType), returns a short message (or nothing).
+    onDocumentUploaded
 }) => {
     const invoiceNo = String(invoice?.invoice_no || "").trim();
 
@@ -372,6 +375,9 @@ const KsebInvoiceTrackingModal = ({
         setUploading(true);
         setError("");
 
+        const uploadedFile = selectedFile;
+        const uploadedType = docType;
+
         try {
             const result = await callTracking(form);
 
@@ -383,7 +389,18 @@ const KsebInvoiceTrackingModal = ({
                 fileInputRef.current.value = "";
             }
 
-            showMessage("Document uploaded");
+            let poNote = "";
+
+            if (onDocumentUploaded) {
+                try {
+                    poNote =
+                        (await onDocumentUploaded(uploadedFile, uploadedType)) || "";
+                } catch (poError) {
+                    poNote = `Could not add to PO Details: ${poError.message || poError}`;
+                }
+            }
+
+            showMessage(poNote ? `Document uploaded. ${poNote}` : "Document uploaded");
             onChanged?.(result.documents);
         } catch (err) {
             setError(err.message);

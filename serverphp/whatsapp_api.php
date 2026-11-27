@@ -1,270 +1,546 @@
 <?php
+/*
+ * WhatsApp Business Platform (Meta Cloud API) helpers.
+ *
+ * Sends messages from the business mobile number configured in
+ * whatsapp_config.php. No output and no headers here, so any PHP file can
+ * include it, e.g. to send an alert:
+ *
+ *     require_once __DIR__ . '/whatsapp_api.php';
+ *     wa_send_alert("New enquiry EV/123 from Rahul");
+ *
+ * Every message sent is stored in the whatsapp_api_messages table, and
+ * whatsapp_webhook.php updates its status (sent / delivered / read / failed).
+ *
+ * Needs PHP's curl extension and outbound HTTPS to graph.facebook.com.
+ */
 
-require_once __DIR__ . '/api_auth.php';
-require_once __DIR__ . '/firebase_auth.php';
-require_once __DIR__ . '/whatsapp_cloud.php';
+function wa_config(): array
+{
+    static $config = null;
+    if ($config !== null) {
+        return $config;
+    }
 
-header("Content-Type: application/json; charset=UTF-8");
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Methods: POST, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, x-api-key");
+    $file = __DIR__ . "/whatsapp_config.php";
+    $loaded = is_file($file) ? require $file : [];
+    $config = is_array($loaded) ? $loaded : [];
+    return $config;
+}
 
-if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
-    http_response_code(200);
-    exit;
+function wa_is_configured(): bool
+{
+    $config = wa_config();
+    return trim((string)($config["access_token"] ?? "")) !== ""
+        && trim((string)($config["phone_number_id"] ?? "")) !== "";
+}
+
+function wa_template(string $key): array
+{
+    $template = wa_config()["templates"][$key] ?? [];
+    return [
+        "name" => trim((string)($template["name"] ?? "")),
+        "language" => trim((string)($template["language"] ?? "en")) ?: "en"
+    ];
+}
+
+// "98765 43210", "09876543210", "+91 98765-43210" → "919876543210".
+function wa_normalize_number(string $number): string
+{
+    $digits = preg_replace('/\D/', '', $number);
+    $country = (string)(wa_config()["default_country_code"] ?? "91");
+
+    if (strlen($digits) === 11 && $digits[0] === "0") {
+        $digits = substr($digits, 1);
+    }
+    if (strlen($digits) === 10) {
+        $digits = $country . $digits;
+    }
+    return (strlen($digits) >= 11 && strlen($digits) <= 15) ? $digits : "";
+}
+
+// Template parameters may not contain new lines, tabs or more than four
+// spaces in a row (WhatsApp rejects the message otherwise).
+function wa_param_text($value, int $max = 1000): string
+{
+    $text = preg_replace('/[\r\n\t]+/', ' | ', trim((string)$value));
+    $text = preg_replace('/ {2,}/', ' ', $text);
+    $text = mb_substr($text, 0, $max);
+    return $text === "" ? "-" : $text;
+}
+
+function wa_graph_url(string $path): string
+{
+    $version = trim((string)(wa_config()["graph_version"] ?? "v23.0")) ?: "v23.0";
+    return "https://graph.facebook.com/" . $version . "/" . ltrim($path, "/");
+}
+
+// Sends a request to the Graph API. $body: array (sent as JSON) or, with
+// $multipart, an array for multipart/form-data (CURLFile allowed).
+function wa_graph_request(string $path, array $body, bool $multipart = false): array
+{
+    if (!wa_is_configured()) {
+        throw new Exception("WhatsApp API is not set up. Fill in serverphp/whatsapp_config.php.");
+    }
+
+    $headers = ["Authorization: Bearer " . trim((string)(wa_config()["access_token"] ?? ""))];
+    if (!$multipart) {
+        $headers[] = "Content-Type: application/json";
+    }
+
+    $ch = curl_init(wa_graph_url($path));
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 60,
+        CURLOPT_HTTPHEADER => $headers,
+        CURLOPT_POSTFIELDS => $multipart ? $body : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+    ]);
+
+    $response = curl_exec($ch);
+    if ($response === false) {
+        $error = curl_error($ch);
+        curl_close($ch);
+        throw new Exception("Could not reach WhatsApp: " . $error);
+    }
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    $data = json_decode((string)$response, true);
+    if ($status < 200 || $status >= 300 || !is_array($data)) {
+        $error = is_array($data) ? ($data["error"] ?? []) : [];
+        $message = (string)($error["error_user_msg"] ?? ($error["message"] ?? "HTTP " . $status));
+        $code = isset($error["code"]) ? " (code " . $error["code"] . ")" : "";
+        throw new Exception("WhatsApp error: " . $message . $code);
+    }
+
+    return $data;
+}
+
+// Uploads a file to WhatsApp and returns its media ID (valid for 30 days).
+function wa_upload_media(string $filePath, string $mimeType, string $fileName): string
+{
+    $data = wa_graph_request(trim((string)(wa_config()["phone_number_id"] ?? "")) . "/media", [
+        "messaging_product" => "whatsapp",
+        "type" => $mimeType,
+        "file" => new CURLFile($filePath, $mimeType, $fileName)
+    ], true);
+
+    $id = (string)($data["id"] ?? "");
+    if ($id === "") {
+        throw new Exception("WhatsApp did not return a media ID.");
+    }
+    return $id;
+}
+
+// Sends one message. $message is the type-specific part, e.g.
+// ["type" => "text", "text" => ["body" => "Hi"]]. Returns the message ID.
+function wa_send_message(string $to, array $message): string
+{
+    $number = wa_normalize_number($to);
+    if ($number === "") {
+        throw new Exception("Invalid mobile number: " . $to);
+    }
+
+    $data = wa_graph_request(trim((string)(wa_config()["phone_number_id"] ?? "")) . "/messages", array_merge([
+        "messaging_product" => "whatsapp",
+        "recipient_type" => "individual",
+        "to" => $number
+    ], $message));
+
+    return (string)($data["messages"][0]["id"] ?? "");
+}
+
+function wa_send_text(string $to, string $text): string
+{
+    return wa_send_message($to, [
+        "type" => "text",
+        "text" => ["preview_url" => true, "body" => mb_substr($text, 0, 4096)]
+    ]);
+}
+
+function wa_send_document(string $to, string $mediaId, string $fileName, string $caption = ""): string
+{
+    $document = ["id" => $mediaId, "filename" => $fileName];
+    if ($caption !== "") {
+        $document["caption"] = mb_substr($caption, 0, 1024);
+    }
+    return wa_send_message($to, ["type" => "document", "document" => $document]);
+}
+
+// $bodyParams: values for {{1}}, {{2}}, ... (list) or, for templates with
+// named parameters, ["customer_name" => "Rahul", ...].
+// $header: optional header parameter, e.g.
+// ["type" => "document", "document" => ["id" => ..., "filename" => ...]]
+// or ["type" => "text", "text" => "..."].
+function wa_send_template(string $to, string $name, string $language, array $bodyParams = [], ?array $header = null): string
+{
+    return wa_send_message($to, [
+        "type" => "template",
+        "template" => wa_build_template($name, $language, $bodyParams, $header)
+    ]);
+}
+
+function wa_build_template(string $name, string $language, array $bodyParams = [], ?array $header = null): array
+{
+    $toParams = function (array $values): array {
+        $params = [];
+        foreach ($values as $key => $value) {
+            $param = ["type" => "text", "text" => wa_param_text($value)];
+            if (is_string($key) && !ctype_digit($key)) {
+                $param["parameter_name"] = $key;
+            }
+            $params[] = $param;
+        }
+        return $params;
+    };
+
+    $components = [];
+    if ($header) {
+        if (($header["type"] ?? "") === "text") {
+            $header["text"] = wa_param_text($header["text"] ?? "", 60);
+        }
+        $components[] = ["type" => "header", "parameters" => [$header]];
+    }
+    if ($bodyParams) {
+        $components[] = ["type" => "body", "parameters" => $toParams($bodyParams)];
+    }
+
+    $template = ["name" => $name, "language" => ["code" => $language]];
+    if ($components) {
+        $template["components"] = $components;
+    }
+    return $template;
+}
+
+function wa_graph_get(string $path, array $query = []): array
+{
+    if (!wa_is_configured()) {
+        throw new Exception("WhatsApp API is not set up. Fill in serverphp/whatsapp_config.php.");
+    }
+
+    $ch = curl_init(wa_graph_url($path) . ($query ? "?" . http_build_query($query) : ""));
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 30,
+        CURLOPT_HTTPHEADER => ["Authorization: Bearer " . trim((string)(wa_config()["access_token"] ?? ""))]
+    ]);
+    $response = curl_exec($ch);
+    if ($response === false) {
+        $error = curl_error($ch);
+        curl_close($ch);
+        throw new Exception("Could not reach WhatsApp: " . $error);
+    }
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    $data = json_decode((string)$response, true);
+    if ($status < 200 || $status >= 300 || !is_array($data)) {
+        $error = is_array($data) ? ($data["error"] ?? []) : [];
+        throw new Exception("WhatsApp error: " . (string)($error["message"] ?? "HTTP " . $status));
+    }
+    return $data;
+}
+
+// Shows the customer blue ticks for a message they sent us.
+function wa_mark_incoming_read(string $waMessageId): void
+{
+    wa_graph_request(trim((string)(wa_config()["phone_number_id"] ?? "")) . "/messages", [
+        "messaging_product" => "whatsapp",
+        "status" => "read",
+        "message_id" => $waMessageId
+    ]);
+}
+
+// ---------------------------------------------------------------------
+// Message log (whatsapp_api_messages, database salescollection)
+// ---------------------------------------------------------------------
+function wa_db(): ?mysqli
+{
+    static $conn = null;
+    if ($conn instanceof mysqli) {
+        return $conn;
+    }
+
+    try {
+        $db = @new mysqli("localhost", "root", "", "salescollection");
+        if ($db->connect_error) {
+            throw new Exception($db->connect_error);
+        }
+        $db->set_charset("utf8mb4");
+
+        $db->query("
+        CREATE TABLE IF NOT EXISTS whatsapp_api_messages (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            purpose VARCHAR(30) NOT NULL,
+            to_number VARCHAR(20) NOT NULL,
+            wa_message_id VARCHAR(128) DEFAULT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'sent',
+            error TEXT,
+            reference VARCHAR(255) DEFAULT NULL,
+            message TEXT,
+            sent_by VARCHAR(255) DEFAULT NULL,
+            sent_by_uid VARCHAR(128) DEFAULT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_wa_message (wa_message_id),
+            INDEX idx_purpose (purpose),
+            INDEX idx_reference (reference),
+            INDEX idx_created (created_at)
+        )
+        ");
+
+        // Added for delivery/read/reply tracking and campaigns.
+        $columns = [
+            "template_name" => "VARCHAR(255) DEFAULT NULL",
+            "category" => "VARCHAR(30) DEFAULT NULL",
+            "campaign_id" => "INT DEFAULT NULL",
+            "customer_name" => "VARCHAR(255) DEFAULT NULL",
+            "delivered_at" => "DATETIME DEFAULT NULL",
+            "read_at" => "DATETIME DEFAULT NULL",
+            "failed_at" => "DATETIME DEFAULT NULL",
+            "replied_at" => "DATETIME DEFAULT NULL",
+            "reply_text" => "TEXT"
+        ];
+        $existing = [];
+        $result = $db->query("SHOW COLUMNS FROM whatsapp_api_messages");
+        while ($result && ($row = $result->fetch_assoc())) {
+            $existing[$row["Field"]] = true;
+        }
+        foreach ($columns as $name => $definition) {
+            if (empty($existing[$name])) {
+                $db->query("ALTER TABLE whatsapp_api_messages ADD COLUMN `$name` $definition");
+            }
+        }
+        if (empty($existing["campaign_id"])) {
+            $db->query("ALTER TABLE whatsapp_api_messages ADD INDEX idx_campaign (campaign_id), ADD INDEX idx_to (to_number)");
+        }
+
+        // Messages customers send to the business number (webhook).
+        $db->query("
+        CREATE TABLE IF NOT EXISTS whatsapp_incoming (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            wa_message_id VARCHAR(128) NOT NULL,
+            from_number VARCHAR(20) NOT NULL,
+            profile_name VARCHAR(255) DEFAULT NULL,
+            type VARCHAR(30) NOT NULL DEFAULT 'text',
+            body TEXT,
+            media_id VARCHAR(128) DEFAULT NULL,
+            context_message_id VARCHAR(128) DEFAULT NULL,
+            seen_by_staff TINYINT(1) NOT NULL DEFAULT 0,
+            received_at DATETIME NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_incoming (wa_message_id),
+            INDEX idx_from (from_number),
+            INDEX idx_received (received_at)
+        )
+        ");
+
+        // Bulk sends (marketing / utility campaigns).
+        $db->query("
+        CREATE TABLE IF NOT EXISTS whatsapp_campaigns (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            template_name VARCHAR(255) NOT NULL,
+            language VARCHAR(20) NOT NULL,
+            category VARCHAR(30) DEFAULT NULL,
+            total INT NOT NULL DEFAULT 0,
+            sent_by VARCHAR(255) DEFAULT NULL,
+            sent_by_uid VARCHAR(128) DEFAULT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        ");
+
+        // Customers who replied STOP: never sent marketing again.
+        $db->query("
+        CREATE TABLE IF NOT EXISTS whatsapp_optout (
+            number VARCHAR(20) PRIMARY KEY,
+            reason VARCHAR(255) DEFAULT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        ");
+    } catch (Throwable $e) {
+        error_log("WhatsApp log DB error: " . $e->getMessage());
+        return null;
+    }
+
+    $conn = $db;
+    return $conn;
+}
+
+function wa_log_message(array $row): void
+{
+    $db = wa_db();
+    if (!$db) {
+        return;
+    }
+
+    try {
+        wa_insert_log($db, $row);
+    } catch (Throwable $e) {
+        error_log("WhatsApp log save failed: " . $e->getMessage());
+    }
+}
+
+function wa_insert_log(mysqli $db, array $row): void
+{
+    $stmt = $db->prepare("
+        INSERT INTO whatsapp_api_messages
+            (purpose, to_number, wa_message_id, status, error, reference, message, sent_by, sent_by_uid,
+             template_name, category, campaign_id, customer_name, failed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'failed', NOW(), NULL))
+    ");
+    if (!$stmt) {
+        error_log("WhatsApp log prepare failed: " . $db->error);
+        return;
+    }
+
+    $values = [
+        mb_substr((string)($row["purpose"] ?? ""), 0, 30),
+        mb_substr((string)($row["to_number"] ?? ""), 0, 20),
+        ($row["wa_message_id"] ?? "") !== "" ? (string)$row["wa_message_id"] : null,
+        (string)($row["status"] ?? "sent"),
+        isset($row["error"]) ? (string)$row["error"] : null,
+        isset($row["reference"]) ? mb_substr((string)$row["reference"], 0, 255) : null,
+        isset($row["message"]) ? (string)$row["message"] : null,
+        isset($row["sent_by"]) ? mb_substr((string)$row["sent_by"], 0, 255) : null,
+        isset($row["sent_by_uid"]) ? (string)$row["sent_by_uid"] : null,
+        isset($row["template_name"]) ? mb_substr((string)$row["template_name"], 0, 255) : null,
+        isset($row["category"]) ? mb_substr((string)$row["category"], 0, 30) : null,
+        isset($row["campaign_id"]) ? (int)$row["campaign_id"] : null,
+        isset($row["customer_name"]) ? mb_substr((string)$row["customer_name"], 0, 255) : null,
+        (string)($row["status"] ?? "sent")
+    ];
+    $stmt->bind_param("sssssssssssiss", ...$values);
+    if (!$stmt->execute()) {
+        error_log("WhatsApp log save failed: " . $stmt->error);
+    }
+    $stmt->close();
+}
+
+// Runs $send (returns a message ID) and logs the result either way.
+function wa_send_logged(array $log, callable $send): string
+{
+    try {
+        $messageId = $send();
+        wa_log_message($log + ["wa_message_id" => $messageId, "status" => "sent"]);
+        return $messageId;
+    } catch (Throwable $e) {
+        wa_log_message($log + ["status" => "failed", "error" => $e->getMessage()]);
+        throw $e;
+    }
+}
+
+// ---------------------------------------------------------------------
+// Ready-made sends
+// ---------------------------------------------------------------------
+
+/*
+ * Quotation PDF to a customer. Uses the approved "quotation" template
+ * (document header + customer name / quotation no / amount). Without a
+ * template it sends the PDF with $message as caption (24-hour window only).
+ */
+function wa_send_quotation(string $to, string $pdfPath, string $fileName, array $details, array $log = []): string
+{
+    $template = wa_template("quotation");
+    $number = wa_normalize_number($to);
+
+    return wa_send_logged($log + [
+        "purpose" => "quotation",
+        "template_name" => $template["name"] ?: null,
+        "category" => "utility",
+        "customer_name" => (string)($details["customer_name"] ?? ""),
+        "to_number" => $number ?: $to,
+        "reference" => (string)($details["quotation_no"] ?? ""),
+        "message" => (string)($details["message"] ?? "")
+    ], function () use ($to, $pdfPath, $fileName, $details, $template) {
+        $mediaId = wa_upload_media($pdfPath, "application/pdf", $fileName);
+
+        if ($template["name"] === "") {
+            return wa_send_document($to, $mediaId, $fileName, (string)($details["message"] ?? ""));
+        }
+
+        return wa_send_template($to, $template["name"], $template["language"], [
+            $details["customer_name"] ?? "Customer",
+            $details["quotation_no"] ?? "-",
+            $details["amount"] ?? "-"
+        ], [
+            "type" => "document",
+            "document" => ["id" => $mediaId, "filename" => $fileName]
+        ]);
+    });
+}
+
+function wa_send_password_link(string $to, string $name, string $link, string $loginId, array $log = []): string
+{
+    $template = wa_template("password_link");
+    $number = wa_normalize_number($to);
+    $text = "Hi " . ($name ?: "there") . ", use this link to set a new password for your Everest Agencies login:\n"
+        . $link . "\n\nLogin ID: " . $loginId . "\nThe link works once and expires in 1 hour.";
+
+    return wa_send_logged($log + [
+        "purpose" => "password_link",
+        "template_name" => $template["name"] ?: null,
+        "category" => "utility",
+        "customer_name" => $name,
+        "to_number" => $number ?: $to,
+        "reference" => $loginId,
+        "message" => $text
+    ], function () use ($to, $name, $link, $loginId, $template, $text) {
+        if ($template["name"] === "") {
+            return wa_send_text($to, $text);
+        }
+        return wa_send_template($to, $template["name"], $template["language"], [
+            $name ?: "there",
+            $link,
+            $loginId
+        ]);
+    });
 }
 
 /*
- * Sending through the official WhatsApp Cloud API (Meta).
- *
- * JSON body { action, ... }, or multipart form data with a "data" field
- * holding that JSON plus a "pdf" file (send_template with the quotation PDF).
- *
- * action "status":        is the API set up; the business numbers to send
- *                         from (all numbers of the account, e.g. 5).
- * action "templates":     approved message templates (Utility, Marketing,
- *                         Authentication) of the business account.
- * Sending actions take "phone_number_id": the business number to send from
- * (default number when empty).
- *
- * action "send_template": sends an approved template (optionally with the
- *                         quotation PDF as its document header) and records
- *                         it in whatsapp_send_log with send_type "api".
- * action "send_text":     free-text reply (only within 24 h of the customer's
- *                         last message).
- * action "conversation":  messages to and from one number (replies included).
- *
- * Delivered / seen / replied times are filled in by whatsapp_webhook.php.
+ * Internal alert to every number in "alert_numbers". Never throws: returns
+ * ["sent" => n, "errors" => [...]] so a failed alert cannot break the page
+ * that triggered it.
  */
-
-function respond(int $status, array $data): void
+function wa_send_alert(string $text, array $log = []): array
 {
-    http_response_code($status);
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    exit;
-}
+    $result = ["sent" => 0, "errors" => []];
 
-function str_in(array $input, string $key, int $max = 255): string
-{
-    return mb_substr(trim((string)($input[$key] ?? "")), 0, $max);
-}
-
-$conn = null;
-
-try {
-    if (isset($_POST["data"])) {
-        $input = json_decode((string)$_POST["data"], true);
-    } else {
-        $input = json_decode(file_get_contents("php://input"), true);
-    }
-    if (!is_array($input)) {
-        $input = [];
+    if (!wa_is_configured()) {
+        $result["errors"][] = "WhatsApp API is not set up.";
+        return $result;
     }
 
-    $action = strtolower(str_in($input, "action", 30) ?: "status");
-    $user = firebase_require_user();
-
-    if ($action === "status") {
-        $missing = wa_missing_config();
-        if ($missing) {
-            respond(200, ["success" => true, "configured" => false, "missing" => $missing]);
-        }
-
-        $config = wa_config();
-        respond(200, [
-            "success" => true,
-            "configured" => true,
-            "webhook_ready" => $config["WA_APP_SECRET"] !== "" && $config["WA_WEBHOOK_VERIFY_TOKEN"] !== "",
-            "phone_numbers" => wa_phone_numbers(!empty($input["refresh"]))
-        ]);
+    $numbers = wa_config()["alert_numbers"] ?? [];
+    if (!is_array($numbers) || !$numbers) {
+        $result["errors"][] = "No alert_numbers in whatsapp_config.php.";
+        return $result;
     }
 
-    if ($action === "templates") {
-        // Templates belong to the business account, so every number of the
-        // account can send all of them. With several accounts, only the
-        // chosen number's account.
-        $wabaIds = wa_business_account_ids();
-        if (str_in($input, "phone_number_id", 50) !== "") {
-            $wabaIds = [wa_resolve_phone_number(str_in($input, "phone_number_id", 50))["waba_id"]];
-        }
+    $template = wa_template("alert");
 
-        $templates = [];
-        foreach ($wabaIds as $wabaId) {
-            $result = wa_graph("GET", $wabaId . "/message_templates", [
-                "fields" => "name,language,status,category,parameter_format,components",
-                "limit" => 200
-            ]);
-            foreach ($result["data"] ?? [] as $template) {
-                if (($template["status"] ?? "") === "APPROVED") {
-                    $template["waba_id"] = $wabaId;
-                    $templates[] = $template;
-                }
-            }
-        }
-
-        respond(200, ["success" => true, "data" => $templates]);
-    }
-
-    if ($action === "send_template" || $action === "send_text") {
-        $mobile = wa_normalize_mobile(str_in($input, "mobile", 30));
-        if (strlen($mobile) < 8) {
-            respond(400, ["success" => false, "message" => "A valid mobile number is required."]);
-        }
-
-        $sender = wa_resolve_phone_number(str_in($input, "phone_number_id", 50));
-        $phoneNumberId = (string)$sender["id"];
-        $businessNumber = (string)($sender["display_phone_number"] ?? "");
-
-        $templateName = str_in($input, "template_name", 255);
-        $templateCategory = strtoupper(str_in($input, "template_category", 30));
-        $language = str_in($input, "language", 20);
-        $message = (string)($input["message"] ?? "");
-        $pdfAttached = 0;
-
-        if ($action === "send_template") {
-            if ($templateName === "") {
-                respond(400, ["success" => false, "message" => "Template name is required."]);
-            }
-
-            $params = $input["body_params"] ?? [];
-            if (!is_array($params)) {
-                $params = [];
-            }
-
-            $document = null;
-            if (isset($_FILES["pdf"]) && $_FILES["pdf"]["error"] === UPLOAD_ERR_OK) {
-                $fileName = preg_replace('/[^A-Za-z0-9_. -]+/', '_', (string)($_FILES["pdf"]["name"] ?: "Quotation.pdf"));
-                $document = [
-                    "id" => wa_upload_media($phoneNumberId, $_FILES["pdf"]["tmp_name"], "application/pdf", $fileName),
-                    "filename" => $fileName
-                ];
-                $pdfAttached = 1;
-            } elseif (str_in($input, "document_link", 1000) !== "") {
-                $document = [
-                    "link" => str_in($input, "document_link", 1000),
-                    "filename" => str_in($input, "document_filename") ?: "Quotation.pdf"
-                ];
-                $pdfAttached = 1;
-            }
-
-            $wamid = wa_send_template($phoneNumberId, $mobile, $templateName, $language, $params, $document);
-        } else {
-            if (trim($message) === "") {
-                respond(400, ["success" => false, "message" => "Message is required."]);
-            }
-            $wamid = wa_send_text($phoneNumberId, $mobile, $message);
-        }
-
-        // The message has gone out: a logging problem must not look like a
-        // failed send (the user would send it again), so it is only reported.
-        $logId = null;
-        $logWarning = "";
+    foreach ($numbers as $to) {
+        $to = (string)$to;
         try {
-            $conn = wa_db();
-            $quotationNo = str_in($input, "quotation_no", 100);
-            $messageType = $action === "send_template" ? "template" : "text";
-
-            $stmt = $conn->prepare("
-                INSERT INTO whatsapp_messages
-                    (wamid, direction, mobile, contact_name, message_type, template_name,
-                     body, status, sent_at, quotation_no, sent_by, phone_number_id, business_number)
-                VALUES (?, 'out', ?, ?, ?, ?, ?, 'sent', NOW(), ?, ?, ?, ?)
-            ");
-            $customerName = str_in($input, "customer_name");
-            $stmt->bind_param(
-                "ssssssssss",
-                $wamid, $mobile, $customerName, $messageType, $templateName,
-                $message, $quotationNo, $user["name"], $phoneNumberId, $businessNumber
-            );
-            $stmt->execute();
-            $stmt->close();
-
-            if ($action === "send_template") {
-                $stmt = $conn->prepare("
-                    INSERT INTO whatsapp_send_log
-                        (
-                            quotation_no, order_no, party_name, customer_name, mobile,
-                            quotation_amount, send_type, template_id, template_name, message,
-                            pdf_attached, sent_by, sent_by_uid, sent_by_email, wamid, api_status,
-                            phone_number_id, business_number, template_category
-                        )
-                    VALUES (?, ?, ?, ?, ?, ?, 'api', ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)
-                ");
-                if (!$stmt) {
-                    throw new Exception($conn->error);
+            wa_send_logged($log + [
+                "purpose" => "alert",
+                "template_name" => $template["name"] ?: null,
+                "category" => "utility",
+                "to_number" => wa_normalize_number($to) ?: $to,
+                "message" => $text
+            ], function () use ($to, $text, $template) {
+                if ($template["name"] === "") {
+                    return wa_send_text($to, $text);
                 }
-
-                $orderNo = str_in($input, "order_no", 100);
-                $partyName = str_in($input, "party_name");
-                $amount = is_numeric($input["quotation_amount"] ?? null) ? (float)$input["quotation_amount"] : null;
-                $templateId = $templateName . ":" . $language;
-
-                $stmt->bind_param(
-                    "sssssdsssisssssss",
-                    $quotationNo, $orderNo, $partyName, $customerName, $mobile,
-                    $amount, $templateId, $templateName, $message,
-                    $pdfAttached, $user["name"], $user["uid"], $user["email"], $wamid,
-                    $phoneNumberId, $businessNumber, $templateCategory
-                );
-                $stmt->execute();
-                $logId = $stmt->insert_id;
-                $stmt->close();
-            }
+                return wa_send_template($to, $template["name"], $template["language"], [$text]);
+            });
+            $result["sent"]++;
         } catch (Throwable $e) {
-            $logWarning = "Message sent, but the log could not be saved: " . $e->getMessage();
-            error_log("whatsapp_api: " . $logWarning);
+            error_log("WhatsApp alert error: " . $e->getMessage());
+            $result["errors"][] = $e->getMessage();
         }
-
-        respond(200, [
-            "success" => true,
-            "wamid" => $wamid,
-            "id" => $logId,
-            "mobile" => $mobile,
-            "business_number" => $businessNumber,
-            "sent_by" => $user["name"],
-            "warning" => $logWarning
-        ]);
     }
 
-    if ($action === "conversation") {
-        $mobile = wa_normalize_mobile(str_in($input, "mobile", 30));
-        if ($mobile === "") {
-            respond(400, ["success" => false, "message" => "Mobile is required."]);
-        }
-
-        $conn = wa_db();
-        $stmt = $conn->prepare("
-            SELECT id, wamid, direction, mobile, contact_name, message_type, template_name,
-                   body, status, error, sent_at, delivered_at, read_at, quotation_no,
-                   sent_by, phone_number_id, business_number, created_at
-            FROM whatsapp_messages
-            WHERE mobile = ?
-            ORDER BY created_at ASC, id ASC
-            LIMIT 500
-        ");
-        $stmt->bind_param("s", $mobile);
-        $stmt->execute();
-        $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
-        $stmt->close();
-
-        // Free text is allowed only within 24 h of the customer's last message
-        // to that same business number: phone_number_id => true/false.
-        $canReply = [];
-        foreach ($rows as $row) {
-            if ($row["direction"] === "in" && $row["phone_number_id"]) {
-                $canReply[$row["phone_number_id"]] = strtotime($row["created_at"]) > time() - 24 * 3600;
-            }
-        }
-
-        respond(200, ["success" => true, "data" => $rows, "can_reply" => (object)$canReply]);
-    }
-
-    respond(400, ["success" => false, "message" => "Invalid action."]);
-
-} catch (Throwable $e) {
-    respond(500, ["success" => false, "message" => $e->getMessage()]);
-} finally {
-    if ($conn) {
-        $conn->close();
-    }
+    return $result;
 }

@@ -1,10 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, lazy, Suspense } from "react";
 import './index.css';
 import { auth } from "./components/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { toast, ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import UserDashboard from './components/UserDashboard/UserDashboard';
 import Login from './components/UserLogin/UserLogin';
 import Home from './components/Home/Home';
@@ -45,6 +45,7 @@ import TenderDetails from "./pages/kseb/TenderDetails";
 import Unauthorized from "./Unauthorized";
 import QuotationEntry from "./pages/Quotation/QuotationEntry";
 import TenderExecutive from "./pages/kseb/TenderExecutive";
+import SampleMonitoring from "./pages/kseb/SampleMonitoring";
 import ManageUsers from "./components/ManageUsers/ManageUsers";
 import MyProfile from "./components/MyProfile/MyProfile";
 import TableCompare from "./components/TableCompare/TableCompare";
@@ -57,6 +58,8 @@ import PrivacyPolicy from "./pages/PrivacyPolicy";
 import DeleteAccount from "./DeleteAccount";
 import POEntry from "./pages/kseb/PODetails/POEntry"
 import KsebEnquiry from "./pages/kseb/KsebEnquiry";
+// Lazy: pdf.js + OCR only load when this page is opened
+const PdfReader = lazy(() => import("./pages/PdfReader/PdfReader"));
 import JobApplication from "./components/JobApplication/JobApplication";
 import JobApplicationResponse from "./components/JobApplication/JobApplicationResponse";
 import QuotationFollowup from "./pages/QuotationFollowup/QuotationFollowup";
@@ -66,6 +69,7 @@ import GlobalAlterationAlert from "./components/GlobalAlterationAlert";
 import QuotationReadyAlert from "./components/QuotationReadyAlert";
 import KsebEnquiryAlert from "./components/KsebEnquiryAlert";
 import TelecallerReport from "./components/SalesOrder/TelecallerReport/TelecallerReport";
+import WhatsAppCenter from "./pages/WhatsAppCenter/WhatsAppCenter";
 import CustomerPO from "./components/SalesOrder/OrderDespatch/CustomerPO";
 import OrderToDespatch from "./components/SalesOrder/OrderDespatch/OrderToDespatch";
 import OrderToDelivery from "./components/SalesOrder/OrderToDelivery/OrderToDelivery";
@@ -81,6 +85,22 @@ import LeadCallReport from "./pages/newpartydetails/LeadCallReport";
 import { SignedInOnly } from "./pages/newpartydetails/LeadGenReportGuard";
 import LedgerChanges from "./pages/LedgerChanges/LedgerChanges";
 import SalesSiteVisit from "./pages/Sales/SalesSiteVisit";
+import GuestCatalog from "./pages/GuestCatalog/GuestCatalog";
+import GuestCatalogManage from "./pages/GuestCatalog/GuestCatalogManage";
+
+// Staff pop-up alerts. Hidden on the public guest page, so they never
+// appear while a customer is browsing on a staff member's phone.
+function StaffAlerts() {
+  const { pathname } = useLocation();
+  if (pathname === "/guest" || pathname.startsWith("/guest/")) return null;
+  return (
+    <>
+      <GlobalAlterationAlert/>
+      <QuotationReadyAlert/>
+      <KsebEnquiryAlert/>
+    </>
+  );
+}
 
 
 function App() {
@@ -101,9 +121,7 @@ function App() {
     <Router>
       <UserSessionManager />
 
-       <GlobalAlterationAlert/>
-       <QuotationReadyAlert/>
-       <KsebEnquiryAlert/>
+      <StaffAlerts />
       <Routes>
          <Route path="/" element={<Home />} /> {/* ✅ Home is now the first page */}
 
@@ -128,6 +146,14 @@ function App() {
           </ProtectedRoute>} />
 
         <Route path="/login" element={<UserLogin />} />
+
+        {/* Guest login: public light fittings catalog, no credentials needed */}
+        <Route path="/guest" element={<GuestCatalog />} />
+
+        <Route path="/guestcatalog" element={
+          <ProtectedRoute page="Guest Catalog">
+            <GuestCatalogManage />
+          </ProtectedRoute>} />
 
         {/* Every logged-in user can open their own profile; the page
             itself sends logged-out visitors back to the home page. */}
@@ -213,6 +239,11 @@ function App() {
         <Route path="/tenderexecutive" element={
           <ProtectedRoute page="Tender Executive">
             <TenderExecutive />
+          </ProtectedRoute>} />
+
+        <Route path="/samplemonitoring" element={
+          <ProtectedRoute page="Sample Monitoring">
+            <SampleMonitoring />
           </ProtectedRoute>} />
 
         <Route
@@ -315,6 +346,15 @@ function App() {
           </ProtectedRoute>
         } />
 
+        {/* PDF Reader: read text from PDFs, save it, send invoices to Tally */}
+        <Route path="/pdfreader" element={
+          <ProtectedRoute page="PDF Reader">
+            <Suspense fallback={<div className="p-6 text-center text-gray-500">Loading PDF Reader…</div>}>
+              <PdfReader />
+            </Suspense>
+          </ProtectedRoute>
+        } />
+
             <Route path="/quotationfollowup" element={
           <ProtectedRoute page="Quotation Followup">
             <QuotationFollowup/>
@@ -338,6 +378,12 @@ function App() {
           <Route path="/telecallerreport" element={
             <ProtectedRoute page="Telecaller Report">
               <TelecallerReport />
+            </ProtectedRoute>
+          }/>
+
+          <Route path="/whatsappcenter" element={
+            <ProtectedRoute page="WhatsApp Center">
+              <WhatsAppCenter />
             </ProtectedRoute>
           }/>
 

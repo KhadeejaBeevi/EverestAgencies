@@ -77,6 +77,9 @@ const KSEBInvoices = () => {
     const [trackingInvoice, setTrackingInvoice] = useState(null);
     const [trackingDocType, setTrackingDocType] = useState("PO");
     const [openingDocId, setOpeningDocId] = useState(null);
+    // PO Details page rows (get_po.php): the PO file uploaded there is
+    // shown here for every invoice with the same PO number.
+    const [poDetailsRows, setPoDetailsRows] = useState([]);
     // Invoice whose payment breakdown (bank, TDS, SD ...) is expanded.
     const [expandedPayment, setExpandedPayment] = useState(null);
 
@@ -93,6 +96,7 @@ const KSEBInvoices = () => {
         // The tracking summary is loaded after the invoices
         // (it needs the invoice amounts to check the receipts).
         fetchInvoices();
+        fetchPoDetails();
     }, []);
 
     useEffect(() => {
@@ -147,6 +151,28 @@ const KSEBInvoices = () => {
             setData([]);
         } finally {
             setLoading(false);
+        }
+    };
+
+    // PO Details page (po_details table) - same list the PO Details page shows.
+    const fetchPoDetails = async () => {
+        try {
+            const response = await apiFetch(`${API}/get_po.php`);
+            const result = await response.json();
+            const rows = Array.isArray(result)
+                ? result
+                : Array.isArray(result?.data)
+                    ? result.data
+                    : [];
+
+            setPoDetailsRows(rows);
+
+            return rows;
+        } catch (error) {
+            // The invoice list still works without PO Details.
+            console.error("PO Details fetch error:", error);
+
+            return null;
         }
     };
 
@@ -306,9 +332,7 @@ const KSEBInvoices = () => {
     // A PO uploaded on another invoice with the same PO number counts.
     const hasPoDocument = (row) => getPoDocuments(row).length > 0;
 
-    const hasInvoiceDocument = (row) =>
-        Array.isArray(row?.invoice_documents) &&
-        row.invoice_documents.length > 0;
+    const hasInvoiceDocument = (row) => getInvoiceDocuments(row).length > 0;
 
     const matchesDocumentFilter = (row) => {
         const hasPo = hasPoDocument(row);
@@ -464,13 +488,137 @@ const KSEBInvoices = () => {
     // the date part, spaces and case are ignored. Values without
     // any digit (e.g. "Teli Order") are not treated as PO numbers.
 
-    const getPoKey = (row) => {
-        let text = String(row?.order_no || "").toLowerCase();
+    const getPoKey = (row) => poKeyOf(row?.order_no);
+
+    const poKeyOf = (value) => {
+        let text = String(value || "").toLowerCase();
 
         text = text.split(/[\s,.(]*\b(?:dt|dtd|dated|date)\b/)[0];
         text = text.replace(/\s+/g, "").replace(/[.,;:/-]+$/, "");
 
         return /\d/.test(text) ? text : "";
+    };
+
+    // PO number without the "dt 24-5-24" part, as typed (for PO Details).
+    const cleanPoNumber = (value) =>
+        String(value || "")
+            .split(/[\s,.(]*\b(?:dt|dtd|dated|date)\b/i)[0]
+            .trim()
+            .replace(/[.,;:/-]+$/, "");
+
+    // "LPO/... dt 24-5-24" -> "2024-05-24" (empty when there is no date)
+    const poDateOf = (value) => {
+        const match = String(value || "").match(
+            /\b(?:dt|dtd|dated|date)\b[\s.:-]*(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/i
+        );
+
+        if (!match) return "";
+
+        const year = match[3].length === 2 ? `20${match[3]}` : match[3];
+        const month = match[2].padStart(2, "0");
+        const day = match[1].padStart(2, "0");
+
+        return Number(month) >= 1 && Number(month) <= 12 &&
+            Number(day) >= 1 && Number(day) <= 31
+            ? `${year}-${month}-${day}`
+            : "";
+    };
+
+    // PO key -> PO Details rows with that PO number
+    const poDetailsByKey = useMemo(() => {
+        const map = {};
+
+        poDetailsRows.forEach((po) => {
+            const key = poKeyOf(po?.po_number);
+
+            if (key) (map[key] = map[key] || []).push(po);
+        });
+
+        return map;
+    }, [poDetailsRows]);
+
+    // PO file(s) uploaded on the PO Details page for this invoice's PO,
+    // shaped like the tracking documents so the same list can show them.
+    const getPoDetailsDocuments = (row) => {
+        const key = getPoKey(row);
+
+        if (!key) return [];
+
+        return (poDetailsByKey[key] || [])
+            .filter((po) => po.po_image_url || po.po_image)
+            .map((po) => {
+                const url =
+                    po.po_image_url || `${API}/uploads/po/${po.po_image}`;
+                const fileName = String(po.po_image || url).split("/").pop();
+
+                return {
+                    id: `po-details-${po.id}`,
+                    doc_type: "PO",
+                    doc_type_label: "PO (from PO Details)",
+                    original_name: `PO ${po.po_number || ""}`.trim(),
+                    mime_type: /\.pdf$/i.test(fileName)
+                        ? "application/pdf"
+                        : "image/*",
+                    remarks: [
+                        po.po_date ? `PO date ${formatDate(po.po_date)}` : "",
+                        po.area_name || ""
+                    ]
+                        .filter(Boolean)
+                        .join(" · "),
+                    __poDetailsUrl: url
+                };
+            });
+    };
+
+    // Invoice numbers on a PO Details row: the typed one and the one(s)
+    // get_po.php finds in Tally ("EV/1, EV/2"), lower case.
+    const poDetailsInvoiceNos = (po) =>
+        [po?.manual_invoice_number, po?.invoice_number]
+            .flatMap((value) => String(value || "").split(/[,;\n]+/))
+            .map((value) => value.trim().toLowerCase())
+            .filter(Boolean);
+
+    // Invoice file uploaded on the PO Details page for this invoice number.
+    const getPoDetailsInvoiceDocuments = (row) => {
+        const invoiceNo = getInvoiceNo(row).toLowerCase();
+
+        if (!invoiceNo) return [];
+
+        return poDetailsRows
+            .filter(
+                (po) =>
+                    poDetailsInvoiceNos(po).includes(invoiceNo) &&
+                    (po.invoice_image_url || po.invoice_image)
+            )
+            .map((po) => {
+                const url =
+                    po.invoice_image_url ||
+                    `${API}/uploads/po/${po.invoice_image}`;
+                const fileName = String(po.invoice_image || url)
+                    .split("/")
+                    .pop();
+
+                return {
+                    id: `po-details-inv-${po.id}`,
+                    doc_type: "INVOICE",
+                    doc_type_label: "Invoice (from PO Details)",
+                    original_name: `Invoice ${getInvoiceNo(row)}`,
+                    mime_type: /\.pdf$/i.test(fileName)
+                        ? "application/pdf"
+                        : "image/*",
+                    remarks: po.po_number ? `PO ${po.po_number}` : "",
+                    __poDetailsUrl: url
+                };
+            });
+    };
+
+    // Invoice documents: uploaded here, else the one from PO Details.
+    const getInvoiceDocuments = (row) => {
+        const own = Array.isArray(row?.invoice_documents)
+            ? row.invoice_documents
+            : [];
+
+        return own.length > 0 ? own : getPoDetailsInvoiceDocuments(row);
     };
 
     // PO key -> every invoice row with that PO number
@@ -615,7 +763,10 @@ const KSEBInvoices = () => {
             });
         });
 
-        return [...own, ...shared];
+        const uploaded = [...own, ...shared];
+
+        // Nothing uploaded on this page: show the PO from PO Details.
+        return uploaded.length > 0 ? uploaded : getPoDetailsDocuments(row);
     };
 
     const filteredData = useMemo(() => {
@@ -712,7 +863,9 @@ const KSEBInvoices = () => {
         trackingSummary,
         poGroups,
         sdRefundDays,
-        sdByInvoice
+        sdByInvoice,
+        poDetailsByKey,
+        poDetailsRows
     ]);
 
     const groupedDisplayData = useMemo(() => {
@@ -832,7 +985,7 @@ const KSEBInvoices = () => {
             sdOverdueCount,
             sdOverdueAmount
         };
-    }, [filteredData, trackingSummary, sdRefundDays, sdByInvoice]);
+    }, [filteredData, trackingSummary, sdRefundDays, sdByInvoice, poDetailsByKey, poDetailsRows]);
 
     const clearFilters = () => {
         setSearchTerm("");
@@ -1437,7 +1590,131 @@ const KSEBInvoices = () => {
         );
     };
 
+    // Send a form to add_po.php / update_po.php; returns null when it
+    // worked, else the error text.
+    const postPoDetails = async (endpoint, form) => {
+        try {
+            const response = await apiFetch(`${API}/${endpoint}`, {
+                method: "POST",
+                body: form
+            });
+            const result = await response.json();
+
+            return result?.success ? null : result?.message || "unknown error";
+        } catch (error) {
+            return error.message || String(error);
+        }
+    };
+
+    /*
+    | A PO or Invoice uploaded on this page is also saved on the PO Details
+    | page (po_details), on the row with the same PO number:
+    |   no row yet          -> a new row is added (add_po.php)
+    |   row without file    -> the file is added to it (update_po.php;
+    |                          empty fields keep their old value there)
+    |   row already has it  -> nothing changes
+    | An invoice file is not put on a row that already holds the file of
+    | another invoice. Returns a short message for the pop-up.
+    */
+    const syncToPoDetails = async (row, file, docType) => {
+        const isPo = docType === "PO";
+
+        if (!isPo && docType !== "INVOICE") return "";
+
+        const poKey = getPoKey(row);
+        const poNumber = cleanPoNumber(row?.order_no);
+
+        if (!poKey || !poNumber) {
+            return "Not added to PO Details: this invoice has no PO number";
+        }
+
+        // Fresh list, so a row added meanwhile is not added twice
+        const latest = (await fetchPoDetails()) || poDetailsRows;
+        const matches = latest.filter((po) => poKeyOf(po?.po_number) === poKey);
+
+        const invoiceNo = getInvoiceNo(row);
+        const invoiceFields = (form) => {
+            form.append("invoice_number", invoiceNo);
+            form.append("invoice_date", normalizeDate(getInvoiceDate(row)));
+            form.append("invoice_amount", String(row?.invoice_amount ?? ""));
+        };
+
+        if (matches.length === 0) {
+            const form = new FormData();
+
+            form.append("area_name", getPartyName(row));
+            form.append("area_executive", "");
+            form.append("account_status", "");
+            form.append("quotation_number", "");
+            form.append("quotation_date", "");
+            form.append("po_number", poNumber);
+            form.append("po_date", poDateOf(row?.order_no));
+            form.append(isPo ? "po_image" : "invoice_image", file);
+            invoiceFields(form);
+
+            const error = await postPoDetails("add_po.php", form);
+
+            if (error) return `Could not add to PO Details: ${error}`;
+
+            fetchPoDetails();
+
+            return "Also added to PO Details";
+        }
+
+        let target;
+
+        if (isPo) {
+            if (matches.some((po) => po.po_image)) {
+                return "PO Details already has this PO file";
+            }
+
+            target = matches[0];
+        } else {
+            const sameInvoice = (po) =>
+                poDetailsInvoiceNos(po).includes(invoiceNo.toLowerCase());
+
+            if (matches.some((po) => sameInvoice(po) && po.invoice_image)) {
+                return "PO Details already has this invoice file";
+            }
+
+            target =
+                matches.find(sameInvoice) ||
+                matches.find(
+                    (po) =>
+                        !po.invoice_image && poDetailsInvoiceNos(po).length === 0
+                ) ||
+                matches.find((po) => !po.invoice_image);
+
+            if (!target) {
+                return "Not added to PO Details: this PO already has another invoice's file there";
+            }
+        }
+
+        const form = new FormData();
+
+        form.append("id", target.id);
+        form.append(isPo ? "po_image" : "invoice_image", file);
+
+        if (!isPo) invoiceFields(form);
+
+        const error = await postPoDetails("update_po.php", form);
+
+        if (error) return `Could not update PO Details: ${error}`;
+
+        fetchPoDetails();
+
+        return isPo
+            ? "PO file also added to PO Details"
+            : "Invoice also added to PO Details";
+    };
+
     const handleOpenDocument = async (doc) => {
+        // PO Details files are plain links (/serverphp/uploads/po/...)
+        if (doc.__poDetailsUrl) {
+            window.open(doc.__poDetailsUrl, "_blank", "noopener");
+            return;
+        }
+
         setOpeningDocId(doc.id);
 
         try {
@@ -1453,9 +1730,7 @@ const KSEBInvoices = () => {
     // PO (own + same PO number), Invoice, then Other Documents.
     const renderAttachmentsCell = (row) => {
         const poDocs = getPoDocuments(row);
-        const invoiceDocs = Array.isArray(row?.invoice_documents)
-            ? row.invoice_documents
-            : [];
+        const invoiceDocs = getInvoiceDocuments(row);
         const otherDocs = Array.isArray(row?.other_documents)
             ? row.other_documents
             : [];
@@ -1487,8 +1762,6 @@ const KSEBInvoices = () => {
                 }}
             >
                 {list.map((doc) => {
-                    const isPdf = String(doc.mime_type || "").includes("pdf");
-
                     return (
                         <button
                             key={`${doc.id}-${doc.__fromInvoice || ""}`}
@@ -1498,6 +1771,10 @@ const KSEBInvoices = () => {
                             }${
                                 doc.__fromInvoice
                                     ? `\nSame PO - uploaded on ${doc.__fromInvoice}`
+                                    : ""
+                            }${
+                                doc.__poDetailsUrl
+                                    ? "\nUploaded on the PO Details page"
                                     : ""
                             }`}
                             disabled={openingDocId === doc.id}
@@ -1534,18 +1811,6 @@ const KSEBInvoices = () => {
                                 }}
                             >
                                 {typeTag(doc)}
-                            </span>
-                            <span
-                                style={{
-                                    flexShrink: 0,
-                                    padding: "0 3px",
-                                    borderRadius: "3px",
-                                    fontSize: "8px",
-                                    background: isPdf ? "#fdecec" : "#e8f1fb",
-                                    color: isPdf ? "#b42318" : "#1d5fa8"
-                                }}
-                            >
-                                {isPdf ? "PDF" : "IMG"}
                             </span>
                             {doc.__fromInvoice && (
                                 <span
@@ -3046,6 +3311,9 @@ const KSEBInvoices = () => {
                     invoice={trackingInvoice}
                     initialDocType={trackingDocType}
                     onClose={() => setTrackingInvoice(null)}
+                    onDocumentUploaded={(file, docType) =>
+                        syncToPoDetails(trackingInvoice, file, docType)
+                    }
                     onChanged={(documents) => {
                         fetchTrackingSummary();
                         updateRowDocuments(

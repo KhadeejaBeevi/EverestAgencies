@@ -330,7 +330,7 @@ const WhatsappApiSender = ({ rows, getFields, getMobile, getCustomerName, getLog
             <label style={labelStyle}>Approved Meta template</label>
             <select value={selectedKey} onChange={(e) => setSelectedKey(e.target.value)} disabled={sending || started || templatesLoading} style={{ ...inputStyle, marginBottom: "6px" }}>
                 {templatesLoading && <option>Loading templates...</option>}
-                {!templatesLoading && !templates.length && <option value="">No approved templates — create one in WhatsApp Manager</option>}
+                {!templatesLoading && !templates.length && <option value="">No approved templates — create one in WhatsApp Center → Templates → + Quotation template</option>}
                 {grouped.map(([category, list]) => (
                     <optgroup key={category} label={CATEGORY_LABELS[category]}>
                         {list.map((item) => (
@@ -347,6 +347,12 @@ const WhatsappApiSender = ({ rows, getFields, getMobile, getCustomerName, getLog
                     {CATEGORY_LABELS[template.category] || template.category} message
                     {template.category === "MARKETING" ? " · charged at the higher Marketing rate; customers must have agreed to receive offers" : " · charged at the Utility rate"}
                     {info.attachesPdf ? " · quotation PDF attached" : ""}
+                </div>
+            )}
+
+            {!templatesLoading && templates.length > 0 && !templates.some((item) => describeTemplate(item).attachesPdf) && (
+                <div style={{ marginBottom: "14px", padding: "9px 10px", background: "#fff8e1", border: "1px solid #ffe08a", borderRadius: "6px", color: "#705d00", fontSize: "12px" }}>
+                    None of your approved templates attach the quotation PDF. Create one in WhatsApp Center → Templates → "+ Quotation template" or "+ Quotation follow-up".
                 </div>
             )}
 

@@ -11,6 +11,7 @@ import {
   Lock,
   ShieldCheck,
   ArrowLeft,
+  Lightbulb,
 } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../firebase";
@@ -362,6 +363,25 @@ function Userlogin() {
                   )}
                 </button>
               </form>
+
+              {/* GUEST LOGIN: customers browse the light fittings catalog without an account */}
+              <div className="mt-6">
+                <div className="flex items-center gap-3 text-xs text-gray-400 mb-4">
+                  <div className="flex-1 h-px bg-gray-200" />
+                  OR
+                  <div className="flex-1 h-px bg-gray-200" />
+                </div>
+                <Link
+                  to="/guest"
+                  className="w-full h-12 rounded-xl border-2 border-gray-200 hover:border-red-300 hover:bg-red-50 text-gray-800 font-semibold flex items-center justify-center gap-2 transition"
+                >
+                  <Lightbulb size={18} className="text-amber-500" />
+                  Continue as Guest
+                </Link>
+                <p className="mt-2 text-center text-xs text-gray-500">
+                  View our light fittings collection. No login needed.
+                </p>
+              </div>
 
               {/* FOOTER */}
               <div className="mt-8 text-center text-sm text-gray-500">

@@ -72,5 +72,5 @@ serverphp/chat.php
 zip
 
 
-# Anthropic API key for serverphp/read_lr.php (never commit)
-serverphp/anthropic_key.php
+# Guest catalog images uploaded by staff
+serverphp/guest_catalog_images/

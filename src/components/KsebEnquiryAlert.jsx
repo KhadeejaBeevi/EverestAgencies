@@ -5,14 +5,16 @@ import { X, Bell, CheckCircle, Download } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api/apiClient";
 import { downloadKsebFile } from "../utils/downloadFile";
+import { isSpecialUser } from "../config/specialUsers";
 
 const API = "/serverphp";
-const SPECIAL_UID = "Zj0y6xogiIQLiP0qnYWoHFSLGrf2";
 
 /*
  * KSEB Enquiry notifications (mounted once in App.jsx, shows on every page):
  *  - the special user is told when a new KSEB enquiry is added
- *  - the person who added an enquiry is told when its quotation PDF is attached
+ *  - the special user is told when an enquiry is EDITED after its quotation was attached
+ *  - the person who added an enquiry is told when its quotation PDF is attached,
+ *    or REPLACED after the enquiry was edited
  */
 
 function formatDateTime(value) {
@@ -27,12 +29,20 @@ function formatDateTime(value) {
     });
 }
 
-// A replaced quotation gets a new key, so it alerts again.
-const keyOf = (kind, r) => `${kind}|${r.id}|${kind === "quotation" ? r.quotation_pdf : ""}`;
+// A replaced quotation (any of the 3 slots) or a new edit gets a new key, so it alerts again.
+const keyOf = (kind, r) => {
+    if (kind === "quotation") {
+        const paths = (r.quotations || [{ path: r.quotation_pdf }]).map((q) => q?.path || "").join(",");
+        return `quotation|${r.id}|${paths}`;
+    }
+    if (kind === "edited") return `edited|${r.id}|${r.edited_at || ""}`;
+    return `new|${r.id}|`;
+};
 
 export default function KsebEnquiryAlert() {
     const [uid, setUid] = useState("");
     const [newEnquiries, setNewEnquiries] = useState([]);
+    const [editedEnquiries, setEditedEnquiries] = useState([]);
     const [quotations, setQuotations] = useState([]);
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(null);
@@ -96,11 +106,12 @@ export default function KsebEnquiryAlert() {
     };
 
     /* Windows / phone notification, for when this tab is not in front */
-    const showSystemNotification = (ne, qr) => {
+    const showSystemNotification = (ne, qr, ed = []) => {
         if (!("Notification" in window) || Notification.permission !== "granted") return;
         const lines = [
             ...ne.map((r) => `New enquiry: ${r.area_name}${r.added_by ? ` (by ${r.added_by})` : ""}`),
-            ...qr.map((r) => `Quotation ready: ${r.area_name}`),
+            ...ed.map((r) => `Edited: ${r.area_name}${r.edited_by ? ` (by ${r.edited_by})` : ""}`),
+            ...qr.map((r) => `${Number(r.quotation_replaced) ? "Quotation replaced" : "Quotation ready"}: ${r.area_name}`),
         ];
         try {
             const n = new Notification("KSEB Enquiry", {
@@ -123,6 +134,7 @@ export default function KsebEnquiryAlert() {
             onAuthStateChanged(auth, (user) => {
                 known.current = new Set();
                 setNewEnquiries([]);
+                setEditedEnquiries([]);
                 setQuotations([]);
                 setOpen(false);
                 setUid(user ? user.uid : "");
@@ -133,25 +145,29 @@ export default function KsebEnquiryAlert() {
     const load = async () => {
         if (!uid) return;
         try {
-            const special = uid === SPECIAL_UID ? "&special=1" : "";
+            const special = isSpecialUser(uid) ? "&special=1" : "";
             const res = await apiFetch(
                 `${API}/kseb_enquiry.php?action=notifications&uid=${encodeURIComponent(uid)}${special}`
             );
             const json = await res.json();
             const ne = json.new_enquiries || [];
             const qr = json.quotations_ready || [];
+            const ed = json.edited_enquiries || [];
 
             const freshNe = ne.filter((r) => !known.current.has(keyOf("new", r)));
             const freshQr = qr.filter((r) => !known.current.has(keyOf("quotation", r)));
+            const freshEd = ed.filter((r) => !known.current.has(keyOf("edited", r)));
             ne.forEach((r) => known.current.add(keyOf("new", r)));
             qr.forEach((r) => known.current.add(keyOf("quotation", r)));
+            ed.forEach((r) => known.current.add(keyOf("edited", r)));
 
             setNewEnquiries(ne);
             setQuotations(qr);
-            if (freshNe.length || freshQr.length) {
+            setEditedEnquiries(ed);
+            if (freshNe.length || freshQr.length || freshEd.length) {
                 setOpen(true);
                 playSound();
-                if (document.hidden) showSystemNotification(freshNe, freshQr);
+                if (document.hidden) showSystemNotification(freshNe, freshQr, freshEd);
             }
         } catch (err) {
             console.error("KSEB enquiry notification error:", err);
@@ -182,7 +198,7 @@ export default function KsebEnquiryAlert() {
     // Reminder: while notifications are still unseen and the popup is
     // closed, open it again with the sound every few minutes.
     const REMIND_MINUTES = 5;
-    const unseenCount = newEnquiries.length + quotations.length;
+    const unseenCount = newEnquiries.length + quotations.length + editedEnquiries.length;
     useEffect(() => {
         if (open || unseenCount === 0) return;
         const t = setTimeout(() => {
@@ -206,9 +222,11 @@ export default function KsebEnquiryAlert() {
             const ids = new Set(rows.map((r) => r.id));
             const ne = kind === "new" ? newEnquiries.filter((r) => !ids.has(r.id)) : newEnquiries;
             const qr = kind === "quotation" ? quotations.filter((r) => !ids.has(r.id)) : quotations;
+            const ed = kind === "edited" ? editedEnquiries.filter((r) => !ids.has(r.id)) : editedEnquiries;
             setNewEnquiries(ne);
             setQuotations(qr);
-            if (!ne.length && !qr.length) setOpen(false);
+            setEditedEnquiries(ed);
+            if (!ne.length && !qr.length && !ed.length) setOpen(false);
         } catch (err) {
             alert("Could not update notification: " + err.message);
         } finally {
@@ -218,7 +236,7 @@ export default function KsebEnquiryAlert() {
 
     const download = (r) => downloadKsebFile(r.id);
 
-    const total = newEnquiries.length + quotations.length;
+    const total = newEnquiries.length + quotations.length + editedEnquiries.length;
     if (total === 0) return null;
 
     // Popup closed but notifications not yet marked seen: a bell stays in the
@@ -303,6 +321,12 @@ export default function KsebEnquiryAlert() {
                                             {saving === keyOf("new", r) ? "Saving..." : "OK, seen"}
                                         </button>
                                     </div>
+                                    {/* Everest quotation number (kseb_enquiries.quotation_no) */}
+                                    {r.quotation_no && (
+                                        <div className="mt-2 inline-block text-sm font-bold text-blue-900 bg-indigo-100 rounded-lg px-2 py-0.5">
+                                            Quotation No: {r.quotation_no}
+                                        </div>
+                                    )}
                                     {r.enquiry_details && (
                                         <p className="mt-2 text-sm text-gray-800 whitespace-pre-line line-clamp-3">
                                             {r.enquiry_details}
@@ -311,6 +335,66 @@ export default function KsebEnquiryAlert() {
                                     {r.enquiry_files?.length > 0 && (
                                         <p className="mt-1 text-xs text-gray-500">
                                             📎 {r.enquiry_files.length} attachment{r.enquiry_files.length !== 1 ? "s" : ""}
+                                        </p>
+                                    )}
+                                </div>
+                            ))}
+                        </section>
+                    )}
+
+                    {editedEnquiries.length > 0 && (
+                        <section className="mb-4">
+                            <div className="flex justify-between items-center mb-2">
+                                <h3 className="font-bold text-gray-800">
+                                    ✏️ Edited after quotation ({editedEnquiries.length})
+                                </h3>
+                                {editedEnquiries.length > 1 && (
+                                    <button
+                                        className={`${btn} bg-orange-600 hover:bg-orange-700`}
+                                        disabled={!!saving}
+                                        onClick={() => markSeen("edited", editedEnquiries)}
+                                    >
+                                        {saving === "all-edited" ? "Saving..." : "Mark all seen"}
+                                    </button>
+                                )}
+                            </div>
+                            {editedEnquiries.map((r) => (
+                                <div
+                                    key={keyOf("edited", r)}
+                                    className="border-2 border-orange-200 bg-orange-50 rounded-2xl p-4 mb-3"
+                                >
+                                    <div className="flex justify-between gap-3 flex-wrap">
+                                        <div>
+                                            <div className="text-lg font-bold text-gray-900">
+                                                {r.area_name}
+                                                <span className="ml-2 align-middle text-xs font-bold bg-orange-600 text-white rounded-full px-2 py-0.5">
+                                                    Edited
+                                                </span>
+                                            </div>
+                                            <div className="text-sm text-gray-600">
+                                                Edited by <b>{r.edited_by || "-"}</b> · {formatDateTime(r.edited_at)}
+                                            </div>
+                                            <div className="text-xs text-orange-800 mt-0.5">
+                                                The quotation was already attached — it may need to be replaced.
+                                            </div>
+                                        </div>
+                                        <button
+                                            className={`${btn} bg-orange-600 hover:bg-orange-700 self-start`}
+                                            disabled={!!saving}
+                                            onClick={() => markSeen("edited", [r])}
+                                        >
+                                            {saving === keyOf("edited", r) ? "Saving..." : "OK, seen"}
+                                        </button>
+                                    </div>
+                                    {/* Everest quotation number (kseb_enquiries.quotation_no) */}
+                                    {r.quotation_no && (
+                                        <div className="mt-2 inline-block text-sm font-bold text-blue-900 bg-indigo-100 rounded-lg px-2 py-0.5">
+                                            Quotation No: {r.quotation_no}
+                                        </div>
+                                    )}
+                                    {r.enquiry_details && (
+                                        <p className="mt-2 text-sm text-gray-800 whitespace-pre-line line-clamp-3">
+                                            {r.enquiry_details}
                                         </p>
                                     )}
                                 </div>
@@ -342,11 +426,22 @@ export default function KsebEnquiryAlert() {
                                     <div className="flex items-center gap-2 text-lg font-bold text-gray-900">
                                         <CheckCircle size={20} className="text-green-700 shrink-0" />
                                         {r.area_name}
+                                        {!!Number(r.quotation_replaced) && (
+                                            <span className="text-xs font-bold bg-green-700 text-white rounded-full px-2 py-0.5">
+                                                🔁 Replaced
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="text-sm text-gray-600 mt-1">
-                                        Quotation by <b>{r.quotation_uploaded_by || "-"}</b> ·{" "}
+                                        {Number(r.quotation_replaced) ? "Quotation replaced after your edit by" : "Quotation by"}{" "}
+                                        <b>{r.quotation_uploaded_by || "-"}</b> ·{" "}
                                         {formatDateTime(r.quotation_uploaded_at)}
                                     </div>
+                                    {r.quotation_no && (
+                                        <div className="mt-1 text-sm font-bold text-blue-900">
+                                            Quotation No: {r.quotation_no}
+                                        </div>
+                                    )}
                                     <div className="mt-3 flex justify-between items-center gap-2 flex-wrap">
                                         <button
                                             className={`${btn} bg-gray-700 hover:bg-gray-800 flex items-center gap-1 max-w-full`}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import CreatePartyModal from "./CreatePartyModal";
 import PartyDetailsPopup from "./PartyDetailsPopup";
 import EditPartyModal from "./EditNewPartyModal";
@@ -37,7 +37,8 @@ export default function PartyTable() {
   const [searchTerm, setSearchTerm] = useState("");
   const [searchSuggestions, setSearchSuggestions] = useState([]);
   const [selectedGroup, setSelectedGroup] = useState("All");
-  const [selectedGstType, setSelectedGstType] = useState("All");
+  // GST filter hidden for now
+  // const [selectedGstType, setSelectedGstType] = useState("All");
   const [selectedAlphabet, setSelectedAlphabet] = useState("");
   const [showDoNotCall, setShowDoNotCall] = useState(false);
   const [showEnquiryReport, setShowEnquiryReport] = useState(false);
@@ -57,6 +58,14 @@ export default function PartyTable() {
   const [calledTo, setCalledTo] = useState("");
   const [calledBy, setCalledBy] = useState("All");
   const [callsByParty, setCallsByParty] = useState({});
+  const [callsLoaded, setCallsLoaded] = useState(false);
+
+  // Follow-up filter / reminder (based on the latest note of each party)
+  const [followUpFilter, setFollowUpFilter] = useState("All");
+  const [followUpOn, setFollowUpOn] = useState("");
+  const [lastStatusFilter, setLastStatusFilter] = useState("All");
+  const [showFollowUpPopup, setShowFollowUpPopup] = useState(false);
+  const followUpPopupShownRef = useRef(false);
 
   const [doNotCallList, setDoNotCallList] = useState([]);
   const [callLaterList, setCallLaterList] = useState([]);
@@ -156,20 +165,30 @@ export default function PartyTable() {
         const m = String(n.date || "").match(/^(\d{2})-(\d{2})-(\d{4})/);
         if (!n.partyLedger || !m) return;
 
+        const f = String(n.followUpDate || "").match(/^(\d{2})-(\d{2})-(\d{4})/);
+
         (grouped[n.partyLedger] ||= []).push({
+          id: Number(n.id) || 0,
           date: `${m[3]}-${m[2]}-${m[1]}`,
           username: n.username || "",
           status: n.followUpStatus || "",
+          followUpDate: f ? `${f[3]}-${f[2]}-${f[1]}` : "",
+          note: n.note || "",
         });
       });
 
+      // Latest first; notes on the same day by newest id.
       Object.values(grouped).forEach((list) =>
-        list.sort((a, b) => b.date.localeCompare(a.date))
+        list.sort(
+          (a, b) => b.date.localeCompare(a.date) || b.id - a.id
+        )
       );
 
       setCallsByParty(grouped);
     } catch (err) {
       console.error("Error fetching calls:", err);
+    } finally {
+      setCallsLoaded(true);
     }
   }, []);
 
@@ -595,6 +614,108 @@ export default function PartyTable() {
   const calledFilterActive =
     Boolean(calledFrom || calledTo) || calledBy !== "All";
 
+  // =========================================================
+  // FOLLOW-UPS - next follow-up = follow-up date of the latest note
+  // =========================================================
+
+  const todayISO = (() => {
+    const d = new Date();
+    const pad = (v) => String(v).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  })();
+
+  const addDaysISO = (iso, days) => {
+    const d = new Date(`${iso}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    const pad = (v) => String(v).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+
+  // No reminder once the lead is closed or moved to Do Not Call.
+  const NO_FOLLOW_UP = ["Closed", "Do Not Call", "Hidden Party"];
+
+  const latestCall = (partyName) =>
+    (callsByParty[partyName] || [])[0] || null;
+
+  const nextFollowUp = (partyName) => {
+    const last = latestCall(partyName);
+    if (!last || !last.followUpDate || NO_FOLLOW_UP.includes(last.status)) {
+      return "";
+    }
+    return last.followUpDate;
+  };
+
+  const statusLabel = (status) =>
+    status === "Hidden Party" ? "Do Not Call" : status || "Open";
+
+  const followUpFilterActive =
+    followUpFilter !== "All" || lastStatusFilter !== "All";
+
+  const followUpMatches = (partyName) => {
+    if (followUpFilter === "All") return true;
+    const fu = nextFollowUp(partyName);
+    if (!fu) return followUpFilter === "none";
+    switch (followUpFilter) {
+      case "today":
+        return fu === todayISO;
+      case "overdue":
+        return fu < todayISO;
+      case "today_overdue":
+        return fu <= todayISO;
+      case "tomorrow":
+        return fu === addDaysISO(todayISO, 1);
+      case "week":
+        return fu >= todayISO && fu <= addDaysISO(todayISO, 7);
+      case "on":
+        return !followUpOn || fu === followUpOn;
+      default:
+        return false;
+    }
+  };
+
+  const lastStatusMatches = (partyName) => {
+    if (lastStatusFilter === "All") return true;
+    const last = latestCall(partyName);
+    return Boolean(last) && statusLabel(last.status) === lastStatusFilter;
+  };
+
+  // Choosing a follow-up filter only makes sense for contacted parties
+  const updateFollowUpFilter = (setter) => (e) => {
+    setter(e.target.value);
+    setContactStatus("contacted");
+  };
+
+  const clearFollowUpFilter = () => {
+    setFollowUpFilter("All");
+    setFollowUpOn("");
+    setLastStatusFilter("All");
+  };
+
+  // Reminder lists (parties still in the list, i.e. not hidden).
+  const followUpsToday = partyList.filter(
+    (p) => nextFollowUp(p.party_ledger_name) === todayISO
+  );
+
+  const followUpsOverdue = partyList
+    .filter((p) => {
+      const fu = nextFollowUp(p.party_ledger_name);
+      return fu && fu < todayISO;
+    })
+    .sort((a, b) =>
+      nextFollowUp(a.party_ledger_name).localeCompare(
+        nextFollowUp(b.party_ledger_name)
+      )
+    );
+
+  // Open the reminder by itself once, when the page opens and
+  // there are follow-ups for today.
+  useEffect(() => {
+    if (followUpPopupShownRef.current) return;
+    if (!callsLoaded || partyList.length === 0) return;
+    followUpPopupShownRef.current = true;
+    if (followUpsToday.length > 0) setShowFollowUpPopup(true);
+  }, [callsLoaded, partyList.length, followUpsToday.length]);
+
   const callerNames = [
     ...new Set(
       Object.values(callsByParty)
@@ -711,6 +832,8 @@ export default function PartyTable() {
   // UNIQUE GST TYPES
   // =========================================================
 
+  // GST filter hidden for now
+  /*
   const uniqueGstTypes =
     Array.from(
       new Set(
@@ -720,6 +843,7 @@ export default function PartyTable() {
         )
       )
     ).filter(Boolean);
+  */
 
   // =========================================================
   // SEARCH - name, mobile / phone numbers, address, email,
@@ -783,6 +907,8 @@ export default function PartyTable() {
               .trim()
               .toLowerCase());
 
+      // GST filter hidden for now
+      /*
       const gstMatch =
         selectedGstType === "All" ||
         (row.gst_registration_type &&
@@ -792,6 +918,7 @@ export default function PartyTable() {
             selectedGstType
               .trim()
               .toLowerCase());
+      */
 
       const executiveMatch =
         selectedExecutive === "All" ||
@@ -828,11 +955,13 @@ export default function PartyTable() {
       return (
         searchMatch &&
         groupMatch &&
-        gstMatch &&
+        // gstMatch &&
         executiveMatch &&
         alphaMatch &&
         contactMatch &&
-        calledMatch
+        calledMatch &&
+        followUpMatches(row.party_ledger_name) &&
+        lastStatusMatches(row.party_ledger_name)
       );
     });
 
@@ -970,6 +1099,15 @@ export default function PartyTable() {
           }
           onNoteSaved={
             handleNoteSaved
+          }
+          onQuotationSaved={(id, quotationNo) =>
+            setPartyList((prev) =>
+              prev.map((p) =>
+                Number(p.id) === Number(id)
+                  ? { ...p, quotation_no: quotationNo }
+                  : p
+              )
+            )
           }
         />
       )}
@@ -1134,8 +1272,7 @@ export default function PartyTable() {
 
           </div>
 
-          {/* GST TYPE */}
-
+          {/* GST TYPE - hidden for now
           <div className="w-full sm:w-[220px]">
 
             <label className="text-xs sm:text-sm font-medium text-gray-700 block mb-1">
@@ -1175,6 +1312,7 @@ export default function PartyTable() {
             </select>
 
           </div>
+          */}
 
           {/* FIELD EXECUTIVE */}
 
@@ -1270,6 +1408,74 @@ export default function PartyTable() {
             </select>
           </div>
 
+          {/* FOLLOW UP */}
+
+          <div className="w-full sm:w-[180px]">
+            <label className="text-xs sm:text-sm font-medium text-gray-700 block mb-1">
+              Follow Up:
+            </label>
+            <select
+              value={followUpFilter}
+              onChange={updateFollowUpFilter(setFollowUpFilter)}
+              className="w-full border border-gray-300 rounded px-2 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="All">All</option>
+              <option value="today">Today</option>
+              <option value="overdue">Overdue (missed)</option>
+              <option value="today_overdue">Today + Overdue</option>
+              <option value="tomorrow">Tomorrow</option>
+              <option value="week">Next 7 days</option>
+              <option value="on">On a date...</option>
+              <option value="none">No follow-up</option>
+            </select>
+          </div>
+
+          {followUpFilter === "on" && (
+            <div className="w-full sm:w-[160px]">
+              <label className="text-xs sm:text-sm font-medium text-gray-700 block mb-1">
+                Follow Up Date:
+              </label>
+              <input
+                type="date"
+                value={followUpOn}
+                onChange={(e) => setFollowUpOn(e.target.value)}
+                className="w-full border border-gray-300 rounded px-2 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          )}
+
+          {/* LAST STATUS */}
+
+          <div className="w-full sm:w-[180px]">
+            <label className="text-xs sm:text-sm font-medium text-gray-700 block mb-1">
+              Last Status:
+            </label>
+            <select
+              value={lastStatusFilter}
+              onChange={updateFollowUpFilter(setLastStatusFilter)}
+              className="w-full border border-gray-300 rounded px-2 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="All">All</option>
+              <option value="Open">Open</option>
+              <option value="Quotation Sent">Quotation Sent</option>
+              <option value="Neutral">Neutral</option>
+              <option value="PO Received">PO Received</option>
+              <option value="Billed">Billed</option>
+              <option value="Closed">Closed</option>
+              <option value="Sorry Call">Sorry Call</option>
+              <option value="Update Details">Update Details (old)</option>
+            </select>
+          </div>
+
+          {followUpFilterActive && (
+            <button
+              onClick={clearFollowUpFilter}
+              className="w-full sm:w-auto px-3 py-2 text-xs sm:text-sm font-medium bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-lg"
+            >
+              ✕ Clear Follow Up
+            </button>
+          )}
+
           {calledFilterActive && (
             <button
               onClick={clearCalledFilter}
@@ -1362,9 +1568,9 @@ export default function PartyTable() {
               setSelectedGroup(
                 "All"
               );
-              setSelectedGstType(
-                "All"
-              );
+              // setSelectedGstType(
+              //   "All"
+              // );
               setSelectedAlphabet(
                 ""
               );
@@ -1378,6 +1584,7 @@ export default function PartyTable() {
                 "non_contacted"
               );
               clearCalledFilter();
+              clearFollowUpFilter();
             }}
             className="w-full sm:w-auto px-3 py-2 sm:px-4 text-xs sm:text-sm font-medium bg-red-500 hover:bg-red-600 text-white rounded-lg shadow-sm whitespace-nowrap transition-colors"
           >
@@ -1404,8 +1611,7 @@ export default function PartyTable() {
             📞 Sorry Call
           </button>
 
-          {/* UPDATE DETAILS */}
-
+          {/* UPDATE DETAILS - removed
           <button
             onClick={() =>
               setShowCallLater(true)
@@ -1413,6 +1619,21 @@ export default function PartyTable() {
             className="w-full sm:w-auto px-3 py-2 sm:px-4 text-xs sm:text-sm font-medium bg-red-700 hover:bg-red-800 text-white rounded-lg shadow-sm whitespace-nowrap transition-colors"
           >
             📞 Update Details
+          </button>
+          */}
+
+          {/* FOLLOW-UP REMINDER */}
+
+          <button
+            onClick={() => setShowFollowUpPopup(true)}
+            className="w-full sm:w-auto px-3 py-2 sm:px-4 text-xs sm:text-sm font-medium bg-teal-600 hover:bg-teal-700 text-white rounded-lg shadow-sm whitespace-nowrap transition-colors"
+          >
+            ⏰ Today's Follow-ups ({followUpsToday.length})
+            {followUpsOverdue.length > 0 && (
+              <span className="ml-1 bg-red-600 text-white rounded-full px-1.5 text-[10px]">
+                {followUpsOverdue.length} missed
+              </span>
+            )}
           </button>
 
           {/* DO NOT CALL */}
@@ -1541,7 +1762,7 @@ export default function PartyTable() {
                 S.No.
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold w-[200px] sm:w-[240px]">
                 Company Name
               </th>
 
@@ -1553,6 +1774,7 @@ export default function PartyTable() {
                 Group
               </th>
 
+              {/* GST columns hidden for now
               <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 GST Type
               </th>
@@ -1560,6 +1782,13 @@ export default function PartyTable() {
               <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 GSTIN
               </th>
+              */}
+
+              {/* Next Follow Up column hidden
+              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+                Next Follow Up
+              </th>
+              */}
 
               <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 Field Executive
@@ -1609,19 +1838,13 @@ export default function PartyTable() {
                         {idx + 1}
                       </td>
 
-                      {/* COMPANY */}
+                      {/* COMPANY - long names continue on the next line */}
 
                       <td
-                        className="border border-gray-300 p-2 text-blue-600 hover:underline cursor-pointer break-words"
-                        onClick={() =>
-                          handlePartyClick(
-                            row
-                          )
-                        }
+                        className="border border-gray-300 p-2 w-[200px] min-w-[200px] sm:w-[240px] sm:min-w-[240px] max-w-[240px] text-blue-600 hover:underline cursor-pointer break-words whitespace-normal"
+                        onClick={() => handlePartyClick(row)}
                       >
-                        {
-                          row.party_ledger_name
-                        }
+                        {row.party_ledger_name}
                         {calledFilterActive &&
                           (() => {
                             const calls =
@@ -1702,19 +1925,54 @@ export default function PartyTable() {
                         }
                       </td>
 
-                      {/* GST TYPE */}
-
+                      {/* GST TYPE / GSTIN - hidden for now
                       <td className="border border-gray-300 p-2">
                         {
                           row.gst_registration_type
                         }
                       </td>
 
-                      {/* GSTIN */}
-
                       <td className="border border-gray-300 p-2 break-all">
                         {row.gstin}
                       </td>
+                      */}
+
+                      {/* NEXT FOLLOW UP - hidden
+                      <td className="border border-gray-300 p-2 whitespace-nowrap">
+                        {(() => {
+                          const last = latestCall(row.party_ledger_name);
+                          const fu = nextFollowUp(row.party_ledger_name);
+                          if (!last) return <span className="text-gray-400">-</span>;
+                          return (
+                            <div className="flex flex-col gap-0.5">
+                              {fu ? (
+                                <span
+                                  className={`font-semibold ${
+                                    fu < todayISO
+                                      ? "text-red-600"
+                                      : fu === todayISO
+                                      ? "text-teal-700"
+                                      : "text-gray-800"
+                                  }`}
+                                >
+                                  {formatDMY(fu)}
+                                  {fu === todayISO
+                                    ? " · Today"
+                                    : fu < todayISO
+                                    ? " · Missed"
+                                    : ""}
+                                </span>
+                              ) : (
+                                <span className="text-gray-400">-</span>
+                              )}
+                              <span className="text-[11px] text-gray-500">
+                                {statusLabel(last.status)}
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </td>
+                      */}
 
                       {/* FIELD EXECUTIVE */}
 
@@ -1868,6 +2126,128 @@ export default function PartyTable() {
           fetchParties
         }
       />
+
+      {/* =====================================================
+          TODAY'S FOLLOW-UP REMINDER
+      ====================================================== */}
+
+      {/* Same z-50 as the notes popup, which is rendered after this one,
+          so "Add Note" opens on top of the reminder. */}
+      {showFollowUpPopup && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl flex flex-col max-h-[90vh]">
+            <div className="flex-shrink-0 p-4 border-b flex justify-between items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-semibold text-teal-700">
+                ⏰ Follow-ups for Today · {formatDMY(todayISO)}
+              </h2>
+              <button
+                onClick={() => setShowFollowUpPopup(false)}
+                className="text-red-500 text-3xl font-bold leading-none px-2"
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto p-4 space-y-5">
+              {[
+                { title: "Today", list: followUpsToday, tone: "bg-teal-600" },
+                { title: "Missed (follow-up date passed)", list: followUpsOverdue, tone: "bg-red-600" },
+              ].map((section) => (
+                <div key={section.title}>
+                  <h3 className="font-semibold text-gray-800 mb-2">
+                    {section.title}{" "}
+                    <span className={`${section.tone} text-white text-xs rounded-full px-2 py-0.5`}>
+                      {section.list.length}
+                    </span>
+                  </h3>
+
+                  {section.list.length === 0 ? (
+                    <p className="text-sm text-gray-500">Nothing here.</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border border-gray-300 text-xs sm:text-sm min-w-[640px]">
+                        <thead className="bg-gray-100">
+                          <tr>
+                            <th className="border p-2 text-left">#</th>
+                            <th className="border p-2 text-left">Company</th>
+                            <th className="border p-2 text-left">Follow Up</th>
+                            <th className="border p-2 text-left">Last Status</th>
+                            <th className="border p-2 text-left">Last Note</th>
+                            <th className="border p-2 text-left">By</th>
+                            <th className="border p-2 text-center">Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {section.list.map((p, i) => {
+                            const last = latestCall(p.party_ledger_name);
+                            return (
+                              <tr key={p.id} className="hover:bg-gray-50 align-top">
+                                <td className="border p-2">{i + 1}</td>
+                                <td
+                                  className="border p-2 text-blue-600 hover:underline cursor-pointer"
+                                  onClick={() => {
+                                    setShowFollowUpPopup(false);
+                                    handlePartyClick(p);
+                                  }}
+                                >
+                                  {p.party_ledger_name}
+                                </td>
+                                <td className="border p-2 whitespace-nowrap">
+                                  {formatDMY(nextFollowUp(p.party_ledger_name))}
+                                </td>
+                                <td className="border p-2">{statusLabel(last?.status)}</td>
+                                <td className="border p-2 whitespace-pre-wrap break-words max-w-[260px]">
+                                  {last?.note || "-"}
+                                </td>
+                                <td className="border p-2">{last?.username || "-"}</td>
+                                <td className="border p-2 text-center">
+                                  <button
+                                    className="text-blue-600 hover:underline whitespace-nowrap"
+                                    onClick={() =>
+                                      setNotesParty({
+                                        id: p.id,
+                                        partyLedger: p.party_ledger_name,
+                                        readOnly: false,
+                                      })
+                                    }
+                                  >
+                                    📝 Add Note
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex-shrink-0 p-4 border-t bg-gray-50 flex flex-wrap gap-2 justify-end">
+              <button
+                onClick={() => {
+                  setFollowUpFilter("today_overdue");
+                  setLastStatusFilter("All");
+                  setContactStatus("contacted");
+                  setShowFollowUpPopup(false);
+                }}
+                className="px-4 py-2 rounded bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium"
+              >
+                Show in table
+              </button>
+              <button
+                onClick={() => setShowFollowUpPopup(false)}
+                className="px-4 py-2 rounded bg-red-600 hover:bg-red-700 text-white text-sm font-medium"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* =====================================================
           NOTES PANEL

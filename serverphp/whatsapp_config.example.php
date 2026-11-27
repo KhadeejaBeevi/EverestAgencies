@@ -1,39 +1,57 @@
 <?php
 /*
- * WhatsApp Cloud API (Meta) settings.
+ * WhatsApp Business Platform (Meta Cloud API) settings.
  *
- * Copy this file to whatsapp_config.php (same folder) and fill in the values.
- * whatsapp_config.php is in .gitignore, so the access token never goes to GitHub.
- * Each value can also come from a server environment variable of the same name.
- *
- * Where to find each value: see docs/WHATSAPP_CLOUD_API.md
+ * 1. Copy this file to whatsapp_config.php (same folder). The real file
+ *    is listed in .gitignore, so the access token never goes to GitHub.
+ * 2. Fill in the values from developers.facebook.com → your app →
+ *    WhatsApp → API Setup. See WHATSAPP_API_SETUP.md for the full steps.
  */
 
 return [
-    // Permanent token of a System User (Business Settings > Users > System users
-    // > Generate token, with whatsapp_business_messaging and
-    // whatsapp_business_management permissions).
-    "WA_ACCESS_TOKEN" => "",
+    // Permanent System User access token (Business Settings → System users).
+    // The temporary 24-hour token on the API Setup page also works for testing.
+    "access_token" => "",
 
-    // App dashboard > WhatsApp > API Setup > "WhatsApp Business Account ID".
-    // All phone numbers of this account (e.g. your 5 numbers) are loaded from
-    // Meta automatically and can be chosen as "Send from" in the app.
-    // Numbers in different business accounts: list the ids separated by commas.
-    "WA_BUSINESS_ACCOUNT_ID" => "",
+    // "Phone number ID" of the business mobile number (NOT the number itself).
+    "phone_number_id" => "",
 
-    // Optional: the number selected by default. App dashboard > WhatsApp >
-    // API Setup > "Phone number ID" (a long id, NOT the phone number itself).
-    // Empty = the first number of the account.
-    "WA_PHONE_NUMBER_ID" => "",
-
-    // App dashboard > App settings > Basic > "App secret".
-    // Used to check that webhook calls really come from Meta.
-    "WA_APP_SECRET" => "",
-
-    // Any random text you choose. Enter the same text as "Verify token"
-    // when you add the webhook URL in the App dashboard.
-    "WA_WEBHOOK_VERIFY_TOKEN" => "",
+    // WhatsApp Business Account ID (optional, only for your reference).
+    "business_account_id" => "",
 
     // Graph API version.
-    "WA_GRAPH_VERSION" => "v23.0",
+    "graph_version" => "v23.0",
+
+    // Time zone of the MySQL server (delivery/read/reply times are stored in it).
+    "timezone" => "Asia/Kolkata",
+
+    // Country code added to 10-digit numbers.
+    "default_country_code" => "91",
+
+    // Webhook (delivery / read receipts). Pick any secret string and type the
+    // same string in Meta's webhook "Verify token" box.
+    "webhook_verify_token" => "",
+
+    // App secret (App settings → Basic). Used to check that webhook calls
+    // really come from Meta. Leave empty to skip the check (not recommended).
+    "app_secret" => "",
+
+    // Mobile number(s) that receive internal alerts, e.g. ["9876543210"].
+    "alert_numbers" => [],
+
+    // Approved message templates (WhatsApp Manager → Message templates).
+    // Business-started chats MUST use an approved template. Leave a name
+    // empty to send plain text instead, which WhatsApp only delivers when
+    // the person messaged your number in the last 24 hours.
+    "templates" => [
+        // Header: Document. Body: {{1}} customer name, {{2}} quotation no,
+        // {{3}} amount.
+        "quotation" => ["name" => "quotation_document", "language" => "en"],
+
+        // Body: {{1}} name, {{2}} reset link, {{3}} login ID.
+        "password_link" => ["name" => "password_reset_link", "language" => "en"],
+
+        // Body: {{1}} alert text.
+        "alert" => ["name" => "staff_alert", "language" => "en"],
+    ],
 ];

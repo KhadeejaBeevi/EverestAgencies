@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { auth } from "../firebase";
 import { apiFetch } from "../../api/apiClient";
+import { getWhatsappApiStatus, sendPasswordLinkWhatsapp } from "../../api/waCenterApi";
 import {
     getWhatsappMobile,
     openWhatsappChat,
@@ -30,11 +31,22 @@ const PasswordLinkModal = ({ user, onClose }) => {
     const [mobile, setMobile] = useState("");
     const [link, setLink] = useState("");
     const [loading, setLoading] = useState(false);
+    const [apiReady, setApiReady] = useState(false);
+    const [apiSending, setApiSending] = useState(false);
 
     useEffect(() => {
         setMobile(user?.phone || "");
         setLink("");
     }, [user]);
+
+    // Show "Send automatically" only when the WhatsApp API is set up.
+    useEffect(() => {
+        let active = true;
+        getWhatsappApiStatus().then((status) => {
+            if (active) setApiReady(!!status?.configured);
+        });
+        return () => { active = false; };
+    }, []);
 
     if (!user) return null;
 
@@ -71,6 +83,26 @@ const PasswordLinkModal = ({ user, onClose }) => {
     const sendWhatsapp = () => {
         if (!waNumber) return toast.error("Enter a mobile number");
         openWhatsappChat(waNumber, message);
+    };
+
+    // Sent from the business number by the server; no app is opened.
+    const sendWhatsappApi = async () => {
+        if (!waNumber) return toast.error("Enter a mobile number");
+        setApiSending(true);
+        try {
+            await sendPasswordLinkWhatsapp({
+                mobile: waNumber,
+                name: (user.firstName || "").trim(),
+                link,
+                loginId: user.email,
+            });
+            toast.success("Reset link sent on WhatsApp");
+        } catch (err) {
+            console.error(err);
+            toast.error(err.message || "WhatsApp send failed");
+        } finally {
+            setApiSending(false);
+        }
     };
 
     const sendSms = () => {
@@ -141,6 +173,16 @@ const PasswordLinkModal = ({ user, onClose }) => {
                         </div>
 
                         <div className="pw-actions">
+                            {apiReady && (
+                                <button
+                                    className="pw-btn pw-whatsapp"
+                                    onClick={sendWhatsappApi}
+                                    disabled={apiSending}
+                                    title="Send automatically from the business WhatsApp number"
+                                >
+                                    {apiSending ? "Sending..." : "Send Automatically"}
+                                </button>
+                            )}
                             <button className="pw-btn pw-whatsapp" onClick={sendWhatsapp}>
                                 WhatsApp
                             </button>

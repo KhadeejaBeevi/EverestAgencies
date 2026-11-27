@@ -20,6 +20,10 @@ import { FaBars } from "react-icons/fa";
 
 import { apiFetch } from "../../api/apiClient";
 
+import useTenderEnquiry from "./useTenderEnquiry.jsx";
+
+import TenderFile from "./TenderFile.jsx";
+
 const API = "/serverphp";
 
 // Photo URLs may be full links, Google Drive links, or paths relative to the API
@@ -83,6 +87,12 @@ const TenderExecutive = () => {
 
     const [statusFilter, setStatusFilter] = useState("All");
 
+    // Logged in -> KSEB Enquiry links can be loaded
+    const [signedIn, setSignedIn] = useState(false);
+
+    // Small "+ Enquiry" button under the ID (adds the tender to KSEB Enquiry)
+    const enquiry = useTenderEnquiry(signedIn);
+
     const [editData, setEditData] = useState({
         comparisonFile: null,
         comparisonText: "",
@@ -94,6 +104,8 @@ const TenderExecutive = () => {
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
 
             if (!user) return;
+
+            setSignedIn(true);
 
             try {
 
@@ -741,7 +753,13 @@ const TenderExecutive = () => {
 
                                                 >
 
-                                                    <td>{item.id}</td>
+                                                    <td>
+
+                                                        {item.id}
+
+                                                        <div>{enquiry.button(item)}</div>
+
+                                                    </td>
 
                                                     <td>
 
@@ -923,15 +941,15 @@ const TenderExecutive = () => {
 
                                                             item.tender_photo_url ? (
 
-                                                                <img
+                                                                <TenderFile
 
-                                                                    src={getFileUrl(item.tender_photo_url)}
+                                                                    url={getFileUrl(item.tender_photo_url)}
 
-                                                                    alt="Tender"
+                                                                    compact
 
-                                                                    width="80"
+                                                                    imgProps={{ width: 80 }}
 
-                                                                    onClick={() =>
+                                                                    onImageClick={() =>
 
                                                                         setPreviewImage(item.tender_photo_url)
 
@@ -1248,6 +1266,8 @@ const TenderExecutive = () => {
 
                                                         #{item.id}
 
+                                                        <div>{enquiry.button(item)}</div>
+
                                                     </div>
 
                                                 </div>
@@ -1376,15 +1396,13 @@ const TenderExecutive = () => {
 
                                                         item.tender_photo_url ? (
 
-                                                            <img
+                                                            <TenderFile
 
-                                                                className="tender-mobile-image"
+                                                                url={getFileUrl(item.tender_photo_url)}
 
-                                                                src={getFileUrl(item.tender_photo_url)}
+                                                                imgProps={{ className: "tender-mobile-image" }}
 
-                                                                alt="Tender"
-
-                                                                onClick={() => setPreviewImage(item.tender_photo_url)}
+                                                                onImageClick={() => setPreviewImage(item.tender_photo_url)}
 
                                                             />
 
@@ -1568,6 +1586,8 @@ const TenderExecutive = () => {
                 )}
 
             </div>
+
+            {enquiry.modal}
 
             {previewImage && (
 

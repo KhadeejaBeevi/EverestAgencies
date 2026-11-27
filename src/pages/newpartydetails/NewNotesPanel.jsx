@@ -3,6 +3,80 @@ import { auth, db } from "../../components/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { apiFetch } from "../../api/apiClient";
 
+// yyyy-mm-dd in the user's local time (toISOString is UTC and can be a day off).
+const localISO = (d) => {
+  const pad = (v) => String(v).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+// Today + 1 month (31 Jan -> 28/29 Feb, not 2/3 Mar).
+const oneMonthFromToday = () => {
+  const d = new Date();
+  const day = d.getDate();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + 1);
+  const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  d.setDate(Math.min(day, lastDay));
+  return localISO(d);
+};
+
+// Ready-made notes for the "Quick note" dropdown.
+const PRESET_NOTES = [
+  "The call was not connected. Have shared the details via WhatsApp and also tried reaching out through WhatsApp.",
+  "Not yet. Will update if anything comes up.",
+  "Not interested, don't call any more.",
+  "Compared to other options, rates are quite high, so not interested.",
+  "Asked to share details in WhatsApp.",
+];
+
+// Notes a user saved to their own Quick note list. Kept in this browser
+// (localStorage), one list per user name.
+const savedNotesKey = (user) => `quickNotes:${user || "default"}`;
+
+const loadSavedNotes = (user) => {
+  try {
+    const list = JSON.parse(localStorage.getItem(savedNotesKey(user)) || "[]");
+    return Array.isArray(list) ? list.filter((t) => typeof t === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
+const storeSavedNotes = (user, list) => {
+  try {
+    localStorage.setItem(savedNotesKey(user), JSON.stringify(list));
+  } catch (err) {
+    console.error("Could not save quick notes:", err);
+  }
+};
+
+const shortText = (text) =>
+  text.length > 60 ? `${text.slice(0, 57)}...` : text;
+
+// Statuses that ask for a reference number. The number is saved in the
+// note text ("Quotation No: Q-123"), so no database change is needed.
+const REF_FIELDS = {
+  "Quotation Sent": { label: "Quotation No", required: false },
+  "PO Received": { label: "PO No", required: true },
+  Billed: { label: "Invoice No", required: true },
+};
+
+// Status badge / dropdown colours.
+const STATUS_COLORS = {
+  Closed: "bg-red-600",
+  "Do Not Call": "bg-gray-600",
+  "Call Later": "bg-orange-500",
+  "Quotation Sent": "bg-teal-600",
+  Neutral: "bg-yellow-600",
+  "PO Received": "bg-indigo-600",
+  Billed: "bg-emerald-700",
+  "Sorry Call": "bg-purple-600",
+  "Hidden Party": "bg-blue-800",
+};
+
+// Statuses that need a Next Follow Up date before saving.
+const NEEDS_FOLLOW_UP = ["Open", "Quotation Sent", "Neutral"];
+
 export default function NewNotesPanel({
   partyLedger,
   partyId,
@@ -20,20 +94,42 @@ export default function NewNotesPanel({
   const [followUpDate, setFollowUpDate] = useState("");
   const [followUpStatus, setFollowUpStatus] = useState("Open");
   const [enquired, setEnquired] = useState("No");
+  const [refNo, setRefNo] = useState("");
+  const [savedNotes, setSavedNotes] = useState([]);
+  const [manageSaved, setManageSaved] = useState(false);
+
+  // Load this user's saved quick notes once the name is known.
+  useEffect(() => {
+    setSavedNotes(loadSavedNotes(username));
+  }, [username]);
+
+  const updateSavedNotes = (list) => {
+    setSavedNotes(list);
+    storeSavedNotes(username, list);
+  };
+
+  const saveCurrentNote = () => {
+    const text = note.trim();
+    if (!text) {
+      alert("Type a note first, then save it to Quick notes.");
+      return;
+    }
+    const all = [...PRESET_NOTES, ...savedNotes].map((t) => t.toLowerCase());
+    if (all.includes(text.toLowerCase())) {
+      alert("This note is already in Quick notes.");
+      return;
+    }
+    updateSavedNotes([...savedNotes, text]);
+  };
+
+  const removeSavedNote = (index) => {
+    if (!window.confirm("Remove this note from Quick notes?")) return;
+    updateSavedNotes(savedNotes.filter((_, i) => i !== index));
+  };
+  const refField = REF_FIELDS[followUpStatus];
 
   // 🎨 Dropdown color logic
-  const statusClass =
-    followUpStatus === "Closed"
-      ? "bg-red-600"
-      : followUpStatus === "Do Not Call"
-        ? "bg-gray-600"
-        : followUpStatus === "Update Details"
-          ? "bg-orange-500"
-          : followUpStatus === "Sorry Call"
-            ? "bg-purple-600"
-            : followUpStatus === "Hidden Party"
-              ? "bg-blue-800"
-              : "bg-green-600";
+  const statusClass = STATUS_COLORS[followUpStatus] || "bg-green-600";
 
   // ✅ Fetch username from Firestore
   useEffect(() => {
@@ -78,12 +174,13 @@ export default function NewNotesPanel({
   const SPECIAL_STATUSES = ["Do Not Call", "Call Later", "Sorry Call", "Hidden Party"];
 
   // What still has to be filled in before a normal note can be saved.
-  // Next Follow Up is only needed while the lead stays "Open".
+  // Next Follow Up is needed for Open, Quotation Sent and Neutral.
   const missingFields = SPECIAL_STATUSES.includes(followUpStatus)
     ? []
     : [
         !note.trim() && "a note",
-        followUpStatus === "Open" && !followUpDate.trim() && "the Next Follow Up date",
+        NEEDS_FOLLOW_UP.includes(followUpStatus) && !followUpDate.trim() && "the Next Follow Up date",
+        refField?.required && !refNo.trim() && `the ${refField.label}`,
       ].filter(Boolean);
 
   // ✅ Save note handler
@@ -150,7 +247,11 @@ export default function NewNotesPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         username,
-        note,
+        // Reference number goes on the first line of the note.
+        note:
+          refField && refNo.trim()
+            ? `${refField.label}: ${refNo.trim()}\n${note}`
+            : note,
         date,
         partyLedger,
         followUpDate,
@@ -174,6 +275,7 @@ export default function NewNotesPanel({
           fetchNotes();
 
           setNote("");
+          setRefNo("");
           setFollowUpDate("");
           setFollowUpStatus("Open");
           setEnquired("No");
@@ -260,18 +362,7 @@ export default function NewNotesPanel({
                             </td>
                             <td className="border p-2 font-semibold">
                               <span
-                                className={`px-2 py-1 rounded text-white text-xs whitespace-nowrap inline-block ${n.followUpStatus === "Closed"
-                                    ? "bg-red-600"
-                                    : n.followUpStatus === "Do Not Call"
-                                      ? "bg-gray-600"
-                                      : n.followUpStatus === "Call Later"
-                                        ? "bg-orange-500"
-                                        : n.followUpStatus === "Sorry Call"
-                                          ? "bg-purple-600"
-                                          : n.followUpStatus === "Hidden Party"
-                                            ? "bg-blue-800"
-                                            : "bg-green-600"
-                                  }`}
+                                className={`px-2 py-1 rounded text-white text-xs whitespace-nowrap inline-block ${STATUS_COLORS[n.followUpStatus] || "bg-green-600"}`}
                               >
                                 {n.followUpStatus || "Open"}
                               </span>
@@ -302,13 +393,94 @@ export default function NewNotesPanel({
                           />
                         </td>
                         <td colSpan={3} className="border p-2">
+                          {/* Quick note: fills the box (adds a new line if there is text already).
+                              Stacked in one column; the select is w-0 + min-w-full so its
+                              long option text cannot widen the table. */}
+                          <div className="flex flex-col gap-1 min-w-[240px]">
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              const preset = e.target.value;
+                              if (!preset) return;
+                              if (preset === "__manage__") {
+                                setManageSaved(true);
+                                return;
+                              }
+                              setNote((prev) =>
+                                prev.trim() ? `${prev.trimEnd()}\n${preset}` : preset
+                              );
+                            }}
+                            className="block w-0 min-w-full border px-2 py-1 rounded text-xs sm:text-sm bg-blue-50 text-gray-700"
+                          >
+                            <option value="">⚡ Quick note - choose a ready-made note...</option>
+                            <optgroup label="Ready-made notes">
+                              {PRESET_NOTES.map((text, i) => (
+                                <option key={`p-${i}`} value={text}>
+                                  {i + 1}. {shortText(text)}
+                                </option>
+                              ))}
+                            </optgroup>
+                            {savedNotes.length > 0 && (
+                              <optgroup label="My saved notes">
+                                {savedNotes.map((text, i) => (
+                                  <option key={`s-${i}`} value={text}>
+                                    ⭐ {shortText(text)}
+                                  </option>
+                                ))}
+                                <option value="__manage__">🗑 Remove saved notes...</option>
+                              </optgroup>
+                            )}
+                          </select>
                           <textarea
                             value={note}
                             onChange={(e) => setNote(e.target.value)}
                             rows={2}
                             placeholder="Enter your note here..."
-                            className="w-full border px-2 py-1 rounded text-xs sm:text-sm"
+                            className="block w-full border px-2 py-1 rounded text-xs sm:text-sm"
                           />
+                          <button
+                            type="button"
+                            onClick={saveCurrentNote}
+                            disabled={!note.trim()}
+                            className="self-start text-xs text-blue-700 hover:underline disabled:text-gray-400 disabled:no-underline"
+                            title="Add this note to your Quick note list to use it again"
+                          >
+                            ⭐ Save this note to Quick notes
+                          </button>
+
+                          {manageSaved && (
+                            <div className="border rounded bg-white p-2 text-xs">
+                              <div className="flex justify-between items-center mb-1">
+                                <span className="font-semibold text-gray-700">My saved notes</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setManageSaved(false)}
+                                  className="text-gray-500 hover:text-gray-800 px-1"
+                                >
+                                  Done
+                                </button>
+                              </div>
+                              {savedNotes.length === 0 ? (
+                                <p className="text-gray-500">No saved notes.</p>
+                              ) : (
+                                <ul className="space-y-1">
+                                  {savedNotes.map((text, i) => (
+                                    <li key={i} className="flex items-start gap-2">
+                                      <span className="flex-1 break-words">{text}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => removeSavedNote(i)}
+                                        className="text-red-600 hover:underline whitespace-nowrap"
+                                      >
+                                        Remove
+                                      </button>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+                          </div>
                         </td>
                       </tr>
                     )}
@@ -322,7 +494,7 @@ export default function NewNotesPanel({
               <div className="flex-shrink-0 p-4 sm:p-6 border-t bg-gray-50">
                 <div className="flex flex-col gap-3">
                   {/* All controls in one row on desktop, stacked on mobile */}
-                  <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:items-center">
                     {/* Follow-up Date */}
                     <div className="flex gap-2 items-center">
                       <label className="font-medium text-sm whitespace-nowrap">Next Follow Up:</label>
@@ -346,6 +518,10 @@ export default function NewNotesPanel({
                             const today = new Date().toISOString().substring(0, 10);
                             setFollowUpDate(today);
                           }
+                          // Neutral: call again after one month.
+                          if (selected === "Neutral") {
+                            setFollowUpDate(oneMonthFromToday());
+                          }
                         }}
                         className={`border px-3 py-1 rounded text-white font-medium text-sm flex-1 sm:w-auto ${statusClass}`}
                       >
@@ -355,9 +531,23 @@ export default function NewNotesPanel({
                         <option value="Closed" className="text-black">
                           Closed
                         </option>
+                        <option value="Quotation Sent" className="text-black">
+                          Quotation Sent
+                        </option>
+                        <option value="Neutral" className="text-black">
+                          Neutral (follow up in 1 month)
+                        </option>
+                        <option value="PO Received" className="text-black">
+                          PO Received
+                        </option>
+                        <option value="Billed" className="text-black">
+                          Billed
+                        </option>
+                        {/* Removed: Update Details
                         <option value="Update Details" className="text-black">
                           Update Details
                         </option>
+                        */}
                         <option value="Sorry Call" className="text-black">
                           Sorry Call
                         </option>
@@ -379,6 +569,23 @@ export default function NewNotesPanel({
                         <option value="Yes">Yes</option>
                       </select>
                     </div>
+                    {/* Quotation No / PO No / Invoice No - after Enquiry so Enquiry does not move */}
+                    {refField && (
+                      <div className="flex gap-2 items-center">
+                        <label className="font-medium text-sm whitespace-nowrap">
+                          {refField.label}
+                          {refField.required ? " *" : ""}:
+                        </label>
+                        <input
+                          type="text"
+                          value={refNo}
+                          onChange={(e) => setRefNo(e.target.value)}
+                          placeholder={refField.required ? "Required" : "Optional"}
+                          maxLength={60}
+                          className="border px-3 py-1 rounded flex-1 sm:w-36 text-sm"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Action Buttons */}

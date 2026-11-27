@@ -36,6 +36,7 @@ const ALL_PAGES = [
     "Travel Plan",
     "Tender Details",
     "Tender Executive",
+    "Sample Monitoring",
     "PO Details",
     "KSEB Enquiry",
 
@@ -48,6 +49,7 @@ const ALL_PAGES = [
     "Solar New Leads",
     "Lorry Receipt",
     "Sales Site Visit",
+    "Guest Catalog",
 
     "User Activity Report",
     "Manage Users",
@@ -63,6 +65,7 @@ const ALL_PAGES = [
     "Telecaller Report",
     "Lead Contribution Report",
     "Ledger Changes",
+    "PDF Reader",
     "KSEB Invoices",
     "KSEB Outstanding",
     "KSEB Overall Sales",
@@ -72,6 +75,7 @@ const ALL_PAGES = [
     "Job Application",
     "Job Application Response",
     "Everest Connect",
+    "WhatsApp Center",
 
 ];
 

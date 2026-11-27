@@ -1,5 +1,6 @@
 import Banner from "../Banner/Banner.jsx";
 import { useState, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import "./postdatedCheques.css";
 import { apiFetch } from "../../api/apiClient";
 import { onAuthStateChanged } from "firebase/auth";
@@ -52,6 +53,25 @@ const getYear = (month) => {
     : financialYear.start;
 };
 
+const isClearedCheque = (c) => !!c.bank_date && c.bank_date !== "1970-01-01";
+
+const formatDate = (value) => {
+  if (!value || value === "1970-01-01") return "-";
+  const d = new Date(value + "T00:00:00");
+  if (isNaN(d)) return value;
+  return d.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+};
+
+const getChequeAmount = (c) => {
+  const debit = Number(c.debit_amount) || 0;
+  const credit = Number(c.credit_amount) || 0;
+  return credit > 0 ? credit : debit;
+};
+
 const PostDatedCheques = () => {
   const [userRole, setUserRole] = useState("");
 
@@ -66,6 +86,54 @@ const [lastUpdated, setLastUpdated] = useState(null);
   const [selectedMonth, setSelectedMonth] = useState(getCurrentFinancialMonth());
   const [chequesData, setChequesData] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // Popup: { title, filter: "all" | "pending" | "cleared", items }
+  const [popup, setPopup] = useState(null);
+
+  useEffect(() => {
+    if (!popup) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setPopup(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [popup]);
+
+  const openDayPopup = (day, dayName) => {
+    const items = matrixData.result[day]?.items || [];
+    setPopup({
+      title: `${dayName}, ${day} ${selectedMonth} ${getYear(selectedMonth)}`,
+      filter: "all",
+      items,
+    });
+  };
+
+  const openWeekPopup = (weekNo, weekDays, filter) => {
+    const items = weekDays
+      .filter(Boolean)
+      .flatMap((day) => matrixData.result[day]?.items || [])
+      .filter((c) =>
+        filter === "pending" ? !isClearedCheque(c) : isClearedCheque(c)
+      );
+    setPopup({
+      title: `Week ${weekNo} - ${selectedMonth} ${getYear(selectedMonth)}`,
+      filter,
+      items,
+    });
+  };
+
+  const openMonthPopup = (filter) => {
+    const items = Object.values(matrixData.result)
+      .flatMap((cell) => cell.items)
+      .filter((c) =>
+        filter === "pending" ? !isClearedCheque(c) : isClearedCheque(c)
+      );
+    setPopup({
+      title: `${selectedMonth} ${getYear(selectedMonth)}`,
+      filter,
+      items,
+    });
+  };
 
   useEffect(() => {
 
@@ -291,7 +359,12 @@ const [lastUpdated, setLastUpdated] = useState(null);
                 });
 
                 return (
-                  <div key={day} className="day-box">
+                  <div
+                    key={day}
+                    className="day-box clickable"
+                    onClick={() => openDayPopup(day, dayName)}
+                    title="Click to view details"
+                  >
                     <div className="day-title">
                       <div>{dayName}</div>
                       <div>{day}</div>
@@ -306,8 +379,7 @@ const [lastUpdated, setLastUpdated] = useState(null);
                       const debit = Number(c.debit_amount) || 0;
                       const credit = Number(c.credit_amount) || 0;
 
-                      const isCleared =
-                        c.bank_date && c.bank_date !== "1970-01-01";
+                      const isCleared = isClearedCheque(c);
 
                       return (
                         <div
@@ -346,12 +418,20 @@ const [lastUpdated, setLastUpdated] = useState(null);
 
               <div className="week-total-box">
                 {totals.pending !== 0 && (
-                  <div className="not-prev-total">
+                  <div
+                    className="not-prev-total clickable"
+                    title="View pending cheques of this week"
+                    onClick={() => openWeekPopup(wIndex + 1, weekDays, "pending")}
+                  >
                     {formatINR(totals.pending)}
                   </div>
                 )}
                 {totals.cleared !== 0 && (
-                  <div className="prev-total">
+                  <div
+                    className="prev-total clickable"
+                    title="View cleared cheques of this week"
+                    onClick={() => openWeekPopup(wIndex + 1, weekDays, "cleared")}
+                  >
                     {formatINR(totals.cleared)}
                   </div>
                 )}
@@ -364,17 +444,29 @@ const [lastUpdated, setLastUpdated] = useState(null);
 
       <div className="grand-total">
         {matrixData.grandPending !== 0 && (
-          <div className="not-prev-total">
+          <div
+            className="not-prev-total clickable"
+            title="View all pending cheques of this month"
+            onClick={() => openMonthPopup("pending")}
+          >
             {formatINR(matrixData.grandPending)}
           </div>
         )}
         {matrixData.grandCleared !== 0 && (
-          <div className="prev-total">
+          <div
+            className="prev-total clickable"
+            title="View all cleared cheques of this month"
+            onClick={() => openMonthPopup("cleared")}
+          >
             {formatINR(matrixData.grandCleared)}
           </div>
         )}
       </div>
 
+
+      {popup && (
+        <ChequePopup popup={popup} onClose={() => setPopup(null)} />
+      )}
 
       <div className="month-bar-fixed">
         {months.map((m) => (
@@ -389,6 +481,109 @@ const [lastUpdated, setLastUpdated] = useState(null);
       </div>
 
     </div>
+  );
+};
+
+const ChequePopup = ({ popup, onClose }) => {
+  const { title, filter, items } = popup;
+
+  const sorted = [...items].sort((a, b) =>
+    (a.date || "").localeCompare(b.date || "")
+  );
+
+  const pendingTotal = sorted
+    .filter((c) => !isClearedCheque(c))
+    .reduce((sum, c) => sum + getChequeAmount(c), 0);
+  const clearedTotal = sorted
+    .filter(isClearedCheque)
+    .reduce((sum, c) => sum + getChequeAmount(c), 0);
+
+  const subtitle =
+    filter === "pending"
+      ? "Pending Cheques"
+      : filter === "cleared"
+      ? "Cleared Cheques"
+      : "Cheque Details";
+
+  return createPortal(
+    <div className="pdc-modal-overlay" onClick={onClose}>
+      <div
+        className="pdc-modal"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className={`pdc-modal-header ${filter}`}>
+          <div>
+            <span className="pdc-modal-subtitle">{subtitle}</span>
+            <div className="pdc-modal-title">{title}</div>
+          </div>
+          <button className="pdc-modal-close" onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </div>
+
+        <div className="pdc-modal-body">
+          {sorted.length === 0 ? (
+            <div className="pdc-modal-empty">No cheques found.</div>
+          ) : (
+            <table className="pdc-modal-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Cheque Date</th>
+                  <th>Particulars</th>
+                  <th>Bank Date</th>
+                  <th>Status</th>
+                  <th className="num">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sorted.map((c, idx) => {
+                  const cleared = isClearedCheque(c);
+                  return (
+                    <tr key={idx}>
+                      <td data-label="#">{idx + 1}</td>
+                      <td data-label="Cheque Date">{formatDate(c.date)}</td>
+                      <td data-label="Particulars">{c.particulars}</td>
+                      <td data-label="Bank Date">{formatDate(c.bank_date)}</td>
+                      <td data-label="Status">
+                        <span className={`pdc-badge ${cleared ? "cleared" : "pending"}`}>
+                          {cleared ? "Cleared" : "Pending"}
+                        </span>
+                      </td>
+                      <td
+                        data-label="Amount"
+                        className={`num ${cleared ? "prev-total" : "not-prev-total"}`}
+                      >
+                        {formatINR(getChequeAmount(c))}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="pdc-modal-footer">
+          <span>Total cheques: {sorted.length}</span>
+          <div className="pdc-modal-totals">
+            {filter !== "cleared" && (
+              <span className="not-prev-total">
+                Pending: {formatINR(pendingTotal)}
+              </span>
+            )}
+            {filter !== "pending" && (
+              <span className="prev-total">
+                Cleared: {formatINR(clearedTotal)}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 };
 

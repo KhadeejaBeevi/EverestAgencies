@@ -1,0 +1,158 @@
+/* Tally voucher column and Link Tally Voucher modal */
+
+.sm-tally {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 170px;
+}
+
+.sm-tally-voucher {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    border: 1px solid #dbe3f0;
+    border-radius: 8px;
+    background: #f7f9fd;
+    font-size: 13px;
+}
+
+.sm-tally-voucher small {
+    color: #555;
+    font-size: 12px;
+}
+
+.sm-tally-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.sm-tally-unlink {
+    border: none;
+    background: transparent;
+    color: #c0392b;
+    cursor: pointer;
+    padding: 2px;
+    display: inline-flex;
+}
+
+.sm-tally-link-btn {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px dashed #1f3c88;
+    background: #fff;
+    color: #1f3c88;
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.sm-tally-link-btn:hover {
+    background: #eef2fb;
+}
+
+.sm-card-tally {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.sm-link-modal {
+    max-width: 640px;
+    width: 100%;
+}
+
+.sm-link-sample {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 12px;
+    background: #eef2fb;
+    border-radius: 8px;
+    margin-bottom: 12px;
+    font-size: 14px;
+}
+
+.sm-link-sample span {
+    color: #555;
+    font-size: 13px;
+}
+
+.sm-voucher-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 55vh;
+    overflow-y: auto;
+}
+
+.sm-voucher-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid #e1e5ee;
+    border-radius: 8px;
+}
+
+.sm-voucher-list li.suggested {
+    border-color: #27ae60;
+    background: #f1fbf4;
+}
+
+.sm-voucher-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.sm-voucher-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 14px;
+}
+
+.sm-voucher-top span {
+    color: #666;
+    font-size: 13px;
+}
+
+.sm-voucher-info small {
+    color: #555;
+    font-size: 12px;
+}
+
+.sm-voucher-info small.match {
+    color: #1e8449;
+    font-weight: 600;
+}
+
+.sm-suggest-tag {
+    background: #27ae60;
+    color: #fff !important;
+    border-radius: 10px;
+    padding: 1px 8px;
+    font-size: 11px !important;
+}
+
+.sm-voucher-list li button {
+    flex-shrink: 0;
+}
+
+.sm-voucher-party {
+    color: #8e44ad !important;
+    font-style: italic;
+}

@@ -8,6 +8,21 @@ import "./CreateKsebUser.css";
 import { FaEye, FaEyeSlash } from "react-icons/fa";
 import { Camera, Trash2, UserRound } from "lucide-react";
 import { resizeImage, MAX_UPLOAD_BYTES } from "../MyProfile/profilePhoto";
+// Shown as "KSEB Sales Coordinator" but saved as "SalesCoordinator" /
+// "SalesExecutive" (KSEB pages check these exact values).
+const KSEB_DESIGNATIONS = [
+  { value: "SalesCoordinator", label: "KSEB Sales Coordinator" },
+  { value: "SalesExecutive", label: "KSEB Sales Executive" },
+];
+
+// Typed/picked text -> saved value ("Sales Coordinator" -> "SalesCoordinator")
+const normalizeDesignation = (text) => {
+  const trimmed = (text || "").trim().replace(/\s+/g, " ");
+  const key = trimmed.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^kseb/, "");
+  const k = KSEB_DESIGNATIONS.find((d) => d.value.toLowerCase() === key);
+  return k ? k.value : trimmed;
+};
+
 function CreateKsebUser() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -63,6 +78,12 @@ function CreateKsebUser() {
       return;
     }
 
+    const finalDesignation = normalizeDesignation(designation);
+    if (!finalDesignation) {
+      toast.error("Please select or type a designation");
+      return;
+    }
+
     setLoading(true); // ✅ start loading
 
     try {
@@ -77,7 +98,7 @@ function CreateKsebUser() {
           phone: trimmedPhone,
           photo,
           role: "KsebUser",
-          designation: designation,
+          designation: finalDesignation,
           distribution: distribution,
         });
       }
@@ -93,6 +114,8 @@ function CreateKsebUser() {
       setLname("");
       setPhone("");
       setPhoto("");
+      setDesignation("");
+      setDistribution("");
 
     } catch (error) {
       toast.error(error.message, {
@@ -182,16 +205,22 @@ function CreateKsebUser() {
               className="w-full border border-[#d6d3d1] bg-white p-3 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#0f4c81] transition"
               onChange={(e) => setLname(e.target.value)}
             />
-            <select
+            {/* Pick from the list or type a new designation */}
+            <input
+              type="text"
+              list="kseb-designation-options"
+              placeholder="Designation (select or type)"
+              autoComplete="off"
               className="w-full border border-[#d6d3d1] bg-white p-3 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#0f4c81] transition"
               value={designation}
               onChange={(e) => setDesignation(e.target.value)}
               required
-            >
-              <option value="">Select Designation</option>
-              <option value="SalesCoordinator">Sales Coordinator</option>
-              <option value="SalesExecutive">Sales Executive</option>
-            </select>
+            />
+            <datalist id="kseb-designation-options">
+              {KSEB_DESIGNATIONS.map((d) => (
+                <option key={d.value} value={d.label} />
+              ))}
+            </datalist>
             <select
               className="w-full border border-[#d6d3d1] bg-white p-3 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#0f4c81] transition"
               value={distribution}

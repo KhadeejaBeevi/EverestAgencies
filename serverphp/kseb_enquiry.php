@@ -10,20 +10,80 @@
         &inline=1                       (open in the browser instead of saving)
    GET  ?action=notifications&uid=UID[&special=1]
                                      -> special user: new enquiries not yet seen
+                                        + enquiries EDITED after a quotation was
+                                        attached, not yet seen
                                         everyone: their enquiries whose quotation
-                                        was attached and not yet seen
+                                        was attached (or replaced) and not yet seen
    POST action=add                   -> sales person adds an enquiry (multipart)
-   POST action=update                -> edit an enquiry (multipart, keep_files = JSON paths)
+                                        quotation_no = Everest quotation number (optional)
+                                        tender_id    = Tender Details row it came from (optional)
+   POST action=update                -> edit an enquiry (multipart, keep_files = JSON paths,
+                                        edited_by = name of the person editing,
+                                        quotation_no = Everest quotation number)
    POST action=upload_quotation      -> quotation team attaches a PDF (multipart)
         slot=1|2|3                      (2 and 3 only when three_quotation = 1)
+   POST action=save_po               -> quotation converted to a PO (multipart):
+                                        id, po_number, po_date (YYYY-MM-DD), quotation_number,
+                                        po_added_by, po_file (PO PDF / image, optional on change)
+                                        -> creates / updates the row in po_details (PO Details page)
+   POST action=remove_po             -> {"id"} (JSON body) unlinks the PO and deletes its
+                                        po_details row (refused once an invoice is entered)
+   POST action=mark_lost             -> {"id","lost_reason","lost_note","lost_by"} (JSON body)
+                                        quotation did not become an order (refused when a PO exists)
+   POST action=clear_lost            -> {"id"} (JSON body) undo "Lost"
    POST action=delete                -> remove an enquiry (JSON body)
-   POST action=mark_seen             -> {"kind":"new"|"quotation","ids":[..]} (JSON body)
+   POST action=mark_seen             -> {"kind":"new"|"quotation"|"edited","ids":[..]} (JSON body)
 
    3 QUOTATION
      three_quotation = 1  -> the enquiry needs 3 quotations.
      Quotation 1 is stored in the original quotation_* columns (so the
      notifications keep working); quotations 2 and 3 are stored in
      extra_quotations as JSON: {"2": {path,name,uploaded_by,uploaded_at}, "3": {...}}
+
+   FROM TENDER DETAILS
+     A tender (tender_details) can be added to KSEB Enquiry from the
+     Tender Details page, by hand or automatically when the tender is
+     marked "3 Quotation".
+       tender_id    -> tender_details.id it came from (one enquiry per tender:
+                       adding the same tender again returns duplicate = true)
+       quotation_no -> the Everest quotation number (tender's everest_quotation_no),
+                       shown with the enquiry details so the quotation team
+                       knows which quotation the PDFs are for. Can also be typed for
+                       enquiries added on the KSEB Enquiry page.
+
+   EDITED / REPLACED
+     Editing an enquiry that already has a quotation attached sets
+       edited_after_quote = 1, edit_seen = 0, edited_at, edited_by
+     -> the special user gets an "Edited" notification.
+     The next quotation upload on that enquiry is a replacement for the
+     edited enquiry: it sets quotation_replaced = 1 (and clears
+     edited_after_quote) -> the person who added the enquiry gets a
+     "Quotation replaced" notification.
+
+   EDIT COUNT
+     edit_count = how many times the enquiry was saved with the Edit button
+     (every edit, before or after a quotation). edited_at / edited_by hold
+     the latest edit. The page shows it as "✎ 3×" and can filter 3+ edits.
+
+   PO (purchase order) -> linked to the KSEB PO Details page
+     When the quotation is converted into a purchase order, save_po writes
+     ONE row in po_details (the table behind the PO Details page):
+       area_name, area_executive (= added_by), account_status
+       (Single Quotation / Three Quotations), quotation_number,
+       quotation_date, quotation_image (copy of quotation 1 PDF),
+       po_number, po_date, po_image (the PO file).
+     The two rows point at each other:
+       kseb_enquiries.po_details_id  -> po_details.id
+       po_details.kseb_enquiry_id    -> kseb_enquiries.id
+     The PO number / date / file shown on the enquiry are READ from
+     po_details (LEFT JOIN), so editing the PO on the PO Details page
+     shows here too, and deleting it there removes it here.
+     Deleting an enquiry keeps its PO on the PO Details page.
+
+   LOST (quotation did not become an order)
+     is_lost = 1, lost_reason (chosen from a list on the page),
+     lost_note (free text), lost_by, lost_at.
+     Saving a PO clears the Lost mark.
 
    The table is created / upgraded automatically on first use.
 ===================================================== */
@@ -34,13 +94,16 @@
    enquiry_report.php?download=1). */
 if (($_GET['action'] ?? '') === 'download') {
     try {
-        $dl = new PDO("mysql:host=localhost;dbname=tally_db;charset=utf8mb4", "root", "", [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]);
+        // Shared connection settings (db_connect.php), no password in this file
+        require_once __DIR__ . '/db_connect.php';
+        $dl = db_connect("tally_db");
+        if (!($dl instanceof mysqli) || $dl->connect_error) throw new Exception('No database connection');
+        $dl->set_charset('utf8mb4');
+        $id = (int)($_GET['id'] ?? 0);
         $st = $dl->prepare("SELECT * FROM kseb_enquiries WHERE id = ?");
-        $st->execute([(int)($_GET['id'] ?? 0)]);
-        $row = $st->fetch();
+        $st->bind_param("i", $id);
+        $st->execute();
+        $row = $st->get_result()->fetch_assoc();
     } catch (Throwable $e) {
         http_response_code(500);
         exit('Database error');
@@ -92,6 +155,7 @@ if (($_GET['action'] ?? '') === 'download') {
 }
 
 require_once __DIR__ . '/api_auth.php';   // gives $pdo and checks the API key
+require_once __DIR__ . '/po_invoice_lookup.php';   // PO number -> invoice in salesdata
 
 header("Content-Type: application/json; charset=UTF-8");
 
@@ -123,7 +187,24 @@ try {
             quotation_uploaded_at DATETIME NULL,
             extra_quotations TEXT NULL,
             admin_seen TINYINT(1) NOT NULL DEFAULT 0,
-            quotation_seen TINYINT(1) NOT NULL DEFAULT 0
+            quotation_seen TINYINT(1) NOT NULL DEFAULT 0,
+            edited_after_quote TINYINT(1) NOT NULL DEFAULT 0,
+            edit_seen TINYINT(1) NOT NULL DEFAULT 1,
+            edited_at DATETIME NULL,
+            edited_by VARCHAR(255) NULL,
+            quotation_replaced TINYINT(1) NOT NULL DEFAULT 0,
+            edit_count INT NOT NULL DEFAULT 0,
+            po_details_id INT NULL,
+            po_added_by VARCHAR(255) NULL,
+            po_added_at DATETIME NULL,
+            is_lost TINYINT(1) NOT NULL DEFAULT 0,
+            lost_reason VARCHAR(255) NULL,
+            lost_note TEXT NULL,
+            lost_by VARCHAR(255) NULL,
+            lost_at DATETIME NULL,
+            tender_id INT NULL,
+            quotation_no VARCHAR(150) NULL,
+            KEY idx_tender_id (tender_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
     // Added later: enquiry attachments (PDF / images). Add the column to older tables.
@@ -151,9 +232,85 @@ try {
     if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE 'extra_quotations'")->fetch()) {
         $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN extra_quotations TEXT NULL AFTER quotation_uploaded_at");
     }
+    // Added later: "Edited" (after quotation) / "Replaced" notifications.
+    //   edited_after_quote = 1 -> enquiry was edited after a quotation was attached
+    //   edit_seen          = 0 -> special user has not seen that edit yet
+    //   quotation_replaced = 1 -> quotation uploaded again after that edit
+    // Old rows get the "nothing to notify" values.
+    $editCols = [
+        'edited_after_quote' => "TINYINT(1) NOT NULL DEFAULT 0",
+        'edit_seen'          => "TINYINT(1) NOT NULL DEFAULT 1",
+        'edited_at'          => "DATETIME NULL",
+        'edited_by'          => "VARCHAR(255) NULL",
+        'quotation_replaced' => "TINYINT(1) NOT NULL DEFAULT 0",
+    ];
+    foreach ($editCols as $col => $def) {
+        if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE '$col'")->fetch()) {
+            $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN $col $def");
+        }
+    }
+    // Added later: how many times each enquiry was edited.
+    // Edits were not counted before, so old rows that are known to have been
+    // edited (marked Edited / Replaced) start at 1, the rest at 0.
+    if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE 'edit_count'")->fetch()) {
+        $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN edit_count INT NOT NULL DEFAULT 0");
+        $pdo->exec("UPDATE kseb_enquiries SET edit_count = 1 WHERE edited_after_quote = 1 OR quotation_replaced = 1");
+    }
+    // Added later: link to the PO Details page when the quotation becomes a PO
+    $poCols = [
+        'po_details_id' => "INT NULL",
+        'po_added_by'   => "VARCHAR(255) NULL",
+        'po_added_at' => "DATETIME NULL",
+    ];
+    foreach ($poCols as $col => $def) {
+        if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE '$col'")->fetch()) {
+            $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN $col $def");
+        }
+    }
+    // Added later: quotation LOST (no order) + the reason
+    $lostCols = [
+        'is_lost'     => "TINYINT(1) NOT NULL DEFAULT 0",
+        'lost_reason' => "VARCHAR(255) NULL",
+        'lost_note'   => "TEXT NULL",
+        'lost_by'     => "VARCHAR(255) NULL",
+        'lost_at'     => "DATETIME NULL",
+    ];
+    foreach ($lostCols as $col => $def) {
+        if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE '$col'")->fetch()) {
+            $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN $col $def");
+        }
+    }
+    // Added later: enquiry added from Tender Details + Everest quotation number
+    $tenderCols = [
+        'tender_id'    => "INT NULL",
+        'quotation_no' => "VARCHAR(150) NULL",
+    ];
+    foreach ($tenderCols as $col => $def) {
+        if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE '$col'")->fetch()) {
+            $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN $col $def");
+            if ($col === 'tender_id') $pdo->exec("ALTER TABLE kseb_enquiries ADD INDEX idx_tender_id (tender_id)");
+        }
+    }
 } catch (PDOException $e) {
     respond(["success" => false, "message" => "Could not prepare table"], 500);
 }
+
+// po_details (PO Details page): add the link back to the enquiry.
+// Kept separate so the enquiry page still works if po_details is missing.
+$poTableReady = false;
+try {
+    if ($pdo->query("SHOW TABLES LIKE 'po_details'")->fetch()) {
+        if (!$pdo->query("SHOW COLUMNS FROM po_details LIKE 'kseb_enquiry_id'")->fetch()) {
+            $pdo->exec("ALTER TABLE po_details ADD COLUMN kseb_enquiry_id INT NULL");
+        }
+        $poTableReady = true;
+    }
+} catch (PDOException $e) {
+    $poTableReady = false;
+}
+
+/* Folder the PO Details page keeps its files in (get_po.php serves /serverphp/uploads/po/NAME) */
+define('PO_DIR', __DIR__ . '/uploads/po/');
 
 /* Save uploaded enquiry attachments (PDF / images). Returns [{path, name, type}] */
 function saveEnquiryFiles($field)
@@ -245,6 +402,29 @@ function flag($v)
     return in_array(strtolower(trim((string)$v)), ['1', 'true', 'on', 'yes'], true) ? 1 : 0;
 }
 
+/* True when the row has at least one quotation PDF attached (any slot) */
+function hasAnyQuotation($row)
+{
+    if (!empty($row['quotation_pdf'])) return true;
+    $extra = json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [];
+    foreach ($extra as $q) {
+        if (!empty($q['path'])) return true;
+    }
+    return false;
+}
+
+/* Quotation number = the "EV-…" part of a text / quotation file name:
+   "SUSPENSION CLAMP, DEAD END CLAMP EV-1563.pdf" -> "EV-1563",
+   "200 FUSE UNIT EV 1583.pdf" -> "EV-1583", "X_EV.1600" -> "EV-1600".
+   Returns "" when there is no EV number. */
+function evNumberFrom($text)
+{
+    if (!preg_match('~(?<![A-Za-z0-9])EV[\s._\-/\x{2010}-\x{2015}]*(\d+(?:\s*[-/]\s*\d+)*)~iu', (string)$text, $m)) {
+        return '';
+    }
+    return 'EV-' . preg_replace('/\s+/', '', $m[1]);
+}
+
 /* Row as the page expects it: lists decoded, quotation_name = original name,
    quotations = [slot1, slot2, slot3] each {path, name, uploaded_by, uploaded_at} or null */
 function formatRow($r)
@@ -257,6 +437,26 @@ function formatRow($r)
     $r['admin_seen'] = (int)$r['admin_seen'];
     $r['quotation_seen'] = (int)$r['quotation_seen'];
     $r['three_quotation'] = (int)($r['three_quotation'] ?? 0);
+    $r['edited_after_quote'] = (int)($r['edited_after_quote'] ?? 0);
+    $r['edit_seen'] = (int)($r['edit_seen'] ?? 1);
+    $r['quotation_replaced'] = (int)($r['quotation_replaced'] ?? 0);
+    $r['edit_count'] = (int)($r['edit_count'] ?? 0);
+    // From Tender Details + Everest quotation number
+    $r['tender_id'] = !empty($r['tender_id']) ? (int)$r['tender_id'] : null;
+    $r['quotation_no'] = (string)($r['quotation_no'] ?? '');
+    // PO fields come from the linked po_details row (see LIST)
+    $r['po_details_id'] = $r['po_details_id'] ? (int)$r['po_details_id'] : null;
+    $r['po_number'] = $r['po_number'] ?? null;
+    $r['po_date'] = $r['po_date'] ?? null;
+    $r['po_file'] = !empty($r['po_image']) ? 'uploads/po/' . $r['po_image'] : null;
+    $r['po_invoice_number'] = $r['po_invoice_number'] ?? null;
+    unset($r['po_image']);
+    // Lost (no order)
+    $r['is_lost'] = (int)($r['is_lost'] ?? 0);
+    $r['lost_reason'] = $r['lost_reason'] ?? null;
+    $r['lost_note'] = $r['lost_note'] ?? null;
+    $r['lost_by'] = $r['lost_by'] ?? null;
+    $r['lost_at'] = $r['lost_at'] ?? null;
 
     $extra = json_decode($r['extra_quotations'] ?? '' ?: '{}', true) ?: [];
     $r['quotations'] = [
@@ -279,20 +479,68 @@ $action = $_GET['action'] ?? $_POST['action'] ?? $json['action'] ?? 'list';
 
 /* ---------------- LIST ---------------- */
 if ($method === 'GET' && $action === 'list') {
-    $rows = $pdo->query("SELECT * FROM kseb_enquiries ORDER BY created_at DESC, id DESC")->fetchAll();
+    // Linked POs saved earlier with the full quotation file name as the
+    // quotation number ("200 FUSE UNIT EV 1583") -> just "EV-1583"
+    if ($poTableReady) {
+        try {
+            $fix = $pdo->prepare("UPDATE po_details SET quotation_number = ? WHERE id = ?");
+            $old = $pdo->query("SELECT id, quotation_number FROM po_details
+                                WHERE kseb_enquiry_id IS NOT NULL AND quotation_number LIKE '%EV%'");
+            foreach ($old->fetchAll() as $p) {
+                $ev = evNumberFrom($p['quotation_number']);
+                if ($ev !== '' && $ev !== $p['quotation_number']) $fix->execute([$ev, $p['id']]);
+            }
+        } catch (PDOException $e) {
+            // never stop the list because of this clean-up
+        }
+    }
+
+    // PO number / date / file are read live from the PO Details page's table
+    $sql = $poTableReady
+        ? "SELECT e.*, p.po_number, p.po_date, p.po_image, p.invoice_number AS po_invoice_number
+           FROM kseb_enquiries e
+           LEFT JOIN po_details p ON p.id = e.po_details_id
+           ORDER BY e.created_at DESC, e.id DESC"
+        : "SELECT * FROM kseb_enquiries ORDER BY created_at DESC, id DESC";
+    $rows = $pdo->query($sql)->fetchAll();
+
+    // Billed? Invoice from Tally's salesdata (PO number in EveInvVchOrderNos),
+    // same as the PO Details page. Falls back to the invoice typed on PO Details.
+    if (array_filter(array_column($rows, 'po_number'))) {
+        try {
+            $invoiceMap = loadPoInvoiceMap();   // salesdata is in the salescollection database
+            foreach ($rows as &$row) {
+                $inv = poInvoiceSummary($invoiceMap, $row['po_number'] ?? '');
+                if ($inv) {
+                    $row['po_invoice_number'] = $inv['invoice_number'];
+                    $row['po_invoice_date']   = $inv['invoice_date'];
+                    $row['po_invoice_amount'] = $inv['invoice_amount'];
+                }
+            }
+            unset($row);
+        } catch (Throwable $e) {
+            // salesdata not readable -> keep the typed invoice number
+        }
+    }
+
     respond(["success" => true, "data" => array_map('formatRow', $rows)]);
 }
 
 /* ---------------- NOTIFICATIONS ---------------- */
 if ($method === 'GET' && $action === 'notifications') {
     $uid = trim((string)($_GET['uid'] ?? ''));
-    $out = ["success" => true, "new_enquiries" => [], "quotations_ready" => []];
+    $out = ["success" => true, "new_enquiries" => [], "edited_enquiries" => [], "quotations_ready" => []];
 
     if (!empty($_GET['special'])) {
         $rows = $pdo->query("SELECT * FROM kseb_enquiries WHERE admin_seen = 0 ORDER BY created_at DESC")->fetchAll();
         $out['new_enquiries'] = array_map('formatRow', $rows);
+
+        // Edited after the quotation was attached, not yet seen
+        $rows = $pdo->query("SELECT * FROM kseb_enquiries WHERE edit_seen = 0 ORDER BY edited_at DESC")->fetchAll();
+        $out['edited_enquiries'] = array_map('formatRow', $rows);
     }
     if ($uid !== '') {
+        // quotation_replaced = 1 in a row -> show it as "Quotation replaced"
         $st = $pdo->prepare("
             SELECT * FROM kseb_enquiries
             WHERE added_by_uid = ?
@@ -312,8 +560,9 @@ if ($method !== 'POST') {
 
 /* ---------------- MARK NOTIFICATION SEEN ---------------- */
 if ($action === 'mark_seen') {
-    $ids = array_values(array_filter(array_map('intval', (array)($json['ids'] ?? []))));
-    $col = ($json['kind'] ?? '') === 'quotation' ? 'quotation_seen' : 'admin_seen';
+    $ids  = array_values(array_filter(array_map('intval', (array)($json['ids'] ?? []))));
+    $kind = $json['kind'] ?? '';
+    $col  = $kind === 'quotation' ? 'quotation_seen' : ($kind === 'edited' ? 'edit_seen' : 'admin_seen');
     if ($ids) {
         $in = implode(',', array_fill(0, count($ids), '?'));
         $pdo->prepare("UPDATE kseb_enquiries SET $col = 1 WHERE id IN ($in)")->execute($ids);
@@ -331,6 +580,8 @@ if ($action === 'add') {
     $emails   = cleanList(listOf($in['emails'] ?? []));
     $phones   = cleanList(listOf($in['phones'] ?? []));
     $hasUpload = uploadCount('enquiry_files') > 0;
+    $tenderId    = (int)($in['tender_id'] ?? 0);
+    $quotationNo = mb_substr(trim((string)($in['quotation_no'] ?? '')), 0, 150);
 
     if ($areaName === '') respond(["success" => false, "message" => "Area is required"], 400);
     if ($details === '' && !$hasUpload) {
@@ -343,14 +594,28 @@ if ($action === 'add') {
         }
     }
 
+    // One enquiry per tender
+    if ($tenderId > 0) {
+        $dup = $pdo->prepare("SELECT id FROM kseb_enquiries WHERE tender_id = ? LIMIT 1");
+        $dup->execute([$tenderId]);
+        if ($existingId = $dup->fetchColumn()) {
+            respond([
+                "success" => false,
+                "duplicate" => true,
+                "existing_id" => (int)$existingId,
+                "message" => "This tender is already in KSEB Enquiry",
+            ]);
+        }
+    }
+
     $files = saveEnquiryFiles('enquiry_files');
 
     // admin_seen = 0 -> the special user gets the "new enquiry" notification
     $stmt = $pdo->prepare("
         INSERT INTO kseb_enquiries
             (area_id, area_name, area_type, emails, phones, enquiry_details, enquiry_files,
-             added_by, added_by_uid, three_quotation, admin_seen, quotation_seen)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+             added_by, added_by_uid, three_quotation, tender_id, quotation_no, admin_seen, quotation_seen)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
     ");
     $stmt->execute([
         isset($in['area_id']) && $in['area_id'] !== '' ? (int)$in['area_id'] : null,
@@ -363,6 +628,8 @@ if ($action === 'add') {
         trim($in['added_by'] ?? ''),
         trim($in['added_by_uid'] ?? ''),
         flag($in['three_quotation'] ?? 0),
+        $tenderId > 0 ? $tenderId : null,
+        $quotationNo !== '' ? $quotationNo : null,
     ]);
 
     respond(["success" => true, "message" => "Enquiry added", "id" => (int)$pdo->lastInsertId()]);
@@ -384,6 +651,10 @@ if ($action === 'update') {
     $emails   = cleanList(listOf($in['emails'] ?? []));
     $phones   = cleanList(listOf($in['phones'] ?? []));
     $three    = flag($in['three_quotation'] ?? 0);
+    // Not sent (older page) -> keep the saved quotation number
+    $quotationNo = array_key_exists('quotation_no', $in)
+        ? mb_substr(trim((string)$in['quotation_no']), 0, 150)
+        : (string)($row['quotation_no'] ?? '');
 
     if ($areaName === '') respond(["success" => false, "message" => "Area is required"], 400);
     foreach ($emails as $e) {
@@ -410,6 +681,10 @@ if ($action === 'update') {
         respond(["success" => false, "message" => "Type the enquiry details or attach a file"], 400);
     }
 
+    // Edited after a quotation was attached -> "Edited" notification for the
+    // special user (checked before the 3 Quotation PDFs may be removed below)
+    $editedAfterQuote = hasAnyQuotation($row);
+
     $files = array_merge($kept, saveEnquiryFiles('enquiry_files'));
 
     // "3 Quotation" unticked -> quotation 2 / 3 PDFs are removed
@@ -419,10 +694,15 @@ if ($action === 'update') {
         $extra = [];
     }
 
+    $editedBy = mb_substr(trim($in['edited_by'] ?? ''), 0, 255);
+
+    // Every save counts as one edit; edited_at / edited_by = the latest edit
     $stmt = $pdo->prepare("
         UPDATE kseb_enquiries
         SET area_id = ?, area_name = ?, area_type = ?, emails = ?, phones = ?,
-            enquiry_details = ?, enquiry_files = ?, three_quotation = ?, extra_quotations = ?
+            enquiry_details = ?, enquiry_files = ?, three_quotation = ?, extra_quotations = ?,
+            quotation_no = ?,
+            edit_count = edit_count + 1, edited_at = NOW(), edited_by = ?
         WHERE id = ?
     ");
     $stmt->execute([
@@ -435,12 +715,28 @@ if ($action === 'update') {
         json_encode($files),
         $three,
         $extra ? json_encode($extra) : null,
+        $quotationNo !== '' ? $quotationNo : null,
+        $editedBy,
         $id,
     ]);
 
+    if ($editedAfterQuote) {
+        // A new edit starts a new round: any earlier "Replaced" mark is cleared
+        $pdo->prepare("
+            UPDATE kseb_enquiries
+            SET edited_after_quote = 1, edit_seen = 0, quotation_replaced = 0
+            WHERE id = ?
+        ")->execute([$id]);
+    }
+
     foreach ($removed as $p) removeUpload($p);
 
-    respond(["success" => true, "message" => "Enquiry updated"]);
+    respond([
+        "success" => true,
+        "message" => "Enquiry updated",
+        "edited_after_quote" => $editedAfterQuote,
+        "edit_count" => (int)$row['edit_count'] + 1,
+    ]);
 }
 
 /* ---------------- UPLOAD QUOTATION PDF ---------------- */
@@ -450,7 +746,7 @@ if ($action === 'upload_quotation') {
     if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
     if ($slot < 1 || $slot > 3) respond(["success" => false, "message" => "Invalid quotation number"], 400);
 
-    $existing = $pdo->prepare("SELECT quotation_pdf, three_quotation, extra_quotations FROM kseb_enquiries WHERE id = ?");
+    $existing = $pdo->prepare("SELECT quotation_pdf, three_quotation, extra_quotations, edited_after_quote FROM kseb_enquiries WHERE id = ?");
     $existing->execute([$id]);
     $row = $existing->fetch();
     if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
@@ -519,7 +815,218 @@ if ($action === 'upload_quotation') {
         $stmt->execute([json_encode($extra, JSON_FORCE_OBJECT), $id]);
     }
 
-    respond(["success" => true, "message" => "Quotation $slot attached", "quotation_name" => $originalName]);
+    // Uploaded after the enquiry was edited -> it is the replacement quotation:
+    // the person who added the enquiry gets "Quotation replaced"
+    $replaced = (int)($row['edited_after_quote'] ?? 0) === 1;
+    if ($replaced) {
+        $pdo->prepare("UPDATE kseb_enquiries SET quotation_replaced = 1, edited_after_quote = 0 WHERE id = ?")
+            ->execute([$id]);
+    }
+
+    respond([
+        "success" => true,
+        "message" => "Quotation $slot " . ($replaced ? "replaced" : "attached"),
+        "quotation_name" => $originalName,
+        "replaced" => $replaced,
+    ]);
+}
+
+/* ---------------- SAVE PO (-> PO Details page) ----------------
+   Creates the po_details row the first time, updates it afterwards. */
+if ($action === 'save_po') {
+    if (!$poTableReady) respond(["success" => false, "message" => "PO Details table (po_details) not found"], 500);
+
+    $id = (int)($_POST['id'] ?? 0);
+    if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
+
+    $sel = $pdo->prepare("SELECT * FROM kseb_enquiries WHERE id = ?");
+    $sel->execute([$id]);
+    $row = $sel->fetch();
+    if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
+    if (!hasAnyQuotation($row)) {
+        respond(["success" => false, "message" => "Attach the quotation before adding the PO"], 400);
+    }
+
+    $poNumber = mb_substr(trim((string)($_POST['po_number'] ?? '')), 0, 100);
+    if ($poNumber === '') respond(["success" => false, "message" => "PO number is required"], 400);
+
+    $poDate = trim((string)($_POST['po_date'] ?? ''));
+    if ($poDate !== '') {
+        $d = DateTime::createFromFormat('Y-m-d', $poDate);
+        if (!$d || $d->format('Y-m-d') !== $poDate) respond(["success" => false, "message" => "Invalid PO date"], 400);
+    }
+    $quotationNumber = mb_substr(trim((string)($_POST['quotation_number'] ?? '')), 0, 100);
+    $addedBy = mb_substr(trim((string)($_POST['po_added_by'] ?? '')), 0, 255);
+
+    // Linked po_details row (may have been deleted on the PO Details page)
+    $po = null;
+    if (!empty($row['po_details_id'])) {
+        $st = $pdo->prepare("SELECT * FROM po_details WHERE id = ?");
+        $st->execute([(int)$row['po_details_id']]);
+        $po = $st->fetch() ?: null;
+    }
+
+    if (!is_dir(PO_DIR)) mkdir(PO_DIR, 0755, true);
+
+    // New PO file (PDF or image)
+    $poImage = $po['po_image'] ?? '';
+    if (isset($_FILES['po_file']) && $_FILES['po_file']['error'] !== UPLOAD_ERR_NO_FILE) {
+        if ($_FILES['po_file']['error'] !== UPLOAD_ERR_OK) respond(["success" => false, "message" => "PO file upload failed"], 400);
+        if ($_FILES['po_file']['size'] > 15 * 1024 * 1024) respond(["success" => false, "message" => "PO file must be smaller than 15 MB"], 400);
+        $allowed = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($_FILES['po_file']['tmp_name']);
+        if (!isset($allowed[$mime])) respond(["success" => false, "message" => "PO file must be a PDF or image"], 400);
+        $newName = time() . "_" . bin2hex(random_bytes(4)) . "." . $allowed[$mime];
+        if (!move_uploaded_file($_FILES['po_file']['tmp_name'], PO_DIR . $newName)) {
+            respond(["success" => false, "message" => "Could not save the PO file"], 500);
+        }
+        if ($poImage !== '' && basename($poImage) === $poImage && is_file(PO_DIR . $poImage)) @unlink(PO_DIR . $poImage);
+        $poImage = $newName;
+    }
+    if ($poImage === '' && !$po) {
+        respond(["success" => false, "message" => "Attach the PO PDF / image"], 400);
+    }
+
+    // Quotation 1 PDF copied into the PO folder (the PO Details page owns / deletes its own files)
+    $quotationImage = $po['quotation_image'] ?? '';
+    if ($quotationImage === '' && !empty($row['quotation_pdf'])) {
+        $src = __DIR__ . '/' . $row['quotation_pdf'];
+        if (strpos($row['quotation_pdf'], '..') === false && is_file($src)) {
+            $copy = time() . "_" . bin2hex(random_bytes(4)) . "_quotation.pdf";
+            if (@copy($src, PO_DIR . $copy)) $quotationImage = $copy;
+        }
+    }
+
+    // Only the "EV-…" number is kept, also when the page sends a full file name.
+    // Nothing sent / no EV in it: the EV number in a quotation PDF's name.
+    $quotationNumber = evNumberFrom($quotationNumber) ?: $quotationNumber;
+    if ($quotationNumber === '' || evNumberFrom($quotationNumber) === '') {
+        $names = [(string)($row['quotation_original_name'] ?? '')];
+        foreach (json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [] as $q) {
+            $names[] = (string)($q['name'] ?? '');
+        }
+        foreach ($names as $n) {
+            if (($ev = evNumberFrom($n)) !== '') {
+                $quotationNumber = $ev;
+                break;
+            }
+        }
+    }
+    if ($quotationNumber === '' && $po) $quotationNumber = (string)$po['quotation_number'];
+
+    $values = [
+        'area_name'        => trim($row['area_name'] . ($row['area_type'] ? " ({$row['area_type']})" : '')),
+        'area_executive'   => (string)$row['added_by'],
+        'account_status'   => (int)$row['three_quotation'] ? 'Three Quotations' : 'Single Quotation',
+        'quotation_number' => (string)$quotationNumber,
+        'quotation_date'   => $row['quotation_uploaded_at'] ? substr($row['quotation_uploaded_at'], 0, 10) : null,
+        'quotation_image'  => $quotationImage,
+        'po_number'        => $poNumber,
+        'po_date'          => $poDate !== '' ? $poDate : null,
+        'po_image'         => $poImage,
+        'kseb_enquiry_id'  => $id,
+    ];
+
+    if ($po) {
+        $set = implode(', ', array_map(fn($c) => "$c = ?", array_keys($values)));
+        $pdo->prepare("UPDATE po_details SET $set WHERE id = ?")
+            ->execute([...array_values($values), (int)$po['id']]);
+        $poId = (int)$po['id'];
+    } else {
+        $cols = implode(', ', array_keys($values));
+        $marks = implode(', ', array_fill(0, count($values), '?'));
+        $pdo->prepare("INSERT INTO po_details ($cols) VALUES ($marks)")->execute(array_values($values));
+        $poId = (int)$pdo->lastInsertId();
+    }
+
+    // A PO arrived -> the enquiry is no longer "Lost"
+    $pdo->prepare("
+        UPDATE kseb_enquiries
+        SET po_details_id = ?, po_added_by = ?, po_added_at = NOW(),
+            is_lost = 0, lost_reason = NULL, lost_note = NULL, lost_by = NULL, lost_at = NULL
+        WHERE id = ?
+    ")->execute([$poId, $addedBy, $id]);
+
+    respond(["success" => true, "message" => $po ? "PO updated" : "PO added to PO Details", "po_details_id" => $poId]);
+}
+
+/* ---------------- REMOVE PO ---------------- */
+if ($action === 'remove_po') {
+    $id = (int)($json['id'] ?? 0);
+    if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
+
+    $sel = $pdo->prepare("SELECT po_details_id FROM kseb_enquiries WHERE id = ?");
+    $sel->execute([$id]);
+    $poId = (int)($sel->fetchColumn() ?: 0);
+
+    if ($poId && $poTableReady) {
+        $st = $pdo->prepare("SELECT * FROM po_details WHERE id = ?");
+        $st->execute([$poId]);
+        if ($po = $st->fetch()) {
+            if (trim((string)$po['invoice_number']) !== '') {
+                respond(["success" => false, "message" => "An invoice is already entered for this PO — remove it from the PO Details page"], 400);
+            }
+            $pdo->prepare("DELETE FROM po_details WHERE id = ?")->execute([$poId]);
+            foreach (['quotation_image', 'po_image', 'invoice_image'] as $c) {
+                $f = (string)$po[$c];
+                if ($f !== '' && basename($f) === $f && is_file(PO_DIR . $f)) @unlink(PO_DIR . $f);
+            }
+        }
+    }
+    $pdo->prepare("UPDATE kseb_enquiries SET po_details_id = NULL, po_added_by = NULL, po_added_at = NULL WHERE id = ?")
+        ->execute([$id]);
+    respond(["success" => true, "message" => "PO removed"]);
+}
+
+/* ---------------- MARK AS LOST ----------------
+   The quotation did not become an order. Needs a reason. */
+if ($action === 'mark_lost') {
+    $id     = (int)($json['id'] ?? $_POST['id'] ?? 0);
+    $reason = mb_substr(trim((string)($json['lost_reason'] ?? $_POST['lost_reason'] ?? '')), 0, 255);
+    $note   = mb_substr(trim((string)($json['lost_note'] ?? $_POST['lost_note'] ?? '')), 0, 1000);
+    $by     = mb_substr(trim((string)($json['lost_by'] ?? $_POST['lost_by'] ?? '')), 0, 255);
+
+    if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
+    if ($reason === '') respond(["success" => false, "message" => "Lost reason is required"], 400);
+
+    $sel = $pdo->prepare("SELECT * FROM kseb_enquiries WHERE id = ?");
+    $sel->execute([$id]);
+    $row = $sel->fetch();
+    if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
+    if (!hasAnyQuotation($row)) {
+        respond(["success" => false, "message" => "Attach the quotation before marking it lost"], 400);
+    }
+
+    // Has a PO (the linked po_details row still exists) -> cannot be lost
+    if (!empty($row['po_details_id']) && $poTableReady) {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM po_details WHERE id = ?");
+        $st->execute([(int)$row['po_details_id']]);
+        if ((int)$st->fetchColumn() > 0) {
+            respond(["success" => false, "message" => "This enquiry already has a PO — remove the PO first"], 400);
+        }
+    }
+
+    $pdo->prepare("
+        UPDATE kseb_enquiries
+        SET is_lost = 1, lost_reason = ?, lost_note = ?, lost_by = ?, lost_at = NOW()
+        WHERE id = ?
+    ")->execute([$reason, $note, $by, $id]);
+
+    respond(["success" => true, "message" => "Marked as lost"]);
+}
+
+/* ---------------- UNDO LOST ---------------- */
+if ($action === 'clear_lost') {
+    $id = (int)($json['id'] ?? $_POST['id'] ?? 0);
+    if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
+
+    $pdo->prepare("
+        UPDATE kseb_enquiries
+        SET is_lost = 0, lost_reason = NULL, lost_note = NULL, lost_by = NULL, lost_at = NULL
+        WHERE id = ?
+    ")->execute([$id]);
+
+    respond(["success" => true, "message" => "Lost mark removed"]);
 }
 
 /* ---------------- DELETE ---------------- */
@@ -532,6 +1039,11 @@ if ($action === 'delete') {
     $row = $sel->fetch();
 
     $pdo->prepare("DELETE FROM kseb_enquiries WHERE id = ?")->execute([$id]);
+
+    // Its PO stays on the PO Details page, only the link is cleared
+    if ($poTableReady) {
+        $pdo->prepare("UPDATE po_details SET kseb_enquiry_id = NULL WHERE kseb_enquiry_id = ?")->execute([$id]);
+    }
 
     if ($row) {
         $paths = array_column(json_decode($row['enquiry_files'] ?: '[]', true) ?: [], 'path');

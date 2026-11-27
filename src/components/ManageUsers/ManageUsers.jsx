@@ -15,6 +15,36 @@ import { resizeImage, MAX_UPLOAD_BYTES } from "../MyProfile/profilePhoto";
 import PhotoViewer from "../MyProfile/PhotoViewer.jsx";
 import PasswordLinkModal from "./PasswordLinkModal.jsx";
 
+// KSEB designations: shown as "KSEB Sales Coordinator" but saved as
+// "SalesCoordinator" / "SalesExecutive" (KSEB pages check these exact values).
+const KSEB_DESIGNATIONS = [
+    { value: "SalesCoordinator", label: "KSEB Sales Coordinator" },
+    { value: "SalesExecutive", label: "KSEB Sales Executive" },
+];
+
+const squash = (t) => (t || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// Saved value -> text shown on screen
+const designationLabel = (value, role) => {
+    if (role === "KsebUser") {
+        const k = KSEB_DESIGNATIONS.find((d) => d.value === value);
+        if (k) return k.label;
+    }
+    return value || "";
+};
+
+// Text picked/typed -> value saved in Firestore
+const normalizeDesignation = (text, role) => {
+    const trimmed = (text || "").trim().replace(/\s+/g, " ");
+    if (!trimmed) return "";
+    if (role === "KsebUser") {
+        const key = squash(trimmed).replace(/^kseb/, "");
+        const k = KSEB_DESIGNATIONS.find((d) => squash(d.value) === key);
+        if (k) return k.value;
+    }
+    return DESIGNATIONS.find((d) => squash(d) === squash(trimmed)) || trimmed;
+};
+
 
 const ManageUsers = () => {
 
@@ -103,7 +133,8 @@ const ManageUsers = () => {
             return (
                 fullName.includes(keyword) ||
                 (item.email || "").toLowerCase().includes(keyword) ||
-                (item.role || "").toLowerCase().includes(keyword)
+                (item.role || "").toLowerCase().includes(keyword) ||
+                designationLabel(item.designation, item.role).toLowerCase().includes(keyword)
             );
 
         });
@@ -115,7 +146,10 @@ const ManageUsers = () => {
 
     const handleEdit = (user) => {
 
-        setSelectedUser(user);
+        setSelectedUser({
+            ...user,
+            designation: designationLabel(user.designation, user.role),
+        });
 
         setShowEdit(true);
 
@@ -178,7 +212,7 @@ const ManageUsers = () => {
                 lastName: selectedUser.lastName,
                 email: selectedUser.email,
                 role: selectedUser.role,
-                designation: (selectedUser.designation || "").trim(),
+                designation: normalizeDesignation(selectedUser.designation, selectedUser.role),
                 phone: (selectedUser.phone || "").trim(),
                 photo: selectedUser.photo || "",
 
@@ -286,6 +320,8 @@ const ManageUsers = () => {
 
 
 
+                                    <th>Designation</th>
+
                                     <th>Role</th>
 
 
@@ -345,6 +381,8 @@ const ManageUsers = () => {
                                             <td>{user.email}</td>
 
 
+
+                                            <td>{designationLabel(user.designation, user.role) || "-"}</td>
 
                                             <td>
                                                 <span
@@ -508,26 +546,25 @@ const ManageUsers = () => {
 
                                     <label>Designation</label>
 
-                                    <select
+                                    {/* Pick from the list or type a new designation */}
+                                    <input
+                                        type="text"
                                         name="designation"
+                                        list="designation-options"
+                                        placeholder="Select or type designation"
+                                        autoComplete="off"
                                         value={selectedUser.designation || ""}
                                         onChange={handleChange}
-                                    >
+                                    />
 
-                                        <option value="">Select designation</option>
-
-                                        {selectedUser.designation &&
-                                            !DESIGNATIONS.includes(selectedUser.designation) && (
-                                                <option value={selectedUser.designation}>
-                                                    {selectedUser.designation}
-                                                </option>
-                                            )}
-
-                                        {DESIGNATIONS.map((d) => (
-                                            <option key={d} value={d}>{d}</option>
+                                    <datalist id="designation-options">
+                                        {(selectedUser.role === "KsebUser"
+                                            ? [...KSEB_DESIGNATIONS.map((d) => d.label), ...DESIGNATIONS]
+                                            : [...DESIGNATIONS, ...KSEB_DESIGNATIONS.map((d) => d.label)]
+                                        ).map((d) => (
+                                            <option key={d} value={d} />
                                         ))}
-
-                                    </select>
+                                    </datalist>
 
                                 </div>
 

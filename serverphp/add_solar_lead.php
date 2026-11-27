@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/solar_lead_source_column.php';
+require_once __DIR__ . '/solar_lead_access.php';
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Headers: Content-Type");
 header("Access-Control-Allow-Methods: POST");
@@ -16,6 +17,9 @@ $conn = new mysqli(
 $conn->set_charset("utf8mb4");
 
 ensure_solar_source_column($conn);
+ensure_solar_assign_columns($conn);
+
+$user = firebase_require_user();
 
 $data = json_decode(file_get_contents("php://input"), true);
 
@@ -60,9 +64,28 @@ $stmt->bind_param(
 
 if ($stmt->execute()) {
 
+    $newId = $conn->insert_id;
+    $assignedUid = null;
+    $assignedName = null;
+
+    // A lead added by a member is assigned to that member. Admin's new
+    // leads stay unassigned until Admin splits them.
+    if (!$user["is_admin"]) {
+        $assignedUid = $user["uid"];
+        $assignedName = $user["name"];
+
+        $assign = $conn->prepare(
+            "UPDATE solar_new_leads SET assigned_uid = ?, assigned_name = ? WHERE id = ?"
+        );
+        $assign->bind_param("ssi", $assignedUid, $assignedName, $newId);
+        $assign->execute();
+    }
+
     echo json_encode([
         "success" => true,
-        "id" => $conn->insert_id
+        "id" => $newId,
+        "assigned_uid" => $assignedUid,
+        "assigned_name" => $assignedName
     ]);
 
 } else {

@@ -1,53 +1,34 @@
 <?php
 /*
- * WhatsApp Cloud API webhook. Meta calls this URL; it is NOT called by the app.
+ * Meta WhatsApp webhook: delivery / read receipts and failures for the
+ * messages sent by whatsapp_api.php.
  *
- * Callback URL to enter in the App dashboard (WhatsApp > Configuration):
- *     https://<your domain>/serverphp/whatsapp_webhook.php
- * Verify token: the WA_WEBHOOK_VERIFY_TOKEN value in whatsapp_config.php.
- * Webhook field to subscribe: "messages".
+ * Callback URL (must be public HTTPS):
+ *     https://YOUR-DOMAIN/serverphp/whatsapp_webhook.php
+ * Verify token: the "webhook_verify_token" in whatsapp_config.php.
+ * Subscribe to the "messages" field.
  *
- * GET:  Meta's one-time verification (echoes hub.challenge).
- * Works for every business number of the account (all share this webhook).
- *
- * POST: - message statuses: sent / delivered / read / failed, with the time
- *         of each, saved on the message and on its whatsapp_send_log entry;
- *       - messages customers send to the business number, saved in
- *         whatsapp_messages and marked as the reply on the latest message
- *         sent to that number.
- *
- * No api_auth.php here: Meta cannot send our API key. Instead every POST
- * must carry Meta's X-Hub-Signature-256, signed with the app secret.
- *
- * Statuses also carry Meta's billing info (pricing.billable / category /
- * type), saved as billable, pricing_category and pricing_type.
- *
- * Note: "read" arrives only if the customer has read receipts (blue ticks)
- * turned on in WhatsApp.
+ * Meta calls this file directly, so it does not use api_auth.php; requests
+ * are checked with the X-Hub-Signature-256 header and the app secret.
  */
 
-require_once __DIR__ . '/whatsapp_cloud.php';
+require_once __DIR__ . '/whatsapp_api.php';
 
-error_reporting(E_ALL);
-ini_set('display_errors', 0);
+header("Content-Type: text/plain; charset=UTF-8");
 
 $config = wa_config();
 
+// 1) Verification when the webhook is saved in Meta.
 if ($_SERVER["REQUEST_METHOD"] === "GET") {
-    $mode = $_GET["hub_mode"] ?? "";
-    $token = $_GET["hub_verify_token"] ?? "";
-    $challenge = $_GET["hub_challenge"] ?? "";
-
+    $verifyToken = (string)($config["webhook_verify_token"] ?? "");
     if (
-        $mode === "subscribe" &&
-        $config["WA_WEBHOOK_VERIFY_TOKEN"] !== "" &&
-        hash_equals($config["WA_WEBHOOK_VERIFY_TOKEN"], (string)$token)
+        ($_GET["hub_mode"] ?? "") === "subscribe" &&
+        $verifyToken !== "" &&
+        hash_equals($verifyToken, (string)($_GET["hub_verify_token"] ?? ""))
     ) {
-        header("Content-Type: text/plain");
-        echo $challenge;
+        echo (string)($_GET["hub_challenge"] ?? "");
         exit;
     }
-
     http_response_code(403);
     echo "Verification failed";
     exit;
@@ -58,269 +39,212 @@ if ($_SERVER["REQUEST_METHOD"] !== "POST") {
     exit;
 }
 
-$raw = file_get_contents("php://input");
+// 2) Event notifications.
+$raw = (string)file_get_contents("php://input");
 
-if ($config["WA_APP_SECRET"] === "") {
-    error_log("whatsapp_webhook: WA_APP_SECRET is not set; ignoring webhook.");
-    http_response_code(500);
-    exit;
-}
-
-$signature = $_SERVER["HTTP_X_HUB_SIGNATURE_256"] ?? "";
-$expected = "sha256=" . hash_hmac("sha256", $raw, $config["WA_APP_SECRET"]);
-if (!hash_equals($expected, $signature)) {
-    http_response_code(401);
-    exit;
+$appSecret = (string)($config["app_secret"] ?? "");
+if ($appSecret !== "") {
+    $signature = (string)($_SERVER["HTTP_X_HUB_SIGNATURE_256"] ?? "");
+    $expected = "sha256=" . hash_hmac("sha256", $raw, $appSecret);
+    if (!hash_equals($expected, $signature)) {
+        http_response_code(401);
+        echo "Bad signature";
+        exit;
+    }
 }
 
 $payload = json_decode($raw, true);
-if (!is_array($payload)) {
-    http_response_code(400);
-    exit;
-}
+$db = wa_db();
 
-// Short text for an incoming message of any type.
-function wa_incoming_text(array $message): string
+// Meta sends Unix timestamps; store them as local DATETIME like the rest
+// of the CRM (MySQL NOW()).
+function wa_ts($value): string
 {
-    $type = $message["type"] ?? "";
-    switch ($type) {
-        case "text":
-            return (string)($message["text"]["body"] ?? "");
-        case "button":
-            return (string)($message["button"]["text"] ?? "");
-        case "interactive":
-            $interactive = $message["interactive"] ?? [];
-            return (string)(
-                $interactive["button_reply"]["title"] ??
-                $interactive["list_reply"]["title"] ?? "[interactive]"
-            );
-        case "reaction":
-            return "Reacted " . ($message["reaction"]["emoji"] ?? "");
-        case "image":
-        case "video":
-        case "document":
-        case "audio":
-        case "sticker":
-            $caption = trim((string)($message[$type]["caption"] ?? ($message[$type]["filename"] ?? "")));
-            return "[" . $type . "]" . ($caption !== "" ? " " . $caption : "");
-        case "location":
-            return "[location] " . ($message["location"]["name"] ?? "") . " " .
-                ($message["location"]["latitude"] ?? "") . "," . ($message["location"]["longitude"] ?? "");
-        default:
-            return "[" . ($type ?: "message") . "]";
+    $time = is_numeric($value) ? (int)$value : time();
+    $zone = (string)(wa_config()["timezone"] ?? "Asia/Kolkata");
+    try {
+        return (new DateTime("@" . $time))->setTimezone(new DateTimeZone($zone))->format("Y-m-d H:i:s");
+    } catch (Throwable $e) {
+        return date("Y-m-d H:i:s", $time);
     }
 }
 
-try {
-    $conn = wa_db();
-
-    foreach ($payload["entry"] ?? [] as $entry) {
-        foreach ($entry["changes"] ?? [] as $change) {
-            if (($change["field"] ?? "") !== "messages") {
-                continue;
-            }
-            $value = $change["value"] ?? [];
-            // The business number this webhook is about (one of our numbers).
-            $phoneNumberId = (string)($value["metadata"]["phone_number_id"] ?? "");
-            $businessNumber = (string)($value["metadata"]["display_phone_number"] ?? "");
-
-            // ---------- Delivery / read status of messages we sent ----------
-            foreach ($value["statuses"] ?? [] as $status) {
-                $wamid = (string)($status["id"] ?? "");
-                $state = strtolower((string)($status["status"] ?? ""));
-                $time = (int)($status["timestamp"] ?? time());
-                if ($wamid === "" || $state === "") {
-                    continue;
-                }
-
-                $error = "";
-                if (!empty($status["errors"][0])) {
-                    $error = wa_error_text($status["errors"][0]);
-                }
-
-                // Billing: kept from the latest status that carries it.
-                $pricing = $status["pricing"] ?? null;
-                $pricingSet = "";
-                $pricingTypes = "";
-                $pricingParams = [];
-                if (is_array($pricing)) {
-                    $pricingSet = ", billable = ?, pricing_category = ?, pricing_type = ?";
-                    $pricingTypes = "iss";
-                    $pricingParams = [
-                        !empty($pricing["billable"]) ? 1 : 0,
-                        mb_substr((string)($pricing["category"] ?? ""), 0, 40),
-                        mb_substr((string)($pricing["type"] ?? ($pricing["pricing_model"] ?? "")), 0, 40)
-                    ];
-                }
-
-                // Statuses can arrive out of order; never go back from "read"
-                // to "delivered". FIELD() gives the rank of each state.
-                $rank = "FIELD(%s, 'sent', 'delivered', 'read')";
-
-                $column = [
-                    "sent" => null,
-                    "delivered" => "delivered_at",
-                    "read" => "read_at",
-                    "failed" => "failed_at"
-                ][$state] ?? null;
-
-                // whatsapp_messages
-                $timeSet = "";
-                if ($state === "sent") {
-                    $timeSet = ", sent_at = COALESCE(sent_at, FROM_UNIXTIME(?))";
-                } elseif ($state === "delivered" || $state === "read") {
-                    $timeSet = ", $column = COALESCE($column, FROM_UNIXTIME(?))";
-                }
-                // A read message was also delivered.
-                if ($state === "read") {
-                    $timeSet .= ", delivered_at = COALESCE(delivered_at, FROM_UNIXTIME(?))";
-                }
-
-                $sql = "UPDATE whatsapp_messages SET
-                        status = IF(status = 'failed' OR " . sprintf($rank, "?") . " >= " . sprintf($rank, "status") . ", ?, status),
-                        error = IF(? = '', error, ?)
-                        $timeSet
-                        $pricingSet
-                    WHERE wamid = ?";
-                $stmt = $conn->prepare($sql);
-                $types = "ssss";
-                $params = [$state, $state, $error, $error];
-                if ($timeSet !== "") {
-                    $types .= "i";
-                    $params[] = $time;
-                }
-                if ($state === "read") {
-                    $types .= "i";
-                    $params[] = $time;
-                }
-                $types .= $pricingTypes . "s";
-                $params = array_merge($params, $pricingParams, [$wamid]);
-                $stmt->bind_param($types, ...$params);
-                $stmt->execute();
-                $stmt->close();
-
-                // whatsapp_send_log (what the Quotation Wise page shows)
-                $timeSet = $column ? ", $column = COALESCE($column, FROM_UNIXTIME(?))" : "";
-                if ($state === "read") {
-                    $timeSet .= ", delivered_at = COALESCE(delivered_at, FROM_UNIXTIME(?))";
-                }
-                $sql = "UPDATE whatsapp_send_log SET
-                        api_status = IF(api_status IS NULL OR api_status = 'failed' OR " .
-                            sprintf($rank, "?") . " >= " . sprintf($rank, "api_status") . ", ?, api_status),
-                        api_error = IF(? = '', api_error, ?)
-                        $timeSet
-                        $pricingSet
-                    WHERE wamid = ?";
-                $stmt = $conn->prepare($sql);
-                $types = "ssss";
-                $params = [$state, $state, $error, $error];
-                if ($column) {
-                    $types .= "i";
-                    $params[] = $time;
-                }
-                if ($state === "read") {
-                    $types .= "i";
-                    $params[] = $time;
-                }
-                $types .= $pricingTypes . "s";
-                $params = array_merge($params, $pricingParams, [$wamid]);
-                $stmt->bind_param($types, ...$params);
-                $stmt->execute();
-                $stmt->close();
-            }
-
-            // ---------- Messages customers sent to us ----------
-            $names = [];
-            foreach ($value["contacts"] ?? [] as $contact) {
-                $names[(string)($contact["wa_id"] ?? "")] = (string)($contact["profile"]["name"] ?? "");
-            }
-
-            foreach ($value["messages"] ?? [] as $message) {
-                $wamid = (string)($message["id"] ?? "");
-                $mobile = wa_normalize_mobile((string)($message["from"] ?? ""));
-                if ($wamid === "" || $mobile === "") {
-                    continue;
-                }
-
-                $time = (int)($message["timestamp"] ?? time());
-                $type = (string)($message["type"] ?? "");
-                $body = wa_incoming_text($message);
-                $contactName = $names[(string)($message["from"] ?? "")] ?? "";
-                $replyTo = (string)($message["context"]["id"] ?? "");
-                $rawJson = json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-                // INSERT IGNORE: Meta may deliver the same webhook more than once.
-                $stmt = $conn->prepare("
-                    INSERT IGNORE INTO whatsapp_messages
-                        (wamid, direction, mobile, contact_name, message_type, body,
-                         status, reply_to_wamid, raw_json, phone_number_id, business_number, created_at)
-                    VALUES (?, 'in', ?, ?, ?, ?, 'received', ?, ?, ?, ?, FROM_UNIXTIME(?))
-                ");
-                $stmt->bind_param(
-                    "sssssssssi",
-                    $wamid, $mobile, $contactName, $type, $body, $replyTo, $rawJson,
-                    $phoneNumberId, $businessNumber, $time
-                );
-                $stmt->execute();
-                $isNew = $stmt->affected_rows > 0;
-                $stmt->close();
-
-                if (!$isNew) {
-                    continue;
-                }
-
-                // Mark the reply on the message it answers (when the customer
-                // used "Reply"), otherwise on the latest API message sent to
-                // this customer from the same business number in the last 30 days.
-                $logId = null;
-                if ($replyTo !== "") {
-                    $stmt = $conn->prepare("SELECT id FROM whatsapp_send_log WHERE wamid = ? LIMIT 1");
-                    $stmt->bind_param("s", $replyTo);
-                    $stmt->execute();
-                    $logId = $stmt->get_result()->fetch_assoc()["id"] ?? null;
-                    $stmt->close();
-                }
-                if (!$logId) {
-                    $stmt = $conn->prepare("
-                        SELECT id FROM whatsapp_send_log
-                        WHERE mobile = ? AND wamid IS NOT NULL
-                          AND (phone_number_id = ? OR ? = '')
-                          AND created_at <= FROM_UNIXTIME(?)
-                          AND created_at >= FROM_UNIXTIME(?) - INTERVAL 30 DAY
-                        ORDER BY created_at DESC, id DESC
-                        LIMIT 1
-                    ");
-                    $stmt->bind_param("sssii", $mobile, $phoneNumberId, $phoneNumberId, $time, $time);
-                    $stmt->execute();
-                    $logId = $stmt->get_result()->fetch_assoc()["id"] ?? null;
-                    $stmt->close();
-                }
-
-                if ($logId) {
-                    // A reply means the message was seen, even with blue ticks off.
-                    $stmt = $conn->prepare("
-                        UPDATE whatsapp_send_log SET
-                            replied_at = COALESCE(replied_at, FROM_UNIXTIME(?)),
-                            reply_text = IF(reply_text IS NULL OR reply_text = '', ?, CONCAT(reply_text, '\n', ?)),
-                            reply_count = reply_count + 1,
-                            delivered_at = COALESCE(delivered_at, FROM_UNIXTIME(?)),
-                            api_status = IF(api_status = 'failed', api_status, 'replied')
-                        WHERE id = ?
-                    ");
-                    $stmt->bind_param("issii", $time, $body, $body, $time, $logId);
-                    $stmt->execute();
-                    $stmt->close();
-                }
+if (is_array($payload) && $db) {
+    try {
+        foreach ($payload["entry"] ?? [] as $entry) {
+            foreach ($entry["changes"] ?? [] as $change) {
+                $value = $change["value"] ?? [];
+                wa_handle_statuses($db, $value["statuses"] ?? []);
+                wa_handle_incoming($db, $value["messages"] ?? [], $value["contacts"] ?? []);
             }
         }
+    } catch (Throwable $e) {
+        error_log("WhatsApp webhook error: " . $e->getMessage());
     }
-
-    $conn->close();
-} catch (Throwable $e) {
-    // Log and still answer 200, so Meta does not keep retrying a payload
-    // that will fail again; the error is in the PHP error log.
-    error_log("whatsapp_webhook: " . $e->getMessage());
 }
 
+/*
+ * sent → delivered → read, or failed. Each step stores its time; a late
+ * "delivered" never overwrites "read".
+ */
+function wa_handle_statuses(mysqli $db, array $statuses): void
+{
+    $rank = ["sent" => 1, "delivered" => 2, "read" => 3, "failed" => 4];
+
+    foreach ($statuses as $status) {
+        $id = (string)($status["id"] ?? "");
+        $state = (string)($status["status"] ?? "");
+        if ($id === "" || !isset($rank[$state])) {
+            continue;
+        }
+        $time = wa_ts($status["timestamp"] ?? null);
+        $category = (string)($status["pricing"]["category"] ?? "");
+
+        $error = null;
+        if ($state === "failed") {
+            $first = $status["errors"][0] ?? [];
+            $error = trim(
+                (string)($first["title"] ?? "") . " " .
+                (string)($first["error_data"]["details"] ?? "") .
+                (isset($first["code"]) ? " (code " . $first["code"] . ")" : "")
+            );
+        }
+
+        $timeColumn = ["sent" => null, "delivered" => "delivered_at", "read" => "read_at", "failed" => "failed_at"][$state];
+        $sets = [
+            "status = IF(FIELD(status, 'sent', 'delivered', 'read', 'failed') < ?, ?, status)",
+            "error = COALESCE(?, error)",
+            "category = COALESCE(NULLIF(?, ''), category)"
+        ];
+        if ($timeColumn) {
+            $sets[] = "$timeColumn = COALESCE($timeColumn, ?)";
+        }
+        // A read message was also delivered.
+        if ($state === "read") {
+            $sets[] = "delivered_at = COALESCE(delivered_at, ?)";
+        }
+
+        $stmt = $db->prepare("UPDATE whatsapp_api_messages SET " . implode(", ", $sets) . " WHERE wa_message_id = ?");
+        if (!$stmt) {
+            continue;
+        }
+        $params = [$rank[$state], $state, $error, $category];
+        $types = "isss";
+        if ($timeColumn) {
+            $params[] = $time;
+            $types .= "s";
+        }
+        if ($state === "read") {
+            $params[] = $time;
+            $types .= "s";
+        }
+        $params[] = $id;
+        $types .= "s";
+        $stmt->bind_param($types, ...$params);
+        $stmt->execute();
+        $stmt->close();
+    }
+}
+
+/*
+ * Customer messages: saved for the Inbox, marked as "replied" on the
+ * message they answered (the quoted one, else our latest message to that
+ * number in the last 7 days), and STOP adds the number to the opt-out list.
+ */
+function wa_handle_incoming(mysqli $db, array $messages, array $contacts): void
+{
+    $names = [];
+    foreach ($contacts as $contact) {
+        $names[(string)($contact["wa_id"] ?? "")] = (string)($contact["profile"]["name"] ?? "");
+    }
+
+    foreach ($messages as $message) {
+        $id = (string)($message["id"] ?? "");
+        $from = (string)($message["from"] ?? "");
+        if ($id === "" || $from === "") {
+            continue;
+        }
+
+        $type = (string)($message["type"] ?? "text");
+        $part = $message[$type] ?? [];
+        $body = match ($type) {
+            "text" => (string)($part["body"] ?? ""),
+            "button" => (string)($part["text"] ?? ""),
+            "interactive" => (string)($part["button_reply"]["title"] ?? ($part["list_reply"]["title"] ?? "")),
+            "image", "video", "document" => trim((string)($part["caption"] ?? "") . " " . (string)($part["filename"] ?? "")),
+            "location" => trim((string)($part["name"] ?? "") . " " . ($part["latitude"] ?? "") . "," . ($part["longitude"] ?? "")),
+            "reaction" => (string)($part["emoji"] ?? ""),
+            default => ""
+        };
+        $mediaId = isset($part["id"]) && $type !== "interactive" ? (string)$part["id"] : null;
+        $context = (string)($message["context"]["id"] ?? ($type === "reaction" ? ($part["message_id"] ?? "") : ""));
+        $time = wa_ts($message["timestamp"] ?? null);
+        $profile = $names[$from] ?? "";
+
+        $stmt = $db->prepare("
+            INSERT IGNORE INTO whatsapp_incoming
+                (wa_message_id, from_number, profile_name, type, body, media_id, context_message_id, received_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ");
+        if ($stmt) {
+            $contextValue = $context !== "" ? $context : null;
+            $stmt->bind_param("ssssssss", $id, $from, $profile, $type, $body, $mediaId, $contextValue, $time);
+            $stmt->execute();
+            $isNew = $stmt->affected_rows > 0;
+            $stmt->close();
+            if (!$isNew) {
+                continue; // Meta resent the same message.
+            }
+        }
+
+        $preview = mb_substr($body !== "" ? $body : "[" . $type . "]", 0, 1000);
+
+        // Which of our messages did the customer answer?
+        $targetId = null;
+        if ($context !== "") {
+            $find = $db->prepare("SELECT id FROM whatsapp_api_messages WHERE wa_message_id = ? LIMIT 1");
+            $find->bind_param("s", $context);
+            $find->execute();
+            $targetId = $find->get_result()->fetch_column() ?: null;
+            $find->close();
+        }
+        if (!$targetId) {
+            $find = $db->prepare("
+                SELECT id FROM whatsapp_api_messages
+                WHERE to_number = ? AND status <> 'failed' AND created_at >= (? - INTERVAL 7 DAY) AND created_at <= ?
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            ");
+            $find->bind_param("sss", $from, $time, $time);
+            $find->execute();
+            $targetId = $find->get_result()->fetch_column() ?: null;
+            $find->close();
+        }
+        if ($targetId) {
+            $update = $db->prepare("
+                UPDATE whatsapp_api_messages
+                SET replied_at = COALESCE(replied_at, ?),
+                    reply_text = IF(reply_text IS NULL, ?, reply_text),
+                    read_at = COALESCE(read_at, ?),
+                    delivered_at = COALESCE(delivered_at, ?),
+                    status = IF(status IN ('sent', 'delivered'), 'read', status)
+                WHERE id = ?
+            ");
+            $update->bind_param("ssssi", $time, $preview, $time, $time, $targetId);
+            $update->execute();
+            $update->close();
+        }
+
+        // Opt-out words, or the "Stop promotions" button on marketing templates.
+        if (preg_match('/^\s*(stop|unsubscribe|stop promotions)\s*$/i', $body)) {
+            $opt = $db->prepare("INSERT IGNORE INTO whatsapp_optout (number, reason) VALUES (?, ?)");
+            $reason = "Customer sent: " . mb_substr($body, 0, 200);
+            $opt->bind_param("ss", $from, $reason);
+            $opt->execute();
+            $opt->close();
+        }
+    }
+}
+
+// Always answer 200 quickly, or Meta keeps retrying.
 http_response_code(200);
 echo "OK";

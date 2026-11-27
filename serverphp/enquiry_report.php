@@ -358,71 +358,37 @@ function preloadSalesdataLinks($pdo, $enquiryNos, $quotationNos)
     $result = ["by_enquiry" => [], "by_quotation" => []];
     $rowsById = [];
 
-    /*
-     * Each value is searched both as typed (trimmed) and lowercased.
-     * The exact form is needed because LOWER() does nothing on binary /
-     * case-sensitive columns, so a lowercase-only search misses rows
-     * there (the old per-row lookup always tried the exact value first).
-     */
-    $searchValues = function ($values) {
-        $out = [];
-        foreach ($values as $value) {
-            $value = trim((string)$value);
-            if ($value === "") continue;
-            $out[$value] = true;
-            $out[salesdataKey($value)] = true;
-        }
-        return array_map("strval", array_keys($out));
-    };
-
-    $enquiryValues = $searchValues($enquiryNos);
-    $quotationValues = $searchValues($quotationNos);
+    $enquiryKeys = array_values(array_unique(array_filter(array_map("salesdataKey", $enquiryNos), "strlen")));
+    $quotationKeys = array_values(array_unique(array_filter(array_map("salesdataKey", $quotationNos), "strlen")));
 
     $select = "SELECT `Sl No` AS sl_no, enquiry_no, VoucherNumber, OrderNo, EveInvVchOrderNos, EnteredBy FROM salesdata";
 
-    /*
-     * Rows are de-duplicated on their full content, not on `Sl No` alone:
-     * if `Sl No` is not unique (or NULL), keying on it would silently drop
-     * rows and lose their EnteredBy.
-     */
-    $addRows = function ($rows) use (&$rowsById) {
-        foreach ($rows as $row) {
-            $rowsById[json_encode(array_values($row))] = $row;
+    try {
+        foreach (array_chunk($enquiryKeys, 500) as $chunk) {
+            $in = implode(",", array_fill(0, count($chunk), "?"));
+            $stmt = $pdo->prepare("$select WHERE LOWER(TRIM(COALESCE(enquiry_no, ''))) IN ($in)");
+            $stmt->execute($chunk);
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $rowsById[(string)$row["sl_no"]] = $row;
+            }
         }
-    };
 
-    foreach (array_chunk($enquiryValues, 500) as $chunk) {
-        try {
+        foreach (array_chunk($quotationKeys, 500) as $chunk) {
             $in = implode(",", array_fill(0, count($chunk), "?"));
             $stmt = $pdo->prepare("
                 $select
-                WHERE TRIM(COALESCE(enquiry_no, '')) IN ($in)
-                   OR LOWER(TRIM(COALESCE(enquiry_no, ''))) IN ($in)
-            ");
-            $stmt->execute(array_merge($chunk, $chunk));
-            $addRows($stmt->fetchAll(PDO::FETCH_ASSOC));
-        } catch (Throwable $e) {
-            error_log("SALESDATA PRELOAD ERROR (enquiry): " . $e->getMessage());
-        }
-    }
-
-    foreach (array_chunk($quotationValues, 300) as $chunk) {
-        try {
-            $in = implode(",", array_fill(0, count($chunk), "?"));
-            $stmt = $pdo->prepare("
-                $select
-                WHERE TRIM(COALESCE(VoucherNumber, '')) IN ($in)
-                   OR TRIM(COALESCE(OrderNo, '')) IN ($in)
-                   OR TRIM(COALESCE(EveInvVchOrderNos, '')) IN ($in)
-                   OR LOWER(TRIM(COALESCE(VoucherNumber, ''))) IN ($in)
+                WHERE LOWER(TRIM(COALESCE(VoucherNumber, ''))) IN ($in)
                    OR LOWER(TRIM(COALESCE(OrderNo, ''))) IN ($in)
                    OR LOWER(TRIM(COALESCE(EveInvVchOrderNos, ''))) IN ($in)
             ");
-            $stmt->execute(array_merge($chunk, $chunk, $chunk, $chunk, $chunk, $chunk));
-            $addRows($stmt->fetchAll(PDO::FETCH_ASSOC));
-        } catch (Throwable $e) {
-            error_log("SALESDATA PRELOAD ERROR (quotation): " . $e->getMessage());
+            $stmt->execute(array_merge($chunk, $chunk, $chunk));
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $rowsById[(string)$row["sl_no"]] = $row;
+            }
         }
+    } catch (Throwable $e) {
+        error_log("SALESDATA PRELOAD ERROR: " . $e->getMessage());
+        return $result;
     }
 
     uasort($rowsById, function ($a, $b) {
@@ -1563,6 +1529,19 @@ if ($method === "POST") {
                 $pdo->rollBack();
             }
             throw $e;
+        }
+
+        /* WhatsApp alert to the owner/admin number(s) (whatsapp_config.php).
+           Skipped silently when the WhatsApp API is not set up. */
+        require_once __DIR__ . '/whatsapp_api.php';
+        if (wa_is_configured()) {
+            wa_send_alert(
+                "New enquiry " . $enquiryNo . ": " . ($customerName ?: "-") .
+                ($phoneNumber ? " (" . $phoneNumber . ")" : "") .
+                ($enquirySource ? ", source " . $enquirySource : "") .
+                ($addedBy ? ", added by " . $addedBy : ""),
+                ["reference" => (string)$enquiryNo, "sent_by" => (string)$addedBy]
+            );
         }
 
         $negotiationRequested = false;

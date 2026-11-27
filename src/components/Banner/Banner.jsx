@@ -4,6 +4,7 @@ import everestlogo from "/everestlogo.png";
 import { auth, db } from "../firebase";
 import { doc, getDoc } from "firebase/firestore";
 import "./Banner.css";
+import { isSpecialUser } from "../../config/specialUsers";
 
 import {
   ChevronDown,
@@ -24,6 +25,7 @@ import {
   MapPinned,
   CalendarCheck,
   FileText,
+  FlaskConical,
   ClipboardCheck,
   ClipboardList,
   PackageSearch,
@@ -38,6 +40,11 @@ import {
   UserRoundCheck,
   BarChart3,
   UserRound,
+  MessageCircle,
+  Send,
+  Inbox,
+  Megaphone,
+  Lightbulb,
 } from "lucide-react";
 
 function Banner() {
@@ -81,11 +88,8 @@ function Banner() {
       }
 
       try {
-        // =====================================================
-        // SPECIAL USER
-        // This UID has access to full Tender Details
-        // =====================================================
-        const SPECIAL_UID = "Zj0y6xogiIQLiP0qnYWoHFSLGrf2";
+        // SPECIAL USERS (src/config/specialUsers.js) have access to
+        // full Tender Details
 
         // =====================================================
         // GET ROLE
@@ -147,7 +151,7 @@ function Banner() {
 
         if (
           normalizedRole === "admin" ||
-          user.uid === SPECIAL_UID
+          isSpecialUser(user.uid)
         ) {
           setTenderPath("/tenderdetails");
         } else {
@@ -250,6 +254,12 @@ function Banner() {
   // DESKTOP MENU CONFIG
   // =====================================================
 
+  // A menu link is current when its path (and ?tab=, if it has one) matches.
+  const isCurrent = (to) =>
+    !!to && (to.includes("?")
+      ? to === location.pathname + location.search
+      : to === location.pathname && !(to === "/whatsappcenter" && location.search.includes("tab=")));
+
   const desktopMenu = [
     { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, to: dashboardPath },
     { key: "pdc", label: "PDC", icon: CreditCard, to: "/postdatedcheques" },
@@ -286,6 +296,8 @@ function Banner() {
         { label: "Site Visits", icon: MapPinned, to: "/salessitevisit" },
         { label: "Stock Items", icon: Boxes, to: "/CRMstockitem" },
         { label: "Stock Check", icon: ClipboardCheck, to: "/stock-check" },
+        { label: "PDF Reader", icon: FileText, to: "/pdfreader" },
+        { label: "Guest Catalog", icon: Lightbulb, to: "/guestcatalog" },
       ],
     },
     {
@@ -316,6 +328,7 @@ function Banner() {
         { label: "New Lead KSEB", icon: UserPlus, to: "/new-kseb-lead" },
         // ADMIN + SPECIAL USER -> /tenderdetails, others -> /tenderexecutive
         { label: "Tender Details", icon: FileText, to: tenderPath },
+        { label: "Sample Monitoring", icon: FlaskConical, to: "/samplemonitoring" },
         { label: "PO Details", icon: ClipboardCheck, to: "/podetails" },
         { label: "KSEB Enquiry", icon: FileQuestion, to: "/ksebenquiry" },
         { label: "KSEB Overall Sales", icon: BarChart3, to: "/kseboverallsales" },
@@ -330,6 +343,18 @@ function Banner() {
       children: [
         { label: "New Lead Solar", icon: Sunrise, to: "/solarnewleads" },
         { label: "Solar Customers", icon: Sunrise, to: "/solarcustomers" },
+      ],
+    },
+    {
+      key: "whatsapp",
+      label: "WhatsApp",
+      icon: MessageCircle,
+      children: [
+        { label: "Messages & Status", icon: BarChart3, to: "/whatsappcenter" },
+        { label: "Send Campaign", icon: Send, to: "/whatsappcenter?tab=send" },
+        { label: "Campaigns", icon: Megaphone, to: "/whatsappcenter?tab=campaigns" },
+        { label: "Inbox", icon: Inbox, to: "/whatsappcenter?tab=inbox" },
+        { label: "Templates", icon: FileText, to: "/whatsappcenter?tab=templates" },
       ],
     },
     {
@@ -446,7 +471,7 @@ function Banner() {
                   ? c.children.some(
                       (g) => g.to === location.pathname
                     )
-                  : c.to === location.pathname
+                  : isCurrent(c.to) || (c.to || "").split("?")[0] === location.pathname
               );
 
               return (
@@ -546,7 +571,7 @@ function Banner() {
                             to={child.to}
                             onClick={closeDesktopMenu}
                             className={`navbar-dropdown-link ${
-                              location.pathname === child.to
+                              isCurrent(child.to)
                                 ? "active-submenu"
                                 : ""
                             }`}
@@ -761,7 +786,7 @@ function Banner() {
                     to={child.to}
                     onClick={closeMobileMenu}
                     className={`navbar-dropdown-link ${
-                      location.pathname === child.to
+                      isCurrent(child.to)
                         ? "active-submenu"
                         : ""
                     }`}

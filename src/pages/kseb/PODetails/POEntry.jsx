@@ -7,6 +7,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { FaBars } from "react-icons/fa";
 import { apiFetch } from "../../../api/apiClient";
+import { listEnquiries, loadAreas } from "../tenderEnquiry";
 
 const API = "/serverphp";
 
@@ -35,6 +36,21 @@ const POEntry = () => {
     const navigate = useNavigate();
 
     const [poList, setPoList] = useState([]);
+
+    // "po:<po id>" / "enq:<enquiry id>" -> Tally name (see loadTallyNames)
+
+    const [tallyNames, setTallyNames] = useState({});
+
+
+    // Area column: Tally name for POs from KSEB Enquiry, else the area name
+
+    const areaLabel = (item) =>
+
+        tallyNames[`po:${item.id}`] ||
+
+        (item.kseb_enquiry_id ? tallyNames[`enq:${item.kseb_enquiry_id}`] : "") ||
+
+        item.area_name;
 
     const [search, setSearch] = useState("");
 
@@ -191,6 +207,41 @@ const [newPO, setNewPO] = useState({
 
     }, []);
 
+    /* Tally name for POs that came from KSEB Enquiry:
+       PO row -> KSEB enquiry (po_details_id / kseb_enquiry_id) -> area_id
+       -> Tally name on the KSEB Directory page.
+       Shown in the Area column instead of the area name. */
+    const loadTallyNames = async () => {
+
+        try {
+
+            const [enquiries, areas] =
+                await Promise.all([listEnquiries(), loadAreas()]);
+
+            const tallyByArea = {};
+            areas.forEach((a) => {
+                if (a.tally) tallyByArea[String(a.id)] = a.tally;
+            });
+
+            const byPo = {};
+            enquiries.forEach((e) => {
+                const tally = tallyByArea[String(e.area_id)];
+                if (!tally) return;
+                if (e.po_details_id) byPo[`po:${e.po_details_id}`] = tally;
+                byPo[`enq:${e.id}`] = tally;
+            });
+
+            setTallyNames(byPo);
+
+        }
+        catch (err) {
+
+            console.error("Could not load Tally names:", err);
+
+        }
+
+    };
+
     const fetchPOs = async () => {
 
         try {
@@ -202,6 +253,8 @@ const [newPO, setNewPO] = useState({
                 await res.json();
 
             setPoList(data);
+
+            loadTallyNames();
 
         }
         catch (err) {
@@ -337,11 +390,20 @@ const [editData, setEditData] = useState({
 
     const [editInvoiceRows, setEditInvoiceRows] = useState([]);
 
+    // The PO open in the Edit box (to know if its invoice comes from Tally)
+    const editingItem =
+        poList.find((p) => p.id === editingId) || null;
 
 
 
   const openEdit = (item) => {
     setEditingId(item.id);
+
+    // Invoice values typed by hand (get_po.php keeps them in manual_invoice_*
+    // when the invoice shown in the table comes from Tally)
+    const typedInvoiceNumber = item.manual_invoice_number ?? item.invoice_number;
+    const typedInvoiceDate = item.manual_invoice_date ?? item.invoice_date;
+    const typedInvoiceAmount = item.manual_invoice_amount ?? item.invoice_amount;
 
     setEditData({
         quotation_number: item.quotation_number || "",
@@ -358,18 +420,18 @@ const [editData, setEditData] = useState({
         quotation_image: null,
         po_image: null,
 
-        invoice_number: item.invoice_number || "",
-        invoice_date: cleanDate(item.invoice_date),
-        invoice_amount: cleanAmount(item.invoice_amount),
+        invoice_number: typedInvoiceNumber || "",
+        invoice_date: cleanDate(typedInvoiceDate),
+        invoice_amount: cleanAmount(typedInvoiceAmount),
         invoice_image: null
     });
 
     // Load existing invoice details into the state used by the edit form
     setEditInvoiceRows([
         {
-            invoice_date: cleanDate(item.invoice_date),
-            invoice_number: item.invoice_number || "",
-            invoice_amount: cleanAmount(item.invoice_amount),
+            invoice_date: cleanDate(typedInvoiceDate),
+            invoice_number: typedInvoiceNumber || "",
+            invoice_amount: cleanAmount(typedInvoiceAmount),
             invoice_image: null
         }
     ]);
@@ -866,7 +928,7 @@ const handleAddChange = (e) => {
 
         if (!valid) return "";
 
-        return `₹${valid}`;
+        return `₹${Number(valid).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
     };
 
@@ -897,7 +959,7 @@ const handleAddChange = (e) => {
         poList.filter(item => {
 
             const matchesSearch =
-                Object.values(item)
+                [...Object.values(item), areaLabel(item)]
                     .join(" ")
                     .toLowerCase()
                     .includes(
@@ -1111,7 +1173,45 @@ const handleAddChange = (e) => {
             <div className="po-note">
                 <strong>Note :</strong> If this Purchase Order is not related
                 to a quotation/tender, leave the quotation details blank.
+                Invoice details fill in automatically from Tally once the PO is billed.
             </div>
+
+            {/* TALLY INVOICE LOOKUP STATUS
+                get_po.php reports how the invoice lookup in salesdata went.
+                Shown only when something is wrong (or on old get_po.php). */}
+            {poList.length > 0 && (() => {
+                const first = poList[0];
+                const billedCount = poList.filter(p => p.invoice_source === "tally").length;
+                let message = "";
+
+                if (first.invoice_lookup_error === undefined) {
+                    message = "Invoice details are not being fetched from Tally — upload the new get_po.php and po_invoice_lookup.php to the server.";
+                } else if (first.invoice_lookup_error) {
+                    message = `Could not read invoices from Tally (salesdata): ${first.invoice_lookup_error}`;
+                } else if (!first.invoice_lookup_rows) {
+                    message = "No invoices with a PO / order number were found in Tally (salesdata).";
+                }
+
+                return message ? (
+                    <div
+                        style={{
+                            margin: "10px 0",
+                            padding: "10px 12px",
+                            background: "#fee2e2",
+                            color: "#991b1b",
+                            borderRadius: "6px",
+                            fontSize: "13px"
+                        }}
+                    >
+                        ⚠ {message}
+                    </div>
+                ) : (
+                    <div style={{ margin: "6px 0", fontSize: "12px", color: "#166534" }}>
+                        ✓ Tally invoices checked: {first.invoice_lookup_po_count} PO numbers billed in Tally ·{" "}
+                        {billedCount} of {poList.length} POs here matched
+                    </div>
+                );
+            })()}
 
             {/* FILTER MENU */}
 
@@ -1239,8 +1339,8 @@ const handleAddChange = (e) => {
                                     <td>{index + 1}</td>
 
 
-                                    <td>
-                                        {item.area_name}
+                                    <td title={areaLabel(item) !== item.area_name ? `Area: ${item.area_name}` : undefined}>
+                                        {areaLabel(item)}
                                     </td>
 
                                     <td>
@@ -1278,7 +1378,9 @@ const handleAddChange = (e) => {
 
                                     </td>
 
-                                    <td>{item.invoice_number || "-"}</td>
+                                    <td>
+                                        {item.invoice_number || "-"}
+                                    </td>
 
                                     <td>{formatDate(item.invoice_date)}</td>
 
@@ -1349,7 +1451,7 @@ const handleAddChange = (e) => {
                                     </h4>
 
                                     <span>
-                                        {item.area_name}
+                                        {areaLabel(item)}
                                     </span>
 
                                 </div>
@@ -1394,6 +1496,9 @@ const handleAddChange = (e) => {
                                             Invoice :
                                         </strong>{" "}
 
+                                        {item.invoice_number
+                                            ? `${item.invoice_number} · `
+                                            : ""}
                                         {formatAmount(item.invoice_amount)}
 
                                     </p>
@@ -1665,6 +1770,11 @@ const handleAddChange = (e) => {
                                         }}
                                     >
                                         <h4 style={{ marginBottom: "15px" }}>Invoice Details</h4>
+
+                                        <p style={{ margin: "0 0 12px", fontSize: "13px", color: "#555" }}>
+                                            Not needed once the PO is billed in Tally — the invoice number,
+                                            date and amount are then taken from Tally automatically.
+                                        </p>
 
                                         <div className="invoice-grid">
 
@@ -1963,6 +2073,30 @@ const handleAddChange = (e) => {
                                     }}
                                 >
                                     <h4 style={{ marginBottom: "15px" }}>Invoice Details</h4>
+
+                                    {/* Billed in Tally: the table shows Tally's invoice, the
+                                        boxes below only hold what was typed by hand */}
+                                    {editingItem?.invoice_source === "tally" && (
+                                        <div
+                                            style={{
+                                                margin: "0 0 12px",
+                                                padding: "10px 12px",
+                                                background: "#dcfce7",
+                                                color: "#166534",
+                                                borderRadius: "6px",
+                                                fontSize: "13px"
+                                            }}
+                                        >
+                                            <strong>From Tally:</strong>{" "}
+                                            {editingItem.invoice_number}
+                                            {editingItem.invoice_date ? ` · ${formatDate(editingItem.invoice_date)}` : ""}
+                                            {editingItem.invoice_amount ? ` · ${formatAmount(editingItem.invoice_amount)}` : ""}
+                                            <div style={{ marginTop: 4, color: "#14532d" }}>
+                                                This PO is billed in Tally, so these details are shown automatically.
+                                                Only the invoice file needs to be attached here.
+                                            </div>
+                                        </div>
+                                    )}
 
                                     <div className="invoice-grid">
 

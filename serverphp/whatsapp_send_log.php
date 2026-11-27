@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/firebase_auth.php';
+require_once __DIR__ . '/whatsapp_api.php';
 
 header("Content-Type: application/json; charset=UTF-8");
 header("Access-Control-Allow-Origin: *");
@@ -14,9 +15,7 @@ if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
 }
 
 /*
- * WhatsApp send log for the Quotation Wise and Solar New Leads pages.
- * "module" says which page an entry came from ("quotation" or "solar");
- * each page lists only its own entries.
+ * WhatsApp send log for the Quotation Wise page.
  *
  * action "log":  records one WhatsApp chat opened from the page
  *                (which number, which quotation, which template/message,
@@ -62,35 +61,21 @@ $conn->query("
         sent_by VARCHAR(255) NOT NULL,
         sent_by_uid VARCHAR(128) DEFAULT NULL,
         sent_by_email VARCHAR(255) DEFAULT NULL,
-        module VARCHAR(30) NOT NULL DEFAULT 'quotation',
-        lead_id VARCHAR(50) DEFAULT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_quotation (quotation_no),
-        INDEX idx_module (module),
         INDEX idx_mobile (mobile),
         INDEX idx_sent_by (sent_by),
         INDEX idx_created (created_at)
     )
 ");
 
-// Tables created before Solar New Leads used the log have no module/lead_id.
-$moduleColumn = $conn->query("SHOW COLUMNS FROM whatsapp_send_log LIKE 'module'");
-if ($moduleColumn && $moduleColumn->num_rows === 0) {
-    $conn->query("
-        ALTER TABLE whatsapp_send_log
-            ADD COLUMN module VARCHAR(30) NOT NULL DEFAULT 'quotation',
-            ADD COLUMN lead_id VARCHAR(50) DEFAULT NULL,
-            ADD INDEX idx_module (module)
-    ");
+// Messages sent through the WhatsApp API (whatsapp_send.php) carry the
+// WhatsApp message ID, so their delivery status can be shown.
+$waColumn = $conn->query("SHOW COLUMNS FROM whatsapp_send_log LIKE 'wa_message_id'");
+if ($waColumn && $waColumn->num_rows === 0) {
+    $conn->query("ALTER TABLE whatsapp_send_log ADD COLUMN wa_message_id VARCHAR(128) DEFAULT NULL");
 }
-
-const WHATSAPP_LOG_MODULES = ["quotation", "solar"];
-
-function module_input($input): string
-{
-    $module = strtolower(trim((string)($input["module"] ?? "quotation")));
-    return in_array($module, WHATSAPP_LOG_MODULES, true) ? $module : "quotation";
-}
+wa_db(); // creates whatsapp_api_messages if missing
 
 function str_input($input, $key, $max = 255): string
 {
@@ -134,18 +119,15 @@ try {
         $pdfAttached = !empty($input["pdf_attached"]) ? 1 : 0;
         $sentByUid = $user["uid"];
         $sentByEmail = $user["email"];
-        $module = module_input($input);
-        $leadId = str_input($input, "lead_id", 50);
 
         $stmt = $conn->prepare("
             INSERT INTO whatsapp_send_log
                 (
                     quotation_no, order_no, party_name, customer_name, mobile,
                     quotation_amount, send_type, template_id, template_name, message,
-                    pdf_attached, sent_by, sent_by_uid, sent_by_email,
-                    module, lead_id
+                    pdf_attached, sent_by, sent_by_uid, sent_by_email
                 )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
 
         if (!$stmt) {
@@ -153,7 +135,7 @@ try {
         }
 
         $stmt->bind_param(
-            "sssssdssssisssss",
+            "sssssdssssisss",
             $quotationNo,
             $orderNo,
             $partyName,
@@ -167,9 +149,7 @@ try {
             $pdfAttached,
             $sentBy,
             $sentByUid,
-            $sentByEmail,
-            $module,
-            $leadId
+            $sentByEmail
         );
 
         if (!$stmt->execute()) {
@@ -189,41 +169,34 @@ try {
 
     if ($action === "list") {
 
-        $where = ["module = ?"];
-        $types = "s";
-        $params = [module_input($input)];
-
-        $leadId = str_input($input, "lead_id", 50);
-        if ($leadId !== "") {
-            $where[] = "lead_id = ?";
-            $types .= "s";
-            $params[] = $leadId;
-        }
+        $where = [];
+        $types = "";
+        $params = [];
 
         $fromDate = str_input($input, "from_date", 10);
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $fromDate)) {
-            $where[] = "created_at >= ?";
+            $where[] = "l.created_at >= ?";
             $types .= "s";
             $params[] = $fromDate . " 00:00:00";
         }
 
         $toDate = str_input($input, "to_date", 10);
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $toDate)) {
-            $where[] = "created_at <= ?";
+            $where[] = "l.created_at <= ?";
             $types .= "s";
             $params[] = $toDate . " 23:59:59";
         }
 
         $sentBy = str_input($input, "sent_by");
         if ($sentBy !== "") {
-            $where[] = "sent_by = ?";
+            $where[] = "l.sent_by = ?";
             $types .= "s";
             $params[] = $sentBy;
         }
 
         $quotationNo = str_input($input, "quotation_no", 100);
         if ($quotationNo !== "") {
-            $where[] = "quotation_no = ?";
+            $where[] = "l.quotation_no = ?";
             $types .= "s";
             $params[] = $quotationNo;
         }
@@ -235,12 +208,15 @@ try {
 
         $sql = "
             SELECT
-                id, quotation_no, order_no, party_name, customer_name, mobile,
-                quotation_amount, send_type, template_id, template_name, message,
-                pdf_attached, sent_by, sent_by_uid, sent_by_email, module, lead_id, created_at
-            FROM whatsapp_send_log
-            WHERE " . implode(" AND ", $where) . "
-            ORDER BY created_at DESC, id DESC
+                l.id, l.quotation_no, l.order_no, l.party_name, l.customer_name, l.mobile,
+                l.quotation_amount, l.send_type, l.template_id, l.template_name, l.message,
+                l.pdf_attached, l.sent_by, l.sent_by_uid, l.sent_by_email, l.created_at,
+                m.status AS api_status, m.error AS api_error
+            FROM whatsapp_send_log l
+            LEFT JOIN whatsapp_api_messages m
+                ON l.wa_message_id IS NOT NULL AND m.wa_message_id = l.wa_message_id
+            " . ($where ? "WHERE " . implode(" AND ", $where) : "") . "
+            ORDER BY l.created_at DESC, l.id DESC
             LIMIT " . $limit;
 
         $stmt = $conn->prepare($sql);

@@ -10,6 +10,9 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { FaBars } from "react-icons/fa";
 import { apiFetch } from "../../api/apiClient";
+import { isSpecialUser } from "../../config/specialUsers";
+import useTenderEnquiry from "./useTenderEnquiry.jsx";
+import TenderFile from "./TenderFile.jsx";
 
 const API = "/serverphp";
 
@@ -65,6 +68,10 @@ const TenderDetails = () => {
 
     // COMPARISON IMAGE PREVIEW
     const [previewImage, setPreviewImage] = useState(null);
+
+    // "3 Quotation" tick in the Add / Edit modal -> tender goes to KSEB Enquiry
+    const [addThree, setAddThree] = useState(false);
+    const [editThree, setEditThree] = useState(false);
 
     const navigate = useNavigate();
 
@@ -129,9 +136,8 @@ const TenderDetails = () => {
 
             try {
 
-                const SPECIAL_UID = "Zj0y6xogiIQLp0qnYWoHFGrf2";
-
-                if (user.uid === SPECIAL_UID) {
+                // Special users: src/config/specialUsers.js
+                if (isSpecialUser(user.uid)) {
                     setAuthorized(true);
                     setUserRole("special");
                     fetchTenders();
@@ -218,6 +224,12 @@ const TenderDetails = () => {
             console.error(err);
         }
     };
+
+    // =========================================================
+    // KSEB ENQUIRY LINK (small "+ Enquiry" button under the ID)
+    // =========================================================
+
+    const enquiry = useTenderEnquiry(authorized);
 
     // =========================================================
     // FORMAT TIME
@@ -387,10 +399,26 @@ const TenderDetails = () => {
 
             if (result.success) {
                 alert("Tender Added Successfully");
+
+                const savedTender = {
+                    ...newTender,
+                    id: result.insert_id,
+                    executive_name:
+                        newTender.executive_name === "Others"
+                            ? newTender.other_executive
+                            : newTender.executive_name,
+                    tender_photo: "",
+                };
+                const photoFile = newTender.tender_photo;
+                const sendToEnquiry = addThree && result.insert_id;
+
                 setShowAddModal(false);
                 setDuplicateTender(null);
                 setNewTender(emptyTender);
+                setAddThree(false);
                 fetchTenders();
+
+                if (sendToEnquiry) await enquiry.autoAdd(savedTender, photoFile);
             } else {
                 alert(result.message || "Failed to add tender.");
             }
@@ -416,6 +444,7 @@ const TenderDetails = () => {
             dispatch_mode: tender.dispatch_mode || "",
         });
 
+        setEditThree(false);
         setEditTender(tender);
     };
 
@@ -477,8 +506,11 @@ const TenderDetails = () => {
 
             if (result.success) {
                 alert("Tender Updated Successfully");
+                const tender = editTender;
+                const sendToEnquiry = editThree;
                 closeEdit();
                 fetchTenders();
+                if (sendToEnquiry) await enquiry.autoAdd(tender);
             } else {
                 alert(result.message || "Failed to update tender.");
             }
@@ -705,6 +737,9 @@ const TenderDetails = () => {
             "Tender Dispatched Date": item.tender_dispatched_date,
             "Sent Via": item.dispatch_mode ? dispatchModeLabel(item.dispatch_mode) : "",
             "Order Received Status": item.order_received_status,
+            "KSEB Enquiry": enquiry.of(item.id)
+                ? (Number(enquiry.of(item.id).three_quotation) ? "Yes (3 Quotation)" : "Yes")
+                : "",
             "Comparison Text": getComparisonText(item),
             "Comparison Image": item.comparison
                 ? origin + getFileUrl(item.comparison)
@@ -834,7 +869,10 @@ const TenderDetails = () => {
                                                 className={item.opening_date === today ? "today-row" : ""}
                                             >
 
-                                                <td>{item.id}</td>
+                                                <td>
+                                                    {item.id}
+                                                    <div>{enquiry.button(item)}</div>
+                                                </td>
 
                                                 <td>{formatDate(item.timestamp)}</td>
 
@@ -892,11 +930,11 @@ const TenderDetails = () => {
 
                                                 <td>
                                                     {item.tender_photo_url ? (
-                                                        <img
-                                                            src={item.tender_photo_url}
-                                                            alt="view"
-                                                            style={{ cursor: "pointer", maxWidth: "60px" }}
-                                                            onClick={() =>
+                                                        <TenderFile
+                                                            url={item.tender_photo_url}
+                                                            compact
+                                                            imgProps={{ style: { cursor: "pointer", maxWidth: "60px" } }}
+                                                            onImageClick={() =>
                                                                 window.open(item.tender_photo_url, "_blank")
                                                             }
                                                         />
@@ -999,7 +1037,10 @@ const TenderDetails = () => {
                                                     <h4>{item.quotation_notice_no}</h4>
                                                     <span>{item.tender_invited_kseb_office}</span>
                                                 </div>
-                                                <div className="mobile-id">#{item.id}</div>
+                                                <div className="mobile-id">
+                                                    #{item.id}
+                                                    <div>{enquiry.button(item)}</div>
+                                                </div>
                                             </div>
 
                                             <div className="tender_mobile-card-body">
@@ -1040,12 +1081,13 @@ const TenderDetails = () => {
                                             </div>
 
                                             {item.tender_photo_url && (
-                                                <img
-                                                    className="mobile-tender-image"
-                                                    src={item.tender_photo_url}
-                                                    alt="Tender"
-                                                    onClick={() => window.open(item.tender_photo_url, "_blank")}
-                                                />
+                                                <div style={{ margin: "8px 0" }}>
+                                                    <TenderFile
+                                                        url={item.tender_photo_url}
+                                                        imgProps={{ className: "mobile-tender-image" }}
+                                                        onImageClick={() => window.open(item.tender_photo_url, "_blank")}
+                                                    />
+                                                </div>
                                             )}
 
                                             <div className="mobile-card-actions">
@@ -1084,7 +1126,7 @@ const TenderDetails = () => {
         </div>
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    ), [sortedMonths, filteredTenders.length, isMobile, today]);
+    ), [sortedMonths, filteredTenders.length, isMobile, today, enquiry.byTender]);
 
     // =========================================================
     // ACCESS CHECK
@@ -1424,6 +1466,28 @@ const TenderDetails = () => {
                                     />
                                 </div>
 
+                                {/* 3 QUOTATION -> KSEB ENQUIRY */}
+
+                                <div className="form-group tender-three-quotation">
+                                    {enquiry.of(editTender.id) ? (
+                                        <div className="tender-enquiry-note">
+                                            ✓ Already in KSEB Enquiry
+                                            {Number(enquiry.of(editTender.id).three_quotation)
+                                                ? " (3 Quotation)"
+                                                : ""}
+                                        </div>
+                                    ) : (
+                                        <label>
+                                            <input
+                                                type="checkbox"
+                                                checked={editThree}
+                                                onChange={(e) => setEditThree(e.target.checked)}
+                                            />
+                                            {" "}Converted to 3 Quotation — add to KSEB Enquiry
+                                        </label>
+                                    )}
+                                </div>
+
                             </div>
 
                             <div className="modal-buttons">
@@ -1445,6 +1509,10 @@ const TenderDetails = () => {
 
                 </div>
             )}
+
+            {/* ADD TO KSEB ENQUIRY */}
+
+            {enquiry.modal}
 
             {/* ADD TENDER MODAL */}
 
@@ -1654,12 +1722,26 @@ const TenderDetails = () => {
                                 {/* TENDER PHOTO */}
 
                                 <div className="form-group">
-                                    <label>Tender Photo</label>
+                                    <label>Tender Photo / PDF</label>
                                     <input
                                         type="file"
                                         name="tender_photo"
+                                        accept="image/*,application/pdf,.pdf"
                                         onChange={handleAddChange}
                                     />
+                                </div>
+
+                                {/* 3 QUOTATION -> KSEB ENQUIRY */}
+
+                                <div className="form-group tender-three-quotation">
+                                    <label>
+                                        <input
+                                            type="checkbox"
+                                            checked={addThree}
+                                            onChange={(e) => setAddThree(e.target.checked)}
+                                        />
+                                        {" "}3 Quotation — add to KSEB Enquiry automatically
+                                    </label>
                                 </div>
 
                             </div>
@@ -1686,6 +1768,7 @@ const TenderDetails = () => {
                                     onClick={() => {
                                         setShowAddModal(false);
                                         setDuplicateTender(null);
+                                        setAddThree(false);
                                     }}
                                 >
                                     Cancel
