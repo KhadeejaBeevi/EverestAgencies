@@ -30,8 +30,6 @@ import {
   saveBlob,
 } from "../../components/SalesOrder/QuotationWise/quotationUtils";
 
-
-
 const API_BASE = "/serverphp/";
 
 // Popups sit above the sticky top menu (z-index 99999 in Banner.css) and
@@ -39,7 +37,36 @@ const API_BASE = "/serverphp/";
 const MODAL_OVERLAY =
   "fixed inset-0 bg-black/50 z-[100000] flex justify-center items-center p-4";
 
+// Lead groups. "Expo" = visitors from an expo. Expo leads are added with
+// the SQL file (serverphp/sql/kreepa_expo_2026_leads.sql), which also fills
+// expo_name, expo_category, alt_contact_no, product_interest and remarks.
+const LEAD_GROUPS = ["Solar Distributors", "Solar Customers", "Expo"];
 
+const EXPO_GROUP = "Expo";
+
+// Customer categories of the expo leads (Expo Category filter).
+const EXPO_CATEGORIES = [
+  "Solar Vendor / Dealer",
+  "Solar Installer / Sub-worker",
+  "Distributor / Wholesaler",
+  "Electrical Shop / Contractor",
+  "Company / Firm",
+  "Domestic / Personal Use",
+  "Builder / Construction",
+  "General Enquiry",
+];
+
+// Empty Add Lead form.
+const EMPTY_LEAD = {
+  lead_type: "New Lead",
+  company_name: "",
+  address: "",
+  decision_maker: "",
+  contact_no: "",
+  group_name: "",
+  sales_coordinator: "",
+  field_executive: "",
+};
 
 // Call status choices. The note popup and the Status filter both use this
 // list, so a status added here appears in both.
@@ -211,9 +238,7 @@ const DEFAULT_SOLAR_TEMPLATES = [
   },
 ];
 
-
 const SolarNewLeads = () => {
-
   const [leads, setLeads] = useState([]);
 
   const [showShopFinder, setShowShopFinder] = useState(false);
@@ -235,6 +260,9 @@ const SolarNewLeads = () => {
   const [districtFilter, setDistrictFilter] = useState("All");
 
   const [groupFilter, setGroupFilter] = useState("All");
+
+  // Shown when Group = Expo: "All" or a Customer Category.
+  const [expoCategoryFilter, setExpoCategoryFilter] = useState("All");
 
   const [leadTypeFilter, setLeadTypeFilter] = useState("All");
 
@@ -328,53 +356,20 @@ const SolarNewLeads = () => {
   const [showWhatsappLog, setShowWhatsappLog] = useState(false);
   const [whatsappLogInitialSearch, setWhatsappLogInitialSearch] = useState("");
 
-
-
-  const [newLead, setNewLead] = useState({
-
-    lead_type: "New Lead",
-
-    company_name: "",
-
-    address: "",
-
-    decision_maker: "",
-
-    contact_no: "",
-
-    group_name: "",
-
-    sales_coordinator: "",
-
-    field_executive: "",
-
-  });
-
-
+  const [newLead, setNewLead] = useState(EMPTY_LEAD);
 
   // Only Admin sees Assign Leads, the Assigned To filter and Delete.
   const isAdmin = userRole?.toLowerCase()?.trim() === "admin";
 
-
-
   useEffect(() => {
-
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
-
       if (!user) {
-
         setUserRole("");
-
         setLoggedInUser("");
-
         return;
-
       }
 
-
-
       try {
-
         // Logged-in user's name for WhatsApp messages and the send log.
         const nameSnap = await getDoc(doc(db, "Users", user.uid));
         const nameData = nameSnap.exists() ? nameSnap.data() : {};
@@ -387,219 +382,126 @@ const SolarNewLeads = () => {
             "User"
         );
 
-
-
         const roleRef = doc(db, "roles", user.uid);
 
         const roleSnap = await getDoc(roleRef);
 
-
-
         if (roleSnap.exists()) {
-
           const adminRole = roleSnap.data().role || "";
 
-
-
           if (adminRole.toLowerCase().trim() === "admin") {
-
             setUserRole("admin");
 
             return;
-
           }
-
         }
-
-
 
         const userRef = doc(db, "Users", user.uid);
 
         const userSnap = await getDoc(userRef);
 
-
-
         if (userSnap.exists()) {
-
           const userData = userSnap.data();
 
-
-
           console.log("USER DATA:", userData);
-
-
 
           setUserRole(userData.role || "");
 
           setPermissions(userData.permissions || []);
-
         }
-
       } catch (err) {
-
         console.log(err);
-
       }
-
     });
 
-
-
     return () => unsubscribe();
-
   }, []);
-
-
 
   useEffect(() => {
-
     apiFetch(`${API_BASE}get_solar_leads.php`)
-
       .then((res) => res.json())
-
       .then((data) => {
-
         console.log("SOLAR LEADS:", data);
 
-
-
         setLeads(Array.isArray(data) ? data : []);
-
         setLoading(false);
-
       })
-
       .catch((err) => {
-
         console.log("FETCH ERROR:", err);
 
-
-
         setLeads([]);
-
         setLoading(false);
-
       });
-
   }, []);
 
-
-
   const deleteNote = async (noteId) => {
-
     if (!window.confirm("Delete this note?")) return;
 
-
-
     try {
-
-      const response = await apiFetch(
-
-        `${API_BASE}delete_solar_note.php`,
-
-        {
-
-          method: "POST",
-
-          headers: {
-
-            "Content-Type": "application/json",
-
-          },
-
-          body: JSON.stringify({
-
-            note_id: noteId,
-
-          }),
-
-        }
-
-      );
-
-
+      const response = await apiFetch(`${API_BASE}delete_solar_note.php`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          note_id: noteId,
+        }),
+      });
 
       const result = await response.json();
 
-
-
       if (result.success) {
-
         openNotes(selectedLead);
-
       }
-
     } catch (error) {
-
       console.error(error);
-
     }
-
   };
-
-
 
   const getDistrict = (address) => {
-
     if (!address) return "";
 
-
-
     const districts = [
-
       "Thiruvananthapuram",
-
       "Kollam",
-
       "Pathanamthitta",
-
       "Alappuzha",
-
       "Kottayam",
-
       "Idukki",
-
       "Ernakulam",
-
       "Thrissur",
-
       "Palakkad",
-
       "Malappuram",
-
       "Kozhikode",
-
       "Wayanad",
-
       "Kannur",
-
       "Kasaragod",
-
     ];
 
-
-
     const found = districts.find((district) =>
-
       address.toLowerCase().includes(district.toLowerCase())
-
     );
 
-
-
     return found || "Others";
-
   };
 
-
-
   const districts = [
-
     ...new Set(leads.map((item) => getDistrict(item.address))),
-
   ].sort();
 
+  // ---------- Expo ----------
 
+
+  // Categories on the Expo Category filter: the standard list first, then
+  // any other category found on the leads.
+  const expoCategories = [
+    ...new Set([
+      ...EXPO_CATEGORIES,
+      ...leads
+        .filter((item) => item.group_name === EXPO_GROUP && item.expo_category)
+        .map((item) => item.expo_category),
+    ]),
+  ];
 
   // ---------- Lead assignment ----------
 
@@ -631,14 +533,9 @@ const SolarNewLeads = () => {
     );
   };
 
-
-
   const filteredLeads = Array.isArray(leads)
-
     ? leads
-
         .filter((item) => {
-
           // Search box matches name, phone, address, people, group, source
           // and status. Phone numbers also match ignoring spaces/dashes/+91.
           const term = search.trim().toLowerCase();
@@ -648,6 +545,7 @@ const SolarNewLeads = () => {
             [
               item.company_name,
               item.contact_no,
+              item.alt_contact_no,
               item.address,
               item.decision_maker,
               item.group_name,
@@ -659,37 +557,36 @@ const SolarNewLeads = () => {
               item.assigned_name,
               item.quotation_no,
               item.invoice_no,
+              item.expo_name,
+              item.expo_category,
+              item.product_interest,
+              item.remarks,
             ].some((value) =>
               String(value || "").toLowerCase().includes(term)
             ) ||
             (termDigits.length >= 3 &&
-              String(item.contact_no || "")
-                .replace(/\D/g, "")
-                .includes(termDigits));
-
-
+              [item.contact_no, item.alt_contact_no].some((phone) =>
+                String(phone || "")
+                  .replace(/\D/g, "")
+                  .includes(termDigits)
+              ));
 
           const matchesGroup =
-
             groupFilter === "All" || item.group_name === groupFilter;
 
-
+          // Expo Category filter (only shown when Group = Expo).
+          const matchesExpoCategory =
+            groupFilter !== EXPO_GROUP ||
+            expoCategoryFilter === "All" ||
+            (item.expo_category || "") === expoCategoryFilter;
 
           const matchesCoordinator =
-
             coordinatorFilter === "All" ||
-
             item.sales_coordinator === coordinatorFilter;
 
-
-
           const matchesExecutive =
-
             executiveFilter === "All" ||
-
             item.field_executive === executiveFilter;
-
-
 
           // Lead Type filter. Adding a note turns "New Lead" into
           // "Contacted Lead" and "Old Lead" into "Contacted Lead (Old)"
@@ -707,13 +604,9 @@ const SolarNewLeads = () => {
                 leadType === "Contacted Lead (Old)")) ||
             leadType === leadTypeFilter;
 
-
-
           const matchesStatus =
             statusFilter === "All" ||
             (item.call_status || "Not Contacted") === statusFilter;
-
-
 
           // Assigned To filter (Admin).
           const matchesAssigned =
@@ -722,61 +615,33 @@ const SolarNewLeads = () => {
               ? !item.assigned_uid
               : item.assigned_uid === assignedFilter);
 
-
-
           const matchesLetter =
-
             selectedLetter === "All" ||
-
             item.company_name?.charAt(0)?.toUpperCase() === selectedLetter;
 
-
-
           const matchesDistrict =
-
             districtFilter === "All" ||
-
             getDistrict(item.address) === districtFilter;
 
-
-
           return (
-
             matchesSearch &&
-
             matchesGroup &&
-
+            matchesExpoCategory &&
             matchesCoordinator &&
-
             matchesExecutive &&
-
             matchesLetter &&
-
             matchesLeadType &&
-
             matchesStatus &&
-
             matchesAssigned &&
-
             matchesDistrict
-
           );
-
         })
-
         .sort((a, b) =>
-
           (a.company_name || "").localeCompare(b.company_name || "")
-
         )
-
     : [];
 
-
-
   const alphabets = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
-
-
 
   // ---------- Lost Client report ----------
   const lostClients = Array.isArray(leads)
@@ -846,10 +711,11 @@ const SolarNewLeads = () => {
   };
 
   const resetFilters = () => {
-
     setSearch("");
 
     setGroupFilter("All");
+
+    setExpoCategoryFilter("All");
 
     setCoordinatorFilter("All");
 
@@ -864,124 +730,65 @@ const SolarNewLeads = () => {
     setStatusFilter("All");
 
     setAssignedFilter("All");
-
   };
 
-
-
   const deleteLead = async (id) => {
-
     const confirmDelete = window.confirm("Delete this lead?");
-
-
 
     if (!confirmDelete) return;
 
-
-
     try {
-
-      const response = await apiFetch(
-
-        `${API_BASE}delete_solar_lead.php`,
-
-        {
-
-          method: "POST",
-
-          headers: {
-
-            "Content-Type": "application/json",
-
-          },
-
-          body: JSON.stringify({
-
-            id,
-
-          }),
-
-        }
-
-      );
-
-
+      const response = await apiFetch(`${API_BASE}delete_solar_lead.php`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          id,
+        }),
+      });
 
       const result = await response.json();
 
-
-
       console.log(result);
 
-
-
       if (result.success !== false) {
-
         setLeads((prev) => prev.filter((item) => item.id !== id));
-
       }
-
     } catch (error) {
-
       console.log("DELETE ERROR:", error);
 
       alert(error.message || "Delete failed");
-
     }
-
   };
 
-
-
   const handleChange = (e) => {
-
     setNewLead({
-
       ...newLead,
 
       [e.target.name]: e.target.value,
-
     });
-
   };
 
-
-
   const openNotes = async (lead) => {
-
     setSelectedLead(lead);
 
     setShowNotesModal(true);
 
-
-
     try {
-
       const response = await apiFetch(
-
         `${API_BASE}get_solar_notes.php?lead_id=${lead.id}`
-
       );
-
-
 
       const data = await response.json();
 
-
-
       setNotes(Array.isArray(data) ? data : []);
-
     } catch (error) {
-
       console.log(error);
 
       setNotes([]);
-
     }
-
   };
-
-
 
   // ---------- Quick notes ----------
 
@@ -1051,24 +858,11 @@ const SolarNewLeads = () => {
   };
 
   const addNote = async () => {
-
-    if (
-
-      !newNote.trim() ||
-
-      !noteDate ||
-
-      (!followupDisabled && !followupDate)
-
-    ) {
-
+    if (!newNote.trim() || !noteDate || (!followupDisabled && !followupDate)) {
       alert("Enter note, note date and follow up date");
 
       return;
-
     }
-
-
 
     if (callStatus === "Quotation Sent" && !quotationNo.trim()) {
       alert("Enter the quotation number");
@@ -1087,58 +881,35 @@ const SolarNewLeads = () => {
       callStatus === "Quotation Sent" ? quotationNo.trim() : "";
     const noteInvoiceNo = callStatus === "Converted" ? invoiceNo.trim() : "";
 
-
-
     try {
+      const response = await apiFetch(`${API_BASE}add_solar_note.php`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          lead_id: selectedLead.id,
 
-      const response = await apiFetch(
+          note: newNote,
 
-        `${API_BASE}add_solar_note.php`,
+          added_by: loggedInUser,
 
-        {
+          note_date: noteDate,
 
-          method: "POST",
+          followup_date: noteFollowupDate,
 
-          headers: {
+          call_status: callStatus,
 
-            "Content-Type": "application/json",
+          quotation_no: noteQuotationNo,
 
-          },
-
-          body: JSON.stringify({
-
-            lead_id: selectedLead.id,
-
-            note: newNote,
-
-            added_by: loggedInUser,
-
-            note_date: noteDate,
-
-            followup_date: noteFollowupDate,
-
-            call_status: callStatus,
-
-            quotation_no: noteQuotationNo,
-
-            invoice_no: noteInvoiceNo,
-
-          }),
-
-        }
-
-      );
-
-
+          invoice_no: noteInvoiceNo,
+        }),
+      });
 
       const result = await response.json();
 
-
-
       if (result.success) {
-
         const newNoteObj = {
-
           id: result.id,
 
           note: newNote,
@@ -1156,10 +927,7 @@ const SolarNewLeads = () => {
           invoice_no: noteInvoiceNo,
 
           created_at: new Date().toLocaleString(),
-
         };
-
-
 
         setNotes([newNoteObj, ...notes]);
 
@@ -1191,8 +959,6 @@ const SolarNewLeads = () => {
 
         if (showCallsModal) loadCalls(callsDate);
 
-
-
         setNewNote("");
 
         setNoteDate("");
@@ -1204,20 +970,13 @@ const SolarNewLeads = () => {
         setQuotationNo("");
 
         setInvoiceNo("");
-
       }
-
     } catch (error) {
-
       console.log(error);
 
       alert(error.message || "Could not add note");
-
     }
-
   };
-
-
 
   // ---------- Calls by Date ----------
 
@@ -1770,38 +1529,18 @@ const SolarNewLeads = () => {
   };
 
   const openEditModal = (item) => {
-
     setEditLeadId(item.id);
 
-
-
     setNewLead({
-
+      ...EMPTY_LEAD,
+      ...Object.fromEntries(
+        Object.keys(EMPTY_LEAD).map((key) => [key, item[key] || ""])
+      ),
       lead_type: item.lead_type || "New Lead",
-
-      company_name: item.company_name || "",
-
-      address: item.address || "",
-
-      decision_maker: item.decision_maker || "",
-
-      contact_no: item.contact_no || "",
-
-      group_name: item.group_name || "",
-
-      sales_coordinator: item.sales_coordinator || "",
-
-      field_executive: item.field_executive || "",
-
     });
 
-
-
     setShowAddModal(true);
-
   };
-
-
 
   // ---------- Shop Finder ----------
 
@@ -1844,7 +1583,7 @@ const SolarNewLeads = () => {
   // "Add as Lead": open the Add Solar Lead form filled with the shop.
   const addShopAsLead = (shop) => {
     setEditLeadId(null);
-    setNewLead(shopToLead(shop));
+    setNewLead({ ...EMPTY_LEAD, ...shopToLead(shop) });
     setShowAddModal(true);
   };
 
@@ -1909,90 +1648,122 @@ const SolarNewLeads = () => {
   };
 
   const resetLeadForm = () => {
-
     setEditLeadId(null);
 
-
-
-    setNewLead({
-
-      lead_type: "New Lead",
-
-      company_name: "",
-
-      address: "",
-
-      decision_maker: "",
-
-      contact_no: "",
-
-      group_name: "",
-
-      sales_coordinator: "",
-
-      field_executive: "",
-
-    });
-
+    setNewLead(EMPTY_LEAD);
   };
 
+  // Add / Edit lead "Save" button.
+  const saveLead = async () => {
+    try {
+      const url = editLeadId
+        ? `${API_BASE}update_solar_lead.php`
+        : `${API_BASE}add_solar_lead.php`;
 
+      const payload = editLeadId
+        ? {
+            id: editLeadId,
+
+            ...newLead,
+          }
+        : newLead;
+
+      const response = await apiFetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const result = await response.json();
+
+      console.log(result);
+
+      if (!result.success) {
+        alert(editLeadId ? "Failed to update lead" : "Failed to add lead");
+        return;
+      }
+
+      if (editLeadId) {
+        setLeads((prev) =>
+          prev.map((lead) =>
+            String(lead.id) === String(editLeadId)
+              ? {
+                  ...lead,
+
+                  ...newLead,
+                }
+              : lead
+          )
+        );
+
+        alert("Lead Updated Successfully");
+      } else {
+        setLeads((prev) => [
+          ...prev,
+
+          {
+            ...newLead,
+
+            id: result.id,
+
+            // A member's new lead is assigned to them (add_solar_lead.php).
+            assigned_uid: result.assigned_uid || null,
+
+            assigned_name: result.assigned_name || null,
+          },
+        ]);
+
+        alert("Lead Added Successfully");
+      }
+
+      resetLeadForm();
+
+      setShowAddModal(false);
+    } catch (error) {
+      console.log(error);
+
+      alert(error.message || "Server Error");
+    }
+  };
+
+  // Filter grid: one column per filter on wide screens.
+  const filterColumnCount =
+    6 + (isAdmin ? 1 : 0) + (groupFilter === EXPO_GROUP ? 1 : 0);
+  const filterGridClass =
+    filterColumnCount === 8
+      ? "xl:grid-cols-[2fr_repeat(8,minmax(0,1fr))]"
+      : filterColumnCount === 7
+      ? "xl:grid-cols-[2fr_repeat(7,minmax(0,1fr))]"
+      : "xl:grid-cols-[2fr_repeat(6,minmax(0,1fr))]";
 
   if (
-
     userRole?.toLowerCase()?.trim() === "sales" &&
-
     permissions.includes("lr")
-
   ) {
-
     return (
-
       <div className="dashboard-wrapper">
-
         <Banner />
 
-
-
         <div className="min-h-screen flex items-center justify-center">
-
-          <h1 className="text-3xl font-bold text-red-600">
-
-            Access Denied
-
-          </h1>
-
+          <h1 className="text-3xl font-bold text-red-600">Access Denied</h1>
         </div>
-
       </div>
-
     );
-
   }
 
-
-
   return (
-
     <div className="min-h-screen bg-[#dfe7f3]">
-
       <div className="print:hidden">
         <Banner />
       </div>
 
-
-
       <div className="bg-gradient-to-r from-blue-700 to-blue-400 py-5 shadow-lg print:hidden">
-
         <h1 className="text-center text-2xl sm:text-3xl md:text-4xl font-bold text-white px-2">
-
           {showLostReport ? "Solar Lost Client Report" : "Solar New Leads"}
-
         </h1>
-
       </div>
-
-
 
       {showLostReport ? (
         /* ---------- LOST CLIENT REPORT (shown in place of the lead list) ---------- */
@@ -2174,1348 +1945,877 @@ const SolarNewLeads = () => {
           </div>
         </div>
       ) : (
-      <div className="p-2 sm:p-4 md:p-6">
+        <div className="p-2 sm:p-4 md:p-6">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2 mb-3">
+            <button
+              onClick={() => {
+                resetLeadForm();
 
-        <div className="flex justify-between flex-wrap gap-3 mb-3">
+                setShowAddModal(true);
+              }}
+              className="bg-green-600 hover:bg-green-700 transition text-white h-9 px-4 rounded-lg font-semibold shadow text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              + Add Solar Lead
+            </button>
 
-          <button
+            <button
+              onClick={() => setShowShopFinder((v) => !v)}
+              className="bg-indigo-600 hover:bg-indigo-700 transition text-white h-9 px-4 rounded-lg font-semibold shadow text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              🔎 Find Shops
+            </button>
 
-            onClick={() => {
+            <button
+              onClick={() => openWhatsappLog()}
+              className="bg-[#075e54] hover:bg-[#054c44] transition text-white h-9 px-4 rounded-lg font-semibold shadow text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <FaWhatsapp className="text-base" /> WhatsApp Log ({whatsappLog.length})
+            </button>
+          </div>
 
-              resetLeadForm();
+          {/* SHOP FINDER (web scraper) */}
+          {showShopFinder && (
+            <ShopFinderPanel
+              defaultQuery="solar shops in Kochi"
+              onClose={() => setShowShopFinder(false)}
+              isExisting={isShopAlreadyLead}
+              onAddAll={addShopsAsLeads}
+              onAddLead={addShopAsLead}
+            />
+          )}
 
-              setShowAddModal(true);
+          {/* FILTERS: all on one line on wide screens, buttons below */}
+          <div className="bg-white rounded-2xl shadow p-3 sm:p-4">
+            <div className={`grid grid-cols-2 md:grid-cols-3 gap-3 ${filterGridClass}`}>
+              <div className="col-span-2 md:col-span-3 xl:col-span-1">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Search Lead
+                </label>
 
-            }}
+                <input
+                  type="text"
+                  placeholder="Name, phone, address..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full h-9 border border-gray-300 rounded-lg px-3 text-sm outline-none focus:border-blue-500"
+                />
+              </div>
 
-            className="bg-green-600 hover:bg-green-700 transition text-white px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-semibold shadow-lg text-sm sm:text-base w-full sm:w-auto"
-
-          >
-
-            + Add Solar Lead
-
-          </button>
-
-          <button
-            onClick={() => setShowShopFinder((v) => !v)}
-            className="bg-indigo-600 hover:bg-indigo-700 transition text-white px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-semibold shadow-lg text-sm sm:text-base w-full sm:w-auto"
-          >
-            🔎 Find Shops
-          </button>
-
-          <button
-            onClick={() => openWhatsappLog()}
-            className="bg-[#075e54] hover:bg-[#054c44] transition text-white px-4 sm:px-6 py-2 sm:py-3 rounded-xl font-semibold shadow-lg text-sm sm:text-base w-full sm:w-auto inline-flex items-center justify-center gap-2"
-          >
-            <FaWhatsapp className="text-lg" /> WhatsApp Log ({whatsappLog.length})
-          </button>
-
-        </div>
-
-        {/* SHOP FINDER (web scraper) */}
-        {showShopFinder && (
-          <ShopFinderPanel
-            defaultQuery="solar shops in Kochi"
-            onClose={() => setShowShopFinder(false)}
-            isExisting={isShopAlreadyLead}
-            onAddAll={addShopsAsLeads}
-            onAddLead={addShopAsLead}
-          />
-        )}
-
-
-
-        {/* FILTERS: all on one line on wide screens, buttons below */}
-        <div className="bg-white rounded-2xl shadow p-3 sm:p-4">
-          <div
-            className={`grid grid-cols-2 md:grid-cols-3 gap-3 ${
-              isAdmin
-                ? "xl:grid-cols-[2fr_repeat(7,minmax(0,1fr))]"
-                : "xl:grid-cols-[2fr_repeat(6,minmax(0,1fr))]"
-            }`}
-          >
-            <div className="col-span-2 md:col-span-3 xl:col-span-1">
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Search Lead
-              </label>
-
-              <input
-                type="text"
-                placeholder="Name, phone, address..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full h-9 border border-gray-300 rounded-lg px-3 text-sm outline-none focus:border-blue-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Group
-              </label>
-
-              <select
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value)}
-                className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
-              >
-                <option>All</option>
-                <option>Solar Distributors</option>
-                <option>Solar Customers</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Sales Coordinator
-              </label>
-
-              <select
-                value={coordinatorFilter}
-                onChange={(e) => setCoordinatorFilter(e.target.value)}
-                className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
-              >
-                <option>All</option>
-
-                {[...new Set(leads.map((item) => item.sales_coordinator))]
-                  .filter(Boolean)
-                  .map((coordinator, index) => (
-                    <option key={index}>{coordinator}</option>
-                  ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Field Executive
-              </label>
-
-              <select
-                value={executiveFilter}
-                onChange={(e) => setExecutiveFilter(e.target.value)}
-                className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
-              >
-                <option>All</option>
-
-                {[...new Set(leads.map((item) => item.field_executive))]
-                  .filter(Boolean)
-                  .map((executive, index) => (
-                    <option key={index}>{executive}</option>
-                  ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Lead Type
-              </label>
-
-              <select
-                value={leadTypeFilter}
-                onChange={(e) => setLeadTypeFilter(e.target.value)}
-                className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
-              >
-                <option value="All">All</option>
-                <option value="all_new">New Leads (all)</option>
-                <option value="New Lead">New - Not Contacted</option>
-                <option value="Contacted Lead">New - Contacted</option>
-                <option value="all_old">Old Leads (all)</option>
-                <option value="Old Lead">Old - Not Contacted</option>
-                <option value="Contacted Lead (Old)">Old - Contacted</option>
-                <option value="all_contacted">All Contacted</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                District
-              </label>
-
-              <select
-                value={districtFilter}
-                onChange={(e) => setDistrictFilter(e.target.value)}
-                className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
-              >
-                <option>All</option>
-
-                {districts.map((district, index) => (
-                  <option key={index}>{district}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Status
-              </label>
-
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
-              >
-                <option>All</option>
-
-                {CALL_STATUSES.map((status) => (
-                  <option key={status}>{status}</option>
-                ))}
-              </select>
-            </div>
-
-            {isAdmin && (
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Assigned To
+                  Group
                 </label>
 
                 <select
-                  value={assignedFilter}
-                  onChange={(e) => setAssignedFilter(e.target.value)}
+                  value={groupFilter}
+                  onChange={(e) => {
+                    setGroupFilter(e.target.value);
+                    setExpoCategoryFilter("All");
+                  }}
                   className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
                 >
-                  <option value="All">All</option>
-                  <option value="unassigned">Not assigned</option>
-
-                  {assignedMembers.map(([uid, name]) => (
-                    <option key={uid} value={uid}>
-                      {name}
-                    </option>
+                  <option>All</option>
+                  {LEAD_GROUPS.map((group) => (
+                    <option key={group}>{group}</option>
                   ))}
                 </select>
               </div>
-            )}
-          </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 mt-3">
-            <span className="bg-blue-600 text-white px-3 py-1.5 rounded-lg font-semibold text-xs">
-              Total Leads : {filteredLeads.length}
-            </span>
+              {groupFilter === EXPO_GROUP && (
+                <div>
+                  <label className="block text-xs font-semibold text-purple-700 mb-1">
+                    Expo Category
+                  </label>
 
-            <button
-              onClick={resetFilters}
-              className="bg-red-500 hover:bg-red-600 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
-            >
-              Reset
-            </button>
+                  <select
+                    value={expoCategoryFilter}
+                    onChange={(e) => setExpoCategoryFilter(e.target.value)}
+                    className="w-full h-9 border border-purple-300 bg-purple-50 rounded-lg px-2 text-sm"
+                  >
+                    <option value="All">All</option>
+                    {expoCategories.map((category) => (
+                      <option key={category} value={category}>
+                        {category} (
+                        {
+                          leads.filter(
+                            (item) =>
+                              item.group_name === EXPO_GROUP &&
+                              item.expo_category === category
+                          ).length
+                        }
+                        )
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
-            <button
-              onClick={() => openCallsModal()}
-              className="bg-indigo-600 hover:bg-indigo-700 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
-            >
-              📞 Calls by Date
-            </button>
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Sales Coordinator
+                </label>
 
-            <button
-              onClick={() => {
-                setShowLostReport(true);
-                window.scrollTo(0, 0);
-              }}
-              className="bg-orange-500 hover:bg-orange-600 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
-            >
-              📉 Lost Clients ({lostCount})
-            </button>
+                <select
+                  value={coordinatorFilter}
+                  onChange={(e) => setCoordinatorFilter(e.target.value)}
+                  className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
+                >
+                  <option>All</option>
 
-            {isAdmin && (
+                  {[...new Set(leads.map((item) => item.sales_coordinator))]
+                    .filter(Boolean)
+                    .map((coordinator, index) => (
+                      <option key={index}>{coordinator}</option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Field Executive
+                </label>
+
+                <select
+                  value={executiveFilter}
+                  onChange={(e) => setExecutiveFilter(e.target.value)}
+                  className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
+                >
+                  <option>All</option>
+
+                  {[...new Set(leads.map((item) => item.field_executive))]
+                    .filter(Boolean)
+                    .map((executive, index) => (
+                      <option key={index}>{executive}</option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Lead Type
+                </label>
+
+                <select
+                  value={leadTypeFilter}
+                  onChange={(e) => setLeadTypeFilter(e.target.value)}
+                  className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
+                >
+                  <option value="All">All</option>
+                  <option value="all_new">New Leads (all)</option>
+                  <option value="New Lead">New - Not Contacted</option>
+                  <option value="Contacted Lead">New - Contacted</option>
+                  <option value="all_old">Old Leads (all)</option>
+                  <option value="Old Lead">Old - Not Contacted</option>
+                  <option value="Contacted Lead (Old)">Old - Contacted</option>
+                  <option value="all_contacted">All Contacted</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  District
+                </label>
+
+                <select
+                  value={districtFilter}
+                  onChange={(e) => setDistrictFilter(e.target.value)}
+                  className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
+                >
+                  <option>All</option>
+
+                  {districts.map((district, index) => (
+                    <option key={index}>{district}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Status
+                </label>
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
+                >
+                  <option>All</option>
+
+                  {CALL_STATUSES.map((status) => (
+                    <option key={status}>{status}</option>
+                  ))}
+                </select>
+              </div>
+
+              {isAdmin && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">
+                    Assigned To
+                  </label>
+
+                  <select
+                    value={assignedFilter}
+                    onChange={(e) => setAssignedFilter(e.target.value)}
+                    className="w-full h-9 border border-gray-300 rounded-lg px-2 text-sm"
+                  >
+                    <option value="All">All</option>
+                    <option value="unassigned">Not assigned</option>
+
+                    {assignedMembers.map(([uid, name]) => (
+                      <option key={uid} value={uid}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 mt-3">
+              <span className="bg-blue-600 text-white px-3 py-1.5 rounded-lg font-semibold text-xs">
+                Total Leads : {filteredLeads.length}
+              </span>
+
               <button
-                onClick={() => setShowAssignModal(true)}
-                className="bg-teal-600 hover:bg-teal-700 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
+                onClick={resetFilters}
+                className="bg-red-500 hover:bg-red-600 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
               >
-                👥 Assign Leads
+                Reset
               </button>
-            )}
-          </div>
-        </div>
 
-        {/* A-Z: small buttons on one strip */}
-        <div className="bg-white rounded-xl shadow px-2 py-2 mt-3">
-          <div className="flex flex-wrap gap-1 justify-center">
-            {alphabets.map((letter) => (
               <button
-                key={letter}
-                onClick={() => setSelectedLetter(letter)}
-                className={`w-7 h-7 rounded-md border text-xs font-semibold transition ${
-                  selectedLetter === letter
-                    ? "bg-blue-700 text-white border-blue-700"
-                    : "bg-white text-blue-700 border-blue-300 hover:bg-blue-50"
+                onClick={() => openCallsModal()}
+                className="bg-indigo-600 hover:bg-indigo-700 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
+              >
+                📞 Calls by Date
+              </button>
+
+              <button
+                onClick={() => {
+                  setShowLostReport(true);
+                  window.scrollTo(0, 0);
+                }}
+                className="bg-orange-500 hover:bg-orange-600 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
+              >
+                📉 Lost Clients ({lostCount})
+              </button>
+
+              {isAdmin && (
+                <button
+                  onClick={() => setShowAssignModal(true)}
+                  className="bg-teal-600 hover:bg-teal-700 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
+                >
+                  👥 Assign Leads
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* A-Z: small buttons on one strip */}
+          <div className="bg-white rounded-xl shadow px-2 py-2 mt-3">
+            <div className="flex flex-wrap gap-1 justify-center">
+              {alphabets.map((letter) => (
+                <button
+                  key={letter}
+                  onClick={() => setSelectedLetter(letter)}
+                  className={`w-7 h-7 rounded-md border text-xs font-semibold transition ${
+                    selectedLetter === letter
+                      ? "bg-blue-700 text-white border-blue-700"
+                      : "bg-white text-blue-700 border-blue-300 hover:bg-blue-50"
+                  }`}
+                >
+                  {letter}
+                </button>
+              ))}
+
+              <button
+                onClick={() => setSelectedLetter("All")}
+                className={`px-2 h-7 rounded-md border text-xs font-semibold transition ${
+                  selectedLetter === "All"
+                    ? "bg-black text-white border-black"
+                    : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
                 }`}
               >
-                {letter}
+                All
               </button>
-            ))}
-
-            <button
-              onClick={() => setSelectedLetter("All")}
-              className={`px-2 h-7 rounded-md border text-xs font-semibold transition ${
-                selectedLetter === "All"
-                  ? "bg-black text-white border-black"
-                  : "bg-white text-gray-700 border-gray-300 hover:bg-gray-50"
-              }`}
-            >
-              All
-            </button>
+            </div>
           </div>
-        </div>
 
-        {/* MOBILE CARD VIEW */}
+          {/* MOBILE CARD VIEW */}
 
-        <div className="block lg:hidden space-y-4 mt-3">
+          <div className="block lg:hidden space-y-4 mt-3">
+            {filteredLeads.map((item, index) => (
+              <div key={item.id} className="bg-white rounded-2xl shadow p-4">
+                <div className="flex justify-between items-start gap-3">
+                  <div>
+                    <h2 className="font-bold text-blue-700 text-lg">
+                      {item.company_name}
+                    </h2>
 
-          {filteredLeads.map((item, index) => (
+                    <p className="text-sm text-gray-500 mt-1">{item.address}</p>
+                  </div>
 
-            <div
-
-              key={item.id}
-
-              className="bg-white rounded-2xl shadow p-4"
-
-            >
-
-              <div className="flex justify-between items-start gap-3">
-
-                <div>
-
-                  <h2 className="font-bold text-blue-700 text-lg">
-
-                    {item.company_name}
-
-                  </h2>
-
-
-
-                  <p className="text-sm text-gray-500 mt-1">
-
-                    {item.address}
-
-                  </p>
-
+                  <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
+                    #{index + 1}
+                  </span>
                 </div>
 
-
-
-                <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
-
-                  #{index + 1}
-
-                </span>
-
-              </div>
-
-
-
-              <div className="mt-4 space-y-2 text-sm">
-
-                <p>
-
-                  <strong>Decision Maker:</strong>{" "}
-
-                  {item.decision_maker || "-"}
-
-                </p>
-
-
-
-                <p>
-
-                  <strong>Contact:</strong>{" "}
-
-                  {item.contact_no || "-"}
-
-                </p>
-
-
-
-                <p>
-
-                  <strong>Coordinator:</strong>{" "}
-
-                  {item.sales_coordinator || "-"}
-
-                </p>
-
-
-
-                <p>
-
-                  <strong>Executive:</strong>{" "}
-
-                  {item.field_executive || "-"}
-
-                </p>
-
-
-
-                {isAdmin && (
+                <div className="mt-4 space-y-2 text-sm">
                   <p>
-                    <strong>Assigned To:</strong>{" "}
-                    {item.assigned_name || "Not assigned"}
+                    <strong>Decision Maker:</strong> {item.decision_maker || "-"}
                   </p>
-                )}
 
-
-
-                <p>
-
-                  <strong>Status:</strong>{" "}
-
-                  <span
-                    className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${statusBadgeClass(
-                      item.call_status
-                    )}`}
-                  >
-                    {item.call_status || "Not Contacted"}
-                  </span>
-
-                </p>
-
-
-
-                <p>
-                  <strong>Call Date:</strong>{" "}
-                  {item.last_call_date ? String(item.last_call_date).slice(0, 10) : "-"}
-                </p>
-
-
-
-                <p>
-                  <strong>Follow Up:</strong> {item.followup_date || "-"}
-                </p>
-
-
-
-                {item.quotation_no && (
                   <p>
-                    <strong>Quotation No:</strong> {item.quotation_no}
+                    <strong>Contact:</strong> {item.contact_no || "-"}
+                    {item.alt_contact_no && ` / ${item.alt_contact_no}`}
                   </p>
-                )}
 
+                  {item.group_name === EXPO_GROUP && (
+                    <>
+                      <p>
+                        <strong>Expo:</strong>{" "}
+                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800">
+                          {item.expo_category || "Expo"}
+                        </span>{" "}
+                        <span className="text-xs text-gray-500">{item.expo_name}</span>
+                      </p>
 
+                      {item.product_interest && (
+                        <p>
+                          <strong>Interest:</strong> {item.product_interest}
+                        </p>
+                      )}
 
-                {item.invoice_no && (
+                      {item.remarks && (
+                        <p className="text-orange-700">
+                          <strong>Remarks:</strong> {item.remarks}
+                        </p>
+                      )}
+                    </>
+                  )}
+
                   <p>
-                    <strong>Invoice No:</strong> {item.invoice_no}
+                    <strong>Coordinator:</strong> {item.sales_coordinator || "-"}
                   </p>
-                )}
 
-              </div>
+                  <p>
+                    <strong>Executive:</strong> {item.field_executive || "-"}
+                  </p>
 
+                  {isAdmin && (
+                    <p>
+                      <strong>Assigned To:</strong>{" "}
+                      {item.assigned_name || "Not assigned"}
+                    </p>
+                  )}
 
+                  <p>
+                    <strong>Status:</strong>{" "}
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${statusBadgeClass(
+                        item.call_status
+                      )}`}
+                    >
+                      {item.call_status || "Not Contacted"}
+                    </span>
+                  </p>
 
-              <div className="flex flex-wrap gap-2 mt-4">
+                  <p>
+                    <strong>Call Date:</strong>{" "}
+                    {item.last_call_date ? String(item.last_call_date).slice(0, 10) : "-"}
+                  </p>
 
-                <button
+                  <p>
+                    <strong>Follow Up:</strong> {item.followup_date || "-"}
+                  </p>
 
-                  onClick={() => openNotes(item)}
+                  {item.quotation_no && (
+                    <p>
+                      <strong>Quotation No:</strong> {item.quotation_no}
+                    </p>
+                  )}
 
-                  className="bg-blue-100 text-blue-700 px-3 py-2 rounded-lg text-sm"
+                  {item.invoice_no && (
+                    <p>
+                      <strong>Invoice No:</strong> {item.invoice_no}
+                    </p>
+                  )}
+                </div>
 
-                >
-
-                  Notes
-
-                </button>
-
-
-
-                <button
-                  onClick={() => openWhatsappModal(item)}
-                  className="bg-green-100 text-green-700 px-3 py-2 rounded-lg text-sm inline-flex items-center gap-1"
-                >
-                  <FaWhatsapp className="text-base" /> WhatsApp
-                </button>
-
-
-
-                <button
-
-                  onClick={() => openEditModal(item)}
-
-                  className="bg-yellow-100 px-3 py-2 rounded-lg text-sm"
-
-                >
-
-                  Edit
-
-                </button>
-
-
-
-                {isAdmin && (
+                <div className="flex flex-wrap gap-2 mt-4">
                   <button
-                    onClick={() => deleteLead(item.id)}
-                    className="bg-red-100 px-3 py-2 rounded-lg text-sm"
+                    onClick={() => openNotes(item)}
+                    className="bg-blue-100 text-blue-700 px-3 py-2 rounded-lg text-sm"
                   >
-                    Delete
+                    Notes
                   </button>
-                )}
 
+                  <button
+                    onClick={() => openWhatsappModal(item)}
+                    className="bg-green-100 text-green-700 px-3 py-2 rounded-lg text-sm inline-flex items-center gap-1"
+                  >
+                    <FaWhatsapp className="text-base" /> WhatsApp
+                  </button>
+
+                  <button
+                    onClick={() => openEditModal(item)}
+                    className="bg-yellow-100 px-3 py-2 rounded-lg text-sm"
+                  >
+                    Edit
+                  </button>
+
+                  {isAdmin && (
+                    <button
+                      onClick={() => deleteLead(item.id)}
+                      className="bg-red-100 px-3 py-2 rounded-lg text-sm"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
               </div>
+            ))}
+          </div>
 
-            </div>
+          {/* DESKTOP TABLE */}
 
-          ))}
+          <div className="bg-white rounded-2xl shadow-xl overflow-x-auto mt-3">
+            {loading ? (
+              <div className="p-10 text-center text-xl font-semibold text-gray-500">
+                Loading...
+              </div>
+            ) : (
+              <table className="hidden lg:table w-full min-w-[1560px] text-xs sm:text-sm table-fixed">
+                <colgroup>
+                  <col className="w-[60px]" />
 
-        </div>
+                  <col className="w-[180px]" />
 
+                  <col className="w-[220px]" />
 
+                  <col className="w-[150px]" />
 
-        {/* DESKTOP TABLE */}
+                  <col className="w-[130px]" />
 
-        <div className="bg-white rounded-2xl shadow-xl overflow-x-auto mt-3">
-
-          {loading ? (
-
-            <div className="p-10 text-center text-xl font-semibold text-gray-500">
-
-              Loading...
-
-            </div>
-
-          ) : (
-
-            <table className="hidden lg:table w-full min-w-[1560px] text-xs sm:text-sm table-fixed">
-
-              <colgroup>
-
-                <col className="w-[60px]" />
-
-                <col className="w-[180px]" />
-
-                <col className="w-[220px]" />
-
-                <col className="w-[150px]" />
-
-                <col className="w-[130px]" />
-
-                <col className="w-[150px]" />
-
-                {/* Hidden for now: Sales Coordinator / Field Executive
-                <col className="w-[150px]" />
-
-                <col className="w-[150px]" />
-                */}
-
-                <col className="w-[120px]" />
-
-                <col className="w-[110px]" />
-
-                <col className="w-[140px]" />
-
-                <col className="w-[100px]" />
-
-                <col className="w-[130px]" />
-
-                <col className="w-[160px]" />
-
-              </colgroup>
-
-
-
-              <thead className="bg-[#173b96] text-white">
-
-                <tr>
-
-                  <th className="p-3 text-left align-top break-words whitespace-normal">S.No</th>
-
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Company Name</th>
-
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Address</th>
-
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Decision Maker</th>
-
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Contact No</th>
-
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Group</th>
+                  <col className="w-[170px]" />
 
                   {/* Hidden for now: Sales Coordinator / Field Executive
-                  <th className="p-3 text-left align-top break-words whitespace-normal">
+                  <col className="w-[150px]" />
 
-                    Sales Coordinator
-
-                  </th>
-
-                  <th className="p-3 text-left align-top break-words whitespace-normal">
-
-                    Field Executive
-
-                  </th>
+                  <col className="w-[150px]" />
                   */}
 
-                  <th className="p-3 text-left align-top break-words whitespace-normal">
+                  <col className="w-[120px]" />
 
-                    Call Date
+                  <col className="w-[110px]" />
 
-                  </th>
+                  <col className="w-[140px]" />
 
-                  <th className="p-3 text-left align-top break-words whitespace-normal">
+                  <col className="w-[100px]" />
 
-                    Follow Up Date
+                  <col className="w-[130px]" />
 
-                  </th>
+                  <col className="w-[160px]" />
+                </colgroup>
 
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Call Status</th>
+                <thead className="bg-[#173b96] text-white">
+                  <tr>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">S.No</th>
 
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Notes</th>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Company Name</th>
 
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Lead Type</th>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Address</th>
 
-                  <th className="p-3 text-left align-top break-words whitespace-normal">Action</th>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Decision Maker</th>
 
-                </tr>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Contact No</th>
 
-              </thead>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Group</th>
 
+                    {/* Hidden for now: Sales Coordinator / Field Executive
+                    <th className="p-3 text-left align-top break-words whitespace-normal">
+                      Sales Coordinator
+                    </th>
 
+                    <th className="p-3 text-left align-top break-words whitespace-normal">
+                      Field Executive
+                    </th>
+                    */}
 
-              <tbody>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">
+                      Call Date
+                    </th>
 
-                {filteredLeads.length > 0 ? (
+                    <th className="p-3 text-left align-top break-words whitespace-normal">
+                      Follow Up Date
+                    </th>
 
-                  filteredLeads.map((item, index) => (
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Call Status</th>
 
-                    <tr
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Notes</th>
 
-                      key={item.id}
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Lead Type</th>
 
-                      className="border-b bg-[#dff3df] hover:bg-[#cceacc]"
+                    <th className="p-3 text-left align-top break-words whitespace-normal">Action</th>
+                  </tr>
+                </thead>
 
-                    >
+                <tbody>
+                  {filteredLeads.length > 0 ? (
+                    filteredLeads.map((item, index) => (
+                      <tr
+                        key={item.id}
+                        className="border-b bg-[#dff3df] hover:bg-[#cceacc]"
+                      >
+                        <td className="p-3 align-top break-words whitespace-normal">
+                          {index + 1}
+                        </td>
 
-                      <td className="p-3 align-top break-words whitespace-normal">
+                        <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
+                          {item.company_name || "-"}
 
-                        {index + 1}
-
-                      </td>
-
-
-
-                      <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
-
-                        {item.company_name || "-"}
-
-                        {/* Assigned member (Admin only) */}
-                        {isAdmin && (
-                          <div
-                            className={`mt-1 inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                              item.assigned_name
-                                ? "bg-teal-100 text-teal-800"
-                                : "bg-gray-100 text-gray-500"
-                            }`}
-                          >
-                            👤 {item.assigned_name || "Not assigned"}
-                          </div>
-                        )}
-
-                      </td>
-
-
-
-                      <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
-
-                        <div className="break-words whitespace-normal">
-
-                          {item.address || "-"}
-
-                        </div>
-
-                      </td>
-
-
-
-                      <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
-
-                        {item.decision_maker || "-"}
-
-                      </td>
-
-
-
-                      <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
-
-                        {item.contact_no || "-"}
-
-                      </td>
-
-
-
-                      <td className="p-3 align-top break-words whitespace-normal">
-
-                        {item.group_name || "-"}
-
-                      </td>
-
-
-
-                      {/* Hidden for now: Sales Coordinator / Field Executive
-                      <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
-
-                        {item.sales_coordinator || "-"}
-
-                      </td>
-
-
-
-                      <td className="p-3 align-top break-words whitespace-normal">
-
-                        {item.field_executive || "-"}
-
-                      </td>
-                      */}
-
-
-
-                      {/* Date of the latest call note */}
-                      <td className="p-3 align-top whitespace-normal">
-
-                        {item.last_call_date ? String(item.last_call_date).slice(0, 10) : "-"}
-
-                      </td>
-
-
-
-                      <td className="p-3 align-top whitespace-normal">
-
-                        {item.followup_date || "-"}
-
-                      </td>
-
-
-
-                      <td className="p-3 align-top break-words whitespace-normal">
-
-                        <span
-
-                          className={`inline-block max-w-full px-3 py-1 rounded-full text-xs font-semibold break-words whitespace-normal ${statusBadgeClass(
-                            item.call_status
-                          )}`}
-
-                        >
-
-                          {item.call_status || "Not Contacted"}
-
-                        </span>
-
-
-
-                        {item.quotation_no && (
-                          <div className="mt-1 text-[11px] text-indigo-700">
-                            🧾 Qtn: {item.quotation_no}
-                          </div>
-                        )}
-
-                        {item.invoice_no && (
-                          <div className="mt-1 text-[11px] text-emerald-700">
-                            💰 Inv: {item.invoice_no}
-                          </div>
-                        )}
-
-                      </td>
-
-
-
-                      <td className="p-3 align-top">
-
-                        <button
-
-                          onClick={() => openNotes(item)}
-
-                          className="text-blue-600 font-semibold hover:underline whitespace-nowrap"
-
-                        >
-
-                          📝 Notes
-
-                        </button>
-
-                      </td>
-
-
-
-                      <td className="p-3 align-top break-words whitespace-normal">
-
-                        <span
-
-                          className={`inline-block max-w-full px-3 py-1 rounded-full text-xs font-semibold break-words whitespace-normal ${
-
-                            item.lead_type === "New Lead"
-
-                              ? "bg-green-100 text-green-700"
-
-                              : item.lead_type === "Old Lead"
-
-                              ? "bg-orange-100 text-orange-700"
-
-                              : item.lead_type === "Contacted Lead"
-
-                              ? "bg-blue-100 text-blue-700"
-
-                              : item.lead_type === "Contacted Lead (Old)"
-
-                              ? "bg-purple-100 text-purple-700"
-
-                              : "bg-gray-100 text-gray-700"
-
-                          }`}
-
-                        >
-
-                          {item.lead_type || "-"}
-
-                        </span>
-
-                      </td>
-
-
-
-                      <td className="p-3 align-top">
-
-                        <div className="flex flex-wrap gap-2">
-
-                          <button
-                            onClick={() => openWhatsappModal(item)}
-                            className="bg-green-100 hover:bg-green-200 transition px-3 py-2 rounded-lg"
-                            title="WhatsApp"
-                          >
-                            <FaWhatsapp className="text-green-600 text-lg" />
-                          </button>
-
-
-
-                          <button
-
-                            onClick={() => openEditModal(item)}
-
-                            className="bg-yellow-100 hover:bg-yellow-200 transition px-3 py-2 rounded-lg"
-
-                            title="Edit"
-
-                          >
-
-                            ✏️
-
-                          </button>
-
-
-
+                          {/* Assigned member (Admin only) */}
                           {isAdmin && (
-                            <button
-                              onClick={() => deleteLead(item.id)}
-                              className="bg-red-100 hover:bg-red-200 transition px-3 py-2 rounded-lg"
-                              title="Delete"
+                            <div
+                              className={`mt-1 inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                                item.assigned_name
+                                  ? "bg-teal-100 text-teal-800"
+                                  : "bg-gray-100 text-gray-500"
+                              }`}
                             >
-                              🗑️
-                            </button>
+                              👤 {item.assigned_name || "Not assigned"}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
+                          <div className="break-words whitespace-normal">
+                            {item.address || "-"}
+                          </div>
+                        </td>
+
+                        <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
+                          {item.decision_maker || "-"}
+                        </td>
+
+                        <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
+                          {item.contact_no || "-"}
+
+                          {item.alt_contact_no && (
+                            <div className="text-[11px] text-gray-600">
+                              Alt: {item.alt_contact_no}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="p-3 align-top break-words whitespace-normal">
+                          {item.group_name || "-"}
+
+                          {/* Expo lead: category, expo, interest, remarks */}
+                          {item.group_name === EXPO_GROUP && (
+                            <>
+                              <div className="mt-1 inline-block max-w-full px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-100 text-purple-800 break-words whitespace-normal">
+                                {item.expo_category || "No category"}
+                              </div>
+
+                              {item.expo_name && (
+                                <div className="mt-1 text-[11px] text-gray-500">
+                                  🎪 {item.expo_name}
+                                </div>
+                              )}
+
+                              {item.product_interest && (
+                                <div className="mt-1 text-[11px] text-gray-700">
+                                  🛒 {item.product_interest}
+                                </div>
+                              )}
+
+                              {item.remarks && (
+                                <div className="mt-1 text-[11px] text-orange-700">
+                                  ⚠ {item.remarks}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </td>
+
+                        {/* Hidden for now: Sales Coordinator / Field Executive
+                        <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
+                          {item.sales_coordinator || "-"}
+                        </td>
+
+                        <td className="p-3 align-top break-words whitespace-normal">
+                          {item.field_executive || "-"}
+                        </td>
+                        */}
+
+                        {/* Date of the latest call note */}
+                        <td className="p-3 align-top whitespace-normal">
+                          {item.last_call_date ? String(item.last_call_date).slice(0, 10) : "-"}
+                        </td>
+
+                        <td className="p-3 align-top whitespace-normal">
+                          {item.followup_date || "-"}
+                        </td>
+
+                        <td className="p-3 align-top break-words whitespace-normal">
+                          <span
+                            className={`inline-block max-w-full px-3 py-1 rounded-full text-xs font-semibold break-words whitespace-normal ${statusBadgeClass(
+                              item.call_status
+                            )}`}
+                          >
+                            {item.call_status || "Not Contacted"}
+                          </span>
+
+                          {item.quotation_no && (
+                            <div className="mt-1 text-[11px] text-indigo-700">
+                              🧾 Qtn: {item.quotation_no}
+                            </div>
                           )}
 
-                        </div>
+                          {item.invoice_no && (
+                            <div className="mt-1 text-[11px] text-emerald-700">
+                              💰 Inv: {item.invoice_no}
+                            </div>
+                          )}
+                        </td>
 
+                        <td className="p-3 align-top">
+                          <button
+                            onClick={() => openNotes(item)}
+                            className="text-blue-600 font-semibold hover:underline whitespace-nowrap"
+                          >
+                            📝 Notes
+                          </button>
+                        </td>
+
+                        <td className="p-3 align-top break-words whitespace-normal">
+                          <span
+                            className={`inline-block max-w-full px-3 py-1 rounded-full text-xs font-semibold break-words whitespace-normal ${
+                              item.lead_type === "New Lead"
+                                ? "bg-green-100 text-green-700"
+                                : item.lead_type === "Old Lead"
+                                ? "bg-orange-100 text-orange-700"
+                                : item.lead_type === "Contacted Lead"
+                                ? "bg-blue-100 text-blue-700"
+                                : item.lead_type === "Contacted Lead (Old)"
+                                ? "bg-purple-100 text-purple-700"
+                                : "bg-gray-100 text-gray-700"
+                            }`}
+                          >
+                            {item.lead_type || "-"}
+                          </span>
+                        </td>
+
+                        <td className="p-3 align-top">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              onClick={() => openWhatsappModal(item)}
+                              className="bg-green-100 hover:bg-green-200 transition px-3 py-2 rounded-lg"
+                              title="WhatsApp"
+                            >
+                              <FaWhatsapp className="text-green-600 text-lg" />
+                            </button>
+
+                            <button
+                              onClick={() => openEditModal(item)}
+                              className="bg-yellow-100 hover:bg-yellow-200 transition px-3 py-2 rounded-lg"
+                              title="Edit"
+                            >
+                              ✏️
+                            </button>
+
+                            {isAdmin && (
+                              <button
+                                onClick={() => deleteLead(item.id)}
+                                className="bg-red-100 hover:bg-red-200 transition px-3 py-2 rounded-lg"
+                                title="Delete"
+                              >
+                                🗑️
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan="12" className="text-center p-10 text-gray-500 text-lg">
+                        No Leads Found
                       </td>
-
                     </tr>
-
-                  ))
-
-                ) : (
-
-                  <tr>
-
-                    <td
-
-                      colSpan="12"
-
-                      className="text-center p-10 text-gray-500 text-lg"
-
-                    >
-
-                      No Leads Found
-
-                    </td>
-
-                  </tr>
-
-                )}
-
-              </tbody>
-
-            </table>
-
-          )}
-
+                  )}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
-
-      </div>
       )}
-
-
 
       {/* ADD / EDIT MODAL */}
 
       {showAddModal && (
-
         <div className={MODAL_OVERLAY}>
-
           <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-3xl rounded-none sm:rounded-3xl p-4 sm:p-8 shadow-2xl overflow-y-auto">
-
             <div className="sticky -top-4 sm:-top-8 z-10 bg-white -mt-4 sm:-mt-8 pt-4 sm:pt-8 pb-3 mb-4 flex justify-between items-center">
-
               <h2 className="text-3xl font-bold text-blue-700">
-
                 {editLeadId ? "Edit Solar Lead" : "Add Solar Lead"}
-
               </h2>
 
-
-
               <button
-
                 onClick={() => {
-
                   setShowAddModal(false);
 
                   resetLeadForm();
-
                 }}
-
                 className="text-2xl font-bold text-red-500"
-
               >
-
                 ✕
-
               </button>
-
             </div>
 
-
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Lead Type
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Lead Type</label>
 
                 <select
-
                   name="lead_type"
-
                   value={newLead.lead_type}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                 >
-
                   <option value="New Lead">New Lead</option>
 
                   <option value="Old Lead">Old Lead</option>
 
+                  {/* Keep a contacted lead's type when editing it */}
+                  {newLead.lead_type &&
+                    !["New Lead", "Old Lead"].includes(newLead.lead_type) && (
+                      <option value={newLead.lead_type}>{newLead.lead_type}</option>
+                    )}
                 </select>
-
               </div>
 
-
-
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Company Name
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Company Name</label>
 
                 <input
-
                   type="text"
-
                   name="company_name"
-
                   value={newLead.company_name}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   placeholder="Enter company name"
-
                 />
-
               </div>
 
-
-
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Address
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Address</label>
 
                 <input
-
                   type="text"
-
                   name="address"
-
                   value={newLead.address}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   placeholder="Enter address"
-
                 />
-
               </div>
 
-
-
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Decision Maker
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Decision Maker</label>
 
                 <input
-
                   type="text"
-
                   name="decision_maker"
-
                   value={newLead.decision_maker}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   placeholder="Decision maker name"
-
                 />
-
               </div>
 
-
-
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Contact Number
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Contact Number</label>
 
                 <input
-
                   type="text"
-
                   name="contact_no"
-
                   value={newLead.contact_no}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   placeholder="Enter contact number"
-
                 />
-
               </div>
 
-
-
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Group
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Group</label>
 
                 <select
-
                   name="group_name"
-
                   value={newLead.group_name}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                 >
-
                   <option value="">Select Group</option>
 
-                  <option value="Solar Distributors">
-
-                    Solar Distributors
-
-                  </option>
-
-                  <option value="Solar Customers">Solar Customers</option>
-
+                  {LEAD_GROUPS.map((group) => (
+                    <option key={group} value={group}>
+                      {group}
+                    </option>
+                  ))}
                 </select>
-
               </div>
 
-
-
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Sales Coordinator
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Sales Coordinator</label>
 
                 <input
-
                   type="text"
-
                   name="sales_coordinator"
-
                   value={newLead.sales_coordinator}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   placeholder="Sales coordinator"
-
                 />
-
               </div>
-
-
 
               <div>
-
-                <label className="font-semibold text-gray-700">
-
-                  Field Executive
-
-                </label>
-
-
+                <label className="font-semibold text-gray-700">Field Executive</label>
 
                 <input
-
                   type="text"
-
                   name="field_executive"
-
                   value={newLead.field_executive}
-
                   onChange={handleChange}
-
                   className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   placeholder="Field executive"
-
                 />
-
               </div>
-
             </div>
 
-
-
             <div className="flex justify-end gap-4 mt-8">
-
               <button
-
                 onClick={() => {
-
                   setShowAddModal(false);
 
                   resetLeadForm();
-
                 }}
-
                 className="bg-gray-300 hover:bg-gray-400 px-6 py-3 rounded-xl font-semibold"
-
               >
-
                 Cancel
-
               </button>
-
-
 
               <button
-
-                onClick={async () => {
-
-                  try {
-
-                    const url = editLeadId
-
-                      ? `${API_BASE}update_solar_lead.php`
-
-                      : `${API_BASE}add_solar_lead.php`;
-
-
-
-                    const payload = editLeadId
-
-                      ? {
-
-                          id: editLeadId,
-
-                          ...newLead,
-
-                        }
-
-                      : newLead;
-
-
-
-                    const response = await apiFetch(url, {
-
-                      method: "POST",
-
-                      headers: {
-
-                        "Content-Type": "application/json",
-
-                      },
-
-                      body: JSON.stringify(payload),
-
-                    });
-
-
-
-                    const result = await response.json();
-
-
-
-                    console.log(result);
-
-
-
-                    if (result.success) {
-
-                      if (editLeadId) {
-
-                        setLeads((prev) =>
-
-                          prev.map((lead) =>
-
-                            String(lead.id) === String(editLeadId)
-
-                              ? {
-
-                                  ...lead,
-
-                                  ...newLead,
-
-                                }
-
-                              : lead
-
-                          )
-
-                        );
-
-
-
-                        alert("Lead Updated Successfully");
-
-                      } else {
-
-                        setLeads((prev) => [
-
-                          ...prev,
-
-                          {
-
-                            ...newLead,
-
-                            id: result.id,
-
-                            // A member's new lead is assigned to them (add_solar_lead.php).
-                            assigned_uid: result.assigned_uid || null,
-
-                            assigned_name: result.assigned_name || null,
-
-                          },
-
-                        ]);
-
-
-
-                        alert("Lead Added Successfully");
-
-                      }
-
-
-
-                      resetLeadForm();
-
-                      setShowAddModal(false);
-
-                    } else {
-
-                      alert(
-
-                        editLeadId
-
-                          ? "Failed to update lead"
-
-                          : "Failed to add lead"
-
-                      );
-
-                    }
-
-                  } catch (error) {
-
-                    console.log(error);
-
-                    alert(error.message || "Server Error");
-
-                  }
-
-                }}
-
+                onClick={saveLead}
                 className="bg-green-600 hover:bg-green-700 text-white px-6 py-3 rounded-xl font-semibold"
-
               >
-
                 {editLeadId ? "Update Lead" : "Save Lead"}
-
               </button>
-
             </div>
-
           </div>
-
         </div>
-
       )}
-
-
 
       {/* ASSIGN LEADS (Admin) */}
       {showAssignModal && isAdmin && (
@@ -3528,16 +2828,12 @@ const SolarNewLeads = () => {
         />
       )}
 
-
-
       {/* CALLS BY DATE MODAL */}
       {showCallsModal && (
         <div className={MODAL_OVERLAY}>
           <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-5xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
             <div className="sticky -top-4 sm:-top-6 z-10 bg-white -mt-4 sm:-mt-6 pt-4 sm:pt-6 pb-3 mb-2 flex justify-between items-center">
-              <h2 className="text-2xl font-bold text-indigo-700">
-                📞 Calls by Date
-              </h2>
+              <h2 className="text-2xl font-bold text-indigo-700">📞 Calls by Date</h2>
 
               <button
                 onClick={() => setShowCallsModal(false)}
@@ -3719,101 +3015,53 @@ const SolarNewLeads = () => {
       {/* NOTES MODAL */}
 
       {showNotesModal && (
-
         <div className={MODAL_OVERLAY}>
-
           <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-3xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
-
             <div className="sticky -top-4 sm:-top-6 z-10 bg-white -mt-4 sm:-mt-6 pt-4 sm:pt-6 pb-3 mb-4 flex justify-between items-center">
-
               <div>
+                <h2 className="text-3xl font-bold text-blue-700">Lead Notes</h2>
 
-                <h2 className="text-3xl font-bold text-blue-700">
+                <p className="text-gray-500 mt-1">{selectedLead?.company_name}</p>
 
-                  Lead Notes
-
-                </h2>
-
-
-
-                <p className="text-gray-500 mt-1">
-
-                  {selectedLead?.company_name}
-
-                </p>
-
+                {/* Expo lead: what they asked for at the expo */}
+                {selectedLead?.group_name === EXPO_GROUP && (
+                  <p className="text-sm text-purple-700 mt-1">
+                    🎪 {selectedLead.expo_category || "Expo"}
+                    {selectedLead.product_interest && ` · ${selectedLead.product_interest}`}
+                  </p>
+                )}
               </div>
 
-
-
               <button
-
                 onClick={() => setShowNotesModal(false)}
-
                 className="text-red-500 text-3xl font-bold"
-
               >
-
                 ×
-
               </button>
-
             </div>
 
-
-
             <div className="bg-gray-100 rounded-2xl p-4 mb-6">
-
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-
                 <div>
-
-                  <label className="font-semibold text-gray-700">
-
-                    Note Date
-
-                  </label>
-
-
+                  <label className="font-semibold text-gray-700">Note Date</label>
 
                   <input
-
                     type="date"
-
                     value={noteDate}
-
                     onChange={(e) => changeNoteDate(e.target.value)}
-
                     className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   />
-
                 </div>
 
-
-
                 <div>
-
-                  <label className="font-semibold text-gray-700">
-
-                    Follow Up Date
-
-                  </label>
-
-
+                  <label className="font-semibold text-gray-700">Follow Up Date</label>
 
                   <input
-
                     type="date"
-
                     value={followupDate}
-
                     onChange={(e) => setFollowupDate(e.target.value)}
-
                     disabled={followupDisabled}
-
                     className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed"
-
                   />
 
                   {followupDisabled && (
@@ -3827,67 +3075,33 @@ const SolarNewLeads = () => {
                       Set to 1 month after the note date. You can change it.
                     </p>
                   )}
-
                 </div>
 
-
-
                 <div>
-
-                  <label className="font-semibold text-gray-700">
-
-                    Added By
-
-                  </label>
-
-
+                  <label className="font-semibold text-gray-700">Added By</label>
 
                   {/* Logged-in user's name (Firebase). Not editable. */}
                   <input
-
                     type="text"
-
                     value={loggedInUser}
-
                     readOnly
-
                     className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3 bg-gray-200 text-gray-700 cursor-not-allowed"
-
                   />
-
                 </div>
 
-
-
                 <div>
-
-                  <label className="font-semibold text-gray-700">
-
-                    Call Status
-
-                  </label>
-
-
+                  <label className="font-semibold text-gray-700">Call Status</label>
 
                   <select
-
                     value={callStatus}
-
                     onChange={(e) => changeCallStatus(e.target.value)}
-
                     className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
-
                   >
-
                     {CALL_STATUSES.map((status) => (
                       <option key={status}>{status}</option>
                     ))}
-
                   </select>
-
                 </div>
-
-
 
                 {callStatus === "Quotation Sent" && (
                   <div>
@@ -3905,8 +3119,6 @@ const SolarNewLeads = () => {
                   </div>
                 )}
 
-
-
                 {callStatus === "Converted" && (
                   <div>
                     <label className="font-semibold text-gray-700">
@@ -3922,10 +3134,7 @@ const SolarNewLeads = () => {
                     />
                   </div>
                 )}
-
               </div>
-
-
 
               {/* Quick note: fills the box (adds a new line if there is text already) */}
               <select
@@ -3962,17 +3171,11 @@ const SolarNewLeads = () => {
               </select>
 
               <textarea
-
                 rows="4"
-
                 value={newNote}
-
                 onChange={(e) => setNewNote(e.target.value)}
-
                 placeholder="Enter note..."
-
                 className="w-full border border-gray-300 rounded-xl p-4 outline-none"
-
               />
 
               <button
@@ -4018,65 +3221,34 @@ const SolarNewLeads = () => {
                 </div>
               )}
 
-
-
               <button
-
                 onClick={addNote}
-
                 className="mt-4 bg-blue-700 hover:bg-blue-800 text-white px-6 py-3 rounded-xl font-semibold"
-
               >
-
                 Add Note
-
               </button>
-
             </div>
 
-
-
             <div className="space-y-4">
-
               {notes.length > 0 ? (
-
                 notes.map((item) => (
-
                   <div
-
                     key={item.id}
-
                     className="bg-[#eef4ff] border border-blue-100 rounded-2xl p-5"
-
                   >
-
                     <div className="flex flex-wrap justify-between items-center mb-3 gap-3">
-
                       <div className="flex flex-wrap gap-2">
-
                         <span className="text-sm bg-blue-100 text-blue-700 px-3 py-1 rounded-full">
-
                           📝 Note Date: {item.note_date}
-
                         </span>
-
-
 
                         <span className="text-sm bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full">
-
                           📅 Follow Up: {item.followup_date || "-"}
-
                         </span>
-
-
 
                         <span className="text-sm bg-red-100 text-red-700 px-3 py-1 rounded-full">
-
                           📞 {item.call_status || "Not Updated"}
-
                         </span>
-
-
 
                         {item.quotation_no && (
                           <span className="text-sm bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full">
@@ -4084,75 +3256,39 @@ const SolarNewLeads = () => {
                           </span>
                         )}
 
-
-
                         {item.invoice_no && (
                           <span className="text-sm bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full">
                             💰 Invoice No: {item.invoice_no}
                           </span>
                         )}
 
-
-
                         <span className="text-sm bg-green-100 text-green-700 px-3 py-1 rounded-full">
-
                           👤 {item.added_by}
-
                         </span>
-
                       </div>
-
                     </div>
-
-
 
                     <div className="flex justify-between items-start gap-4">
-
                       <p className="text-gray-800 whitespace-pre-wrap flex-1">
-
                         {item.note}
-
                       </p>
 
-
-
                       <button
-
                         onClick={() => deleteNote(item.id)}
-
                         className="bg-red-500 hover:bg-red-600 text-white px-3 py-1 rounded-lg text-sm"
-
                       >
-
                         🗑 Delete
-
                       </button>
-
                     </div>
-
                   </div>
-
                 ))
-
               ) : (
-
-                <div className="text-center text-gray-500 py-10">
-
-                  No Notes Added
-
-                </div>
-
+                <div className="text-center text-gray-500 py-10">No Notes Added</div>
               )}
-
             </div>
-
           </div>
-
         </div>
-
       )}
-
-
 
       {/* WHATSAPP MODAL */}
       {showWhatsappModal && (
@@ -4161,9 +3297,7 @@ const SolarNewLeads = () => {
             {/* Title + close stay at the top while the popup scrolls */}
             <div className="sticky -top-4 sm:-top-6 z-10 bg-white -mt-4 sm:-mt-6 pt-4 sm:pt-6 pb-3 mb-4 flex justify-between items-center">
               <div>
-                <h2 className="text-3xl font-bold text-green-700">
-                  Send WhatsApp
-                </h2>
+                <h2 className="text-3xl font-bold text-green-700">Send WhatsApp</h2>
 
                 <p className="text-gray-500 mt-1">
                   {whatsappLead?.company_name} · {whatsappLead?.contact_no || "No number"}
@@ -4195,9 +3329,7 @@ const SolarNewLeads = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
               <div>
-                <label className="font-semibold text-gray-700">
-                  Template
-                </label>
+                <label className="font-semibold text-gray-700">Template</label>
 
                 <select
                   value={selectedTemplateId}
@@ -4213,9 +3345,7 @@ const SolarNewLeads = () => {
               </div>
 
               <div>
-                <label className="font-semibold text-gray-700">
-                  Catalog PDF
-                </label>
+                <label className="font-semibold text-gray-700">Catalog PDF</label>
 
                 <select
                   value={selectedCatalogId}
@@ -4423,9 +3553,7 @@ const SolarNewLeads = () => {
                     </div>
 
                     <div className="bg-gray-100 rounded-2xl p-4">
-                      <h3 className="font-bold text-gray-800 mb-3">
-                        Catalog PDFs
-                      </h3>
+                      <h3 className="font-bold text-gray-800 mb-3">Catalog PDFs</h3>
 
                       <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-center">
                         <input
@@ -4478,9 +3606,7 @@ const SolarNewLeads = () => {
                             </div>
                           ))
                         ) : (
-                          <p className="text-gray-500 text-sm">
-                            No catalog uploaded yet.
-                          </p>
+                          <p className="text-gray-500 text-sm">No catalog uploaded yet.</p>
                         )}
                       </div>
                     </div>
@@ -4504,13 +3630,8 @@ const SolarNewLeads = () => {
           onClose={() => setShowWhatsappLog(false)}
         />
       )}
-
     </div>
-
   );
-
 };
-
-
 
 export default SolarNewLeads;

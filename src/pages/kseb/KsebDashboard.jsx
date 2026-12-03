@@ -19,6 +19,7 @@ import {
   FileBarChart,
   BellRing,
   ArrowRight,
+  Award,
 } from "lucide-react";
 
 import Banner from "../../components/Banner/Banner.jsx";
@@ -303,6 +304,7 @@ export default function KsebDashboard() {
         { key: "U", label: "Outstanding", to: "/kseboutstanding", page: "KSEB Outstanding", icon: Wallet },
         { key: "L", label: "Location Report", to: "/kseblocationreport", page: "KSEB Location Report", icon: MapPin },
         { key: "E", label: "Detail Report", to: "/ksebdetailreport", page: "KSEB Detail Report", icon: FileBarChart },
+        { key: "G", label: "Incentive", to: "/ksebincentive", page: "KSEB Incentive", icon: Award },
       ],
     },
   ]

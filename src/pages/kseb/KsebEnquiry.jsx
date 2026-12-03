@@ -61,13 +61,15 @@ const emptyForm = {
     quotation_no: "", // Everest quotation number (filled in from the tender)
     tender_id: null, // set when the enquiry came from Tender Details (edit only)
     files: [],
-    three_quotation: false, // ticked -> quotation team attaches 3 PDFs
-    extraCount: 0, // quotation 2 / 3 PDFs already attached (edit only)
+    quotation_count: 1, // how many quotation PDFs the quotation team attaches (1 – MAX_QUOTATIONS)
+    savedQuotations: [], // quotation PDFs already attached, by slot (edit only)
 };
 
 const MAX_FILES = 10;
 const AUTO_REFRESH_SECONDS = 30; // list reloads by itself this often (only while the page is visible)
 const MAX_FILE_MB = 15;
+// Most quotation PDFs one enquiry can have. Usually 1 or 3; KSEB rarely asks for more.
+const MAX_QUOTATIONS = 10;
 const isAllowedFile = (f) =>
     f.type === "application/pdf" ||
     f.type.startsWith("image/") ||
@@ -105,14 +107,24 @@ export const fileLink = (url) => (APP_FILE_HOST && inAndroidApp() ? APP_FILE_HOS
 const ksebFileUrl = (id, { file, inline = false } = {}) =>
     `${API}/kseb_enquiry.php?action=download&id=${id}&file=${file}${inline ? "&inline=1" : ""}`;
 
-/* Link to quotation PDF number `slot` (1, 2 or 3) with its original file name */
+/* Link to quotation PDF number `slot` (1, 2, 3 … quotation_count) with its original file name */
 const quotationUrl = (id, slot, inline = false) =>
     `${API}/kseb_enquiry.php?action=download&id=${id}&quotation=${slot}${inline ? "&inline=1" : ""}`;
 
-/* Quotation slots of an enquiry: 1 slot normally, 3 when "3 Quotation" is ticked.
-   Each slot is { path, name, uploaded_by, uploaded_at } or null (not attached yet). */
-const quotationSlots = (r) => {
-    const list = r.quotations || [
+/* How many quotation PDFs the enquiry needs.
+   quotation_count is saved by kseb_enquiry.php. Older rows only have
+   three_quotation (1 = 3 quotations, 0 = 1 quotation). */
+const quotationCountOf = (r) => {
+    const n = parseInt(r.quotation_count, 10);
+    if (n >= 1) return Math.min(n, MAX_QUOTATIONS);
+    return Number(r.three_quotation) ? 3 : 1;
+};
+const isMultiQuotation = (r) => quotationCountOf(r) > 1;
+
+/* Every quotation PDF saved on the enquiry, by slot (index 0 = quotation 1).
+   Each is { path, name, uploaded_by, uploaded_at } or null. */
+const savedQuotationsOf = (r) =>
+    r.quotations || [
         r.quotation_pdf
             ? {
                   path: r.quotation_pdf,
@@ -122,19 +134,24 @@ const quotationSlots = (r) => {
               }
             : null,
     ];
-    return Array.from({ length: Number(r.three_quotation) ? 3 : 1 }, (_, i) => list[i] || null);
+
+/* Quotation slots of an enquiry: one per quotation needed (quotation_count).
+   A slot is null when that PDF is not attached yet. */
+const quotationSlots = (r) => {
+    const list = savedQuotationsOf(r);
+    return Array.from({ length: quotationCountOf(r) }, (_, i) => list[i] || null);
 };
 
-// Quoted only when every slot has its PDF (all 3 for a "3 Quotation" enquiry)
+// Quoted only when every slot has its PDF (all of them for a multi-quotation enquiry)
 const isQuoted = (r) => quotationSlots(r).every(Boolean);
 
 /* Edited after the quotation was attached and not yet re-quoted.
    The server clears edited_after_quote as soon as ONE new quotation is uploaded.
-   For a "3 Quotation" enquiry the row must stay pending (on top, orange badge)
-   until ALL 3 slots have a PDF uploaded after the edit. */
+   For a multi-quotation enquiry the row must stay pending (on top, orange badge)
+   until EVERY slot has a PDF uploaded after the edit. */
 const isEditedPending = (r) => {
     if (Number(r.edited_after_quote)) return true;
-    if (!Number(r.three_quotation) || !Number(r.quotation_replaced) || !r.edited_at) return false;
+    if (!isMultiQuotation(r) || !Number(r.quotation_replaced) || !r.edited_at) return false;
     const editedAt = String(r.edited_at);
     return quotationSlots(r).some((q) => !q || String(q.uploaded_at || "") < editedAt);
 };
@@ -260,7 +277,7 @@ async function shareFilesNatively(files, text) {
                            attached PDFs / images (to a manager /
                            colleague for rates)
      • Quotation PDF    -> short message + the quotation PDF(s)
-                           (1 or all 3 for a "3 Quotation" enquiry)
+                           (1, or all of them for a multi-quotation enquiry)
    Each file has its own tick box. WhatsApp opens its contact
    list to choose who gets it.
 ===================================================== */
@@ -553,7 +570,7 @@ function WhatsAppSend({ enquiry, onClose }) {
 /* Quotation number = the "EV-…" part of the quotation PDF's name:
    "SUSPENSION CLAMP, DEAD END CLAMP EV-1563.pdf" -> "EV-1563",
    "200 FUSE UNIT EV 1583.pdf" -> "EV-1583", "X_EV.1600.pdf" -> "EV-1600".
-   Checks quotation 1, 2, 3 in turn; "" when no name has an EV number.
+   Checks quotation 1, 2, 3 … in turn; "" when no name has an EV number.
    (kseb_enquiry.php applies the same rule when saving.) */
 const EV_NUMBER = /(?:^|[^A-Za-z0-9])EV[\s._\-/‐-―]*(\d+(?:\s*[-/]\s*\d+)*)/i;
 
@@ -642,7 +659,7 @@ function PoModal({ enquiry: r, currentUserName, onClose, onSaved }) {
                         <h4>{areaTitle(r)}</h4>
                         <div className="kenq-muted" style={{ marginBottom: 10 }}>
                             Added by {r.added_by || "—"} ·{" "}
-                            {Number(r.three_quotation) ? "Three Quotations" : "Single Quotation"}
+                            {isMultiQuotation(r) ? `${quotationCountOf(r)} Quotations` : "Single Quotation"}
                         </div>
 
                         <div className="kenq-field">
@@ -1121,8 +1138,8 @@ export function MultiInput({ label, type, values, onChange, addLabel, placeholde
 
 /* =====================================================
    QUOTATION COLUMN
-   1 PDF normally; 3 PDFs (Quotation 1 / 2 / 3) when the
-   enquiry was ticked as "3 Quotation".
+   1 PDF normally; quotation_count PDFs (Quotation 1, 2, 3 …)
+   when the enquiry needs more than one quotation.
 ===================================================== */
 
 function QuotationCell({ enquiry: r, uploadingKey, onChoose }) {
@@ -1172,15 +1189,16 @@ function QuotationCell({ enquiry: r, uploadingKey, onChoose }) {
         );
     }
 
-    /* ---- "3 Quotation": compact stack ----
-         2/3
+    /* ---- several quotations: compact stack ----
+         2/5
          [Q1 file.pdf ⬇ ↻]
          [Q2 file.pdf ⬇ ↻]
          [+]
        "+" attaches the next PDF into the first empty slot. */
+    const total = slots.length;
     const attached = slots.filter(Boolean).length;
-    const nextSlot = slots.findIndex((q) => !q) + 1; // 0 when all 3 are attached
-    const done = attached === 3;
+    const nextSlot = slots.findIndex((q) => !q) + 1; // 0 when all are attached
+    const done = attached === total;
 
     // After an edit: slots whose PDF is older than the edit still need replacing
     const editedAt = isEditedPending(r) && r.edited_at ? String(r.edited_at) : "";
@@ -1217,9 +1235,9 @@ function QuotationCell({ enquiry: r, uploadingKey, onChoose }) {
             <span
                 className="kenq-badge"
                 style={done ? { background: "#dcfce7", color: "#166534" } : undefined}
-                title={done ? "All 3 quotations attached" : "Quotations attached"}
+                title={done ? `All ${total} quotations attached` : "Quotations attached"}
             >
-                {attached}/3
+                {attached}/{total}
             </span>
 
             {slots.map((q, i) => {
@@ -1282,7 +1300,7 @@ function QuotationCell({ enquiry: r, uploadingKey, onChoose }) {
                     style={{ margin: 0, padding: "2px 10px", minWidth: 0, lineHeight: "20px" }}
                     disabled={busySlot === nextSlot}
                     onClick={() => onChoose(r.id, nextSlot)}
-                    title={`Attach quotation ${nextSlot} of 3`}
+                    title={`Attach quotation ${nextSlot} of ${total}`}
                 >
                     {busySlot === nextSlot ? "Uploading…" : attached === 0 ? "+ Attach PDF" : "+"}
                 </button>
@@ -1503,11 +1521,14 @@ export default function KsebEnquiry() {
             tender_id: r.tender_id || null,
             keptFiles: [...(r.enquiry_files || [])],
             files: [],
-            three_quotation: !!Number(r.three_quotation),
-            extraCount: quotationSlots({ ...r, three_quotation: 1 }).slice(1).filter(Boolean).length,
+            quotation_count: quotationCountOf(r),
+            savedQuotations: savedQuotationsOf(r),
         });
         setShowForm(true);
     };
+
+    const setQuotationCount = (n) =>
+        setForm((f) => ({ ...f, quotation_count: Math.min(MAX_QUOTATIONS, Math.max(1, Number(n) || 1)) }));
 
     const removeKeptFile = (index) =>
         setForm((f) => ({ ...f, keptFiles: f.keptFiles.filter((_, i) => i !== index) }));
@@ -1550,12 +1571,16 @@ export default function KsebEnquiry() {
         const bad = emails.find((x) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
         if (bad) return alert(`"${bad}" is not a valid email`);
 
+        // Lowering the number of quotations removes the PDFs above the new number
+        const count = form.quotation_count;
+        const removedPdfs = form.savedQuotations.slice(count).filter(Boolean).length;
         if (
             isEditing &&
-            !form.three_quotation &&
-            form.extraCount > 0 &&
+            removedPdfs > 0 &&
             !window.confirm(
-                "Unticking \"3 Quotation\" removes the quotation 2 / 3 PDFs already attached. Continue?"
+                `Changing to ${count} quotation${count === 1 ? "" : "s"} removes ${removedPdfs} quotation PDF${
+                    removedPdfs === 1 ? "" : "s"
+                } already attached (quotation ${count + 1} and above). Continue?`
             )
         ) {
             return;
@@ -1581,7 +1606,10 @@ export default function KsebEnquiry() {
         fd.append("enquiry_details", form.enquiry_details);
         // Only enquiries from Tender Details have the quotation number field
         if (showQuotationNo) fd.append("quotation_no", form.quotation_no.trim());
-        fd.append("three_quotation", form.three_quotation ? "1" : "0");
+        // Number of quotation PDFs needed (1 – MAX_QUOTATIONS).
+        // three_quotation is still sent for older server code / reports: 1 = more than one quotation.
+        fd.append("quotation_count", String(count));
+        fd.append("three_quotation", count > 1 ? "1" : "0");
         form.files.forEach((file) => fd.append("enquiry_files[]", file));
 
         setSaving(true);
@@ -1602,7 +1630,7 @@ export default function KsebEnquiry() {
     };
 
     /* ---------- quotation PDF ---------- */
-    // slot = 1, 2 or 3 (2 and 3 only for "3 Quotation" enquiries)
+    // slot = 1, 2, 3 … up to the enquiry's quotation_count
     const chooseQuotation = (id, slot = 1) => {
         uploadTargetRef.current = { id, slot };
         fileInputRef.current.value = "";
@@ -1714,7 +1742,7 @@ export default function KsebEnquiry() {
         });
         // Edited enquiries go to the top (latest edit first) so they are not
         // forgotten; the rest keep the list order (newest first).
-        // "3 Quotation" enquiries stay on top until all 3 PDFs are re-attached.
+        // Multi-quotation enquiries stay on top until every PDF is re-attached.
         const edited = list
             .filter(isEditedPending)
             .sort((a, b) => String(b.edited_at || "").localeCompare(String(a.edited_at || "")));
@@ -1850,6 +1878,7 @@ export default function KsebEnquiry() {
                             {visible.map((r, i) => {
                                 const editedPending = isEditedPending(r);
                                 const tallyName = tallyNameOf(r);
+                                const qCount = quotationCountOf(r);
                                 return (
                                 <tr
                                     key={r.id}
@@ -1899,7 +1928,7 @@ export default function KsebEnquiry() {
                                             )}
                                             {/* "Edited (N)": N = how many times the enquiry was edited.
                                                 Orange = edited after the quotation, waiting for a new one
-                                                (all 3 for a "3 Quotation" enquiry);
+                                                (every one for a multi-quotation enquiry);
                                                 red = edited MANY_EDITS or more times; grey = edited earlier. */}
                                             {(editedPending || editCount(r) > 0) && (
                                                 <span
@@ -1920,8 +1949,8 @@ export default function KsebEnquiry() {
                                                         r.edited_by ? `last by ${r.edited_by}` : "",
                                                         r.edited_at ? formatDateTime(r.edited_at) : "",
                                                         editedPending
-                                                            ? Number(r.three_quotation)
-                                                                ? "all 3 quotations need to be replaced"
+                                                            ? qCount > 1
+                                                                ? `all ${qCount} quotations need to be replaced`
                                                                 : "quotation needs to be replaced"
                                                             : "",
                                                     ]
@@ -1931,7 +1960,7 @@ export default function KsebEnquiry() {
                                                     Edited{editCount(r) > 0 ? ` (${editCount(r)})` : ""}
                                                 </span>
                                             )}
-                                            {/* Quotation uploaded again after that edit (all 3 for "3 Quotation") */}
+                                            {/* Quotation uploaded again after that edit (every one for multi-quotation) */}
                                             {!!Number(r.quotation_replaced) && !editedPending && (
                                                 <span
                                                     className="kenq-badge"
@@ -1943,12 +1972,12 @@ export default function KsebEnquiry() {
                                                     Replaced
                                                 </span>
                                             )}
-                                            {!!Number(r.three_quotation) && (
+                                            {qCount > 1 && (
                                                 <span
                                                     className="kenq-badge"
                                                     style={{ background: "#7c3aed", color: "#fff" }}
                                                 >
-                                                    3 Quotation
+                                                    {qCount} Quotation
                                                 </span>
                                             )}
                                             {/* Quotation converted to a purchase order */}
@@ -2229,7 +2258,10 @@ export default function KsebEnquiry() {
                                 )}
                             </div>
 
-                            {/* BOX 3: NUMBER OF QUOTATIONS */}
+                            {/* BOX 3: NUMBER OF QUOTATIONS
+                                Same "3 Quotation" tick box as before (unticked = 1 quotation).
+                                When ticked, "+" adds a 4th, 5th … quotation (up to MAX_QUOTATIONS)
+                                for the rare enquiry that needs more; "−" goes back down to 3. */}
                             <div className="kenq-box">
                                 <h4>Quotation</h4>
                                 <label
@@ -2238,19 +2270,61 @@ export default function KsebEnquiry() {
                                     <input
                                         type="checkbox"
                                         style={{ marginTop: 3 }}
-                                        checked={form.three_quotation}
+                                        checked={form.quotation_count > 1}
                                         onChange={(e) =>
-                                            setForm((f) => ({ ...f, three_quotation: e.target.checked }))
+                                            setQuotationCount(e.target.checked ? Math.max(3, form.quotation_count) : 1)
                                         }
                                     />
                                     <span>
                                         <strong>3 Quotation</strong>
                                         <div className="kenq-muted">
                                             Tick when 3 quotations are needed — the quotation team can then attach
-                                            3 PDFs.
+                                            3 PDFs. Use + if KSEB needs more than 3.
                                         </div>
                                     </span>
                                 </label>
+
+                                {form.quotation_count > 1 && (
+                                    <div
+                                        style={{
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: 10,
+                                            marginTop: 10,
+                                            marginLeft: 24,
+                                            flexWrap: "wrap",
+                                        }}
+                                    >
+                                        <button
+                                            type="button"
+                                            className="kenq-secondary"
+                                            style={{ minWidth: 36, padding: "4px 10px", fontWeight: 700 }}
+                                            disabled={form.quotation_count <= 3}
+                                            onClick={() => setQuotationCount(form.quotation_count - 1)}
+                                            title="One quotation less"
+                                            aria-label="One quotation less"
+                                        >
+                                            −
+                                        </button>
+                                        <strong style={{ minWidth: 110, textAlign: "center" }}>
+                                            {form.quotation_count} Quotations
+                                        </strong>
+                                        <button
+                                            type="button"
+                                            className="kenq-secondary"
+                                            style={{ minWidth: 36, padding: "4px 10px", fontWeight: 700 }}
+                                            disabled={form.quotation_count >= MAX_QUOTATIONS}
+                                            onClick={() => setQuotationCount(form.quotation_count + 1)}
+                                            title="Add one more quotation"
+                                            aria-label="Add one more quotation"
+                                        >
+                                            +
+                                        </button>
+                                        {form.quotation_count >= MAX_QUOTATIONS && (
+                                            <small className="kenq-muted">Maximum {MAX_QUOTATIONS}</small>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             {/* BOX 4: ADDED BY (automatic) */}
@@ -2267,7 +2341,7 @@ export default function KsebEnquiry() {
                         <div className="kenq-modal-foot">
                             <button type="button" className="kenq-secondary" onClick={closeForm}>
                                 Cancel
-                            </button> 
+                            </button>
                             <button type="submit" className="kenq-primary" disabled={saving}>
                                 {saving ? "Saving…" : isEditing ? "Update Enquiry" : "Save Enquiry"}
                             </button>

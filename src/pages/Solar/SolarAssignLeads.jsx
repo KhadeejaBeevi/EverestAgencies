@@ -28,6 +28,9 @@ const LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")];
 const isContactedLead = (lead) =>
   String(lead?.lead_type || "").startsWith("Contacted");
 
+// Lead Type "New Lead": a new lead nobody has called yet (not Old Lead).
+const isNewLead = (lead) => String(lead?.lead_type || "") === "New Lead";
+
 const letterOf = (lead) => {
   const c = String(lead.company_name || "").trim().charAt(0).toUpperCase();
   return c >= "A" && c <= "Z" ? c : "#";
@@ -176,10 +179,20 @@ const SolarAssignLeads = ({ leads, shownLeads, getDistrict, onClose, onSaved }) 
   // Leads to split.
   const scopes = useMemo(() => {
     const notContacted = leads.filter((l) => !isContactedLead(l));
+    const newLeads = leads.filter(isNewLead);
     return {
       unassigned_new: {
         label: "Not contacted & not assigned yet",
         list: notContacted.filter((l) => !l.assigned_uid),
+      },
+      // Lead Type "New Lead" only (no Old Leads, no contacted leads).
+      new_unassigned: {
+        label: "New leads only – not assigned yet",
+        list: newLeads.filter((l) => !l.assigned_uid),
+      },
+      new_all: {
+        label: "New leads only – all (re-split everyone's)",
+        list: newLeads,
       },
       not_contacted: {
         label: "All not contacted (re-split everyone's)",
@@ -712,6 +725,12 @@ const SolarAssignLeads = ({ leads, shownLeads, getDistrict, onClose, onSaved }) 
               </option>
             ))}
           </select>
+          {(scope === "new_unassigned" || scope === "new_all") && (
+            <p className="text-xs text-gray-500 -mt-2 mb-3">
+              Only leads with Lead Type &quot;New Lead&quot; (never called). Old
+              leads and contacted leads are left as they are.
+            </p>
+          )}
           <p className="text-sm mb-3">
             <strong>{pool.length}</strong> leads to split
             {members.length > 0 && <> between <strong>{members.length}</strong> members</>}.

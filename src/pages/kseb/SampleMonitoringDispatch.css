@@ -1,0 +1,61 @@
+/* Sample letter / courier entries in the Tally Voucher column */
+
+.sm-badge.sm-badge-letter {
+    background: #f3e8ff;
+    color: #7e22ce;
+}
+
+.sm-badge.sm-badge-courier {
+    background: #ffedd5;
+    color: #c2410c;
+}
+
+.sm-tally-voucher.sm-dispatch {
+    border-left: 3px solid #a855f7;
+}
+
+.sm-tally-voucher.sm-dispatch .sm-attachment-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    word-break: break-all;
+}
+
+.sm-courier-block {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed #e2e8f0;
+}
+
+.sm-courier-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: #c2410c;
+}
+
+.sm-tally-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sm-tally-link-btn.sm-letter-btn {
+    border-color: #a855f7;
+    color: #7e22ce;
+}
+
+/* Checkboxes in the letter/courier modal look like the request-source pills */
+.sm-source-options input[type="checkbox"] {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}

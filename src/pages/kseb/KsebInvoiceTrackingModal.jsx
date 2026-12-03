@@ -247,6 +247,8 @@ const KsebInvoiceTrackingModal = ({
     const [totalSteps, setTotalSteps] = useState(7);
     // true once Payment Completed is saved: tracking is closed.
     const [closed, setClosed] = useState(false);
+    // Closed because Tally credit note(s) settled (cancelled) the invoice.
+    const [cancelledByCreditNote, setCancelledByCreditNote] = useState(false);
     const [docTypes, setDocTypes] = useState(DEFAULT_DOC_TYPES);
 
     const [docType, setDocType] = useState(initialDocType || "PO");
@@ -289,6 +291,8 @@ const KsebInvoiceTrackingModal = ({
         if (typeof result.closed === "boolean") {
             setClosed(result.closed);
         }
+
+        setCancelledByCreditNote(Boolean(result.settled_by_credit_note));
 
         if (result.total_steps) {
             setTotalSteps(Number(result.total_steps) || 7);
@@ -840,7 +844,9 @@ const KsebInvoiceTrackingModal = ({
                                         fontWeight: 700
                                     }}
                                 >
-                                    {closed
+                                    {closed && cancelledByCreditNote
+                                        ? "✓ Cancelled by credit note in Tally. Tracking is closed."
+                                        : closed
                                         ? "✓ Payment collected. Tracking is complete and closed."
                                         : "All tracking steps are done"}
                                 </div>

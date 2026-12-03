@@ -230,19 +230,52 @@ const KSEBInvoices = () => {
         trackingSummary[String(invoiceNo || "").trim().toLowerCase()] ||
         null;
 
-    // Payment status from the tracking summary (receipts credited to bank).
+    // Credit notes of one invoice (kseb_invoice_tracking.php reads the
+    // Tally Credit Notes against it): { amount, notes: [...] } or null.
+    const getCreditNote = (row) => {
+        const tracking = getTracking(getInvoiceNo(row));
+        const amount = Number(tracking?.credit_note_amount || 0);
+
+        return amount > 0
+            ? {
+                amount,
+                notes: Array.isArray(tracking?.credit_notes)
+                    ? tracking.credit_notes
+                    : []
+            }
+            : null;
+    };
+
+    // Part of the invoice settled by credit notes (never more than
+    // the invoice amount).
+    const getCreditNoteAmount = (row) =>
+        Math.min(
+            Number(getCreditNote(row)?.amount || 0),
+            Number(row?.invoice_amount || 0)
+        );
+
+    // Payment status:
+    //   paid         receipts credited to the bank (tracking summary)
+    //   credit_note  cancelled / settled by credit note(s), or by
+    //                credit note + receipts together
+    //   not_paid     anything still to be received
     const getPaymentStatus = (row) => {
         const tracking = getTracking(getInvoiceNo(row));
 
-        return tracking?.current_step === "PAYMENT_COMPLETED"
-            ? "paid"
-            : "not_paid";
+        if (tracking?.current_step === "PAYMENT_COMPLETED") return "paid";
+
+        if (tracking?.settled_by_credit_note) return "credit_note";
+
+        return "not_paid";
     };
+
+    // Nothing left to receive (paid, or cancelled by credit note).
+    const isSettled = (row) => getPaymentStatus(row) !== "not_paid";
 
     // "Payment Sanctioned" step saved, but the money is not yet fully
     // credited to the bank (paid invoices are not counted here).
     const isPaymentSanctioned = (row) => {
-        if (getPaymentStatus(row) === "paid") return false;
+        if (isSettled(row)) return false;
 
         const tracking = getTracking(getInvoiceNo(row));
 
@@ -257,8 +290,10 @@ const KSEBInvoices = () => {
         switch (paymentFilter) {
             case "paid":
                 return getPaymentStatus(row) === "paid";
+            case "credit_note":
+                return getPaymentStatus(row) === "credit_note";
             case "not_paid":
-                return getPaymentStatus(row) !== "paid";
+                return !isSettled(row);
             case "sanctioned":
                 return isPaymentSanctioned(row);
             case "sd_overdue":
@@ -324,7 +359,9 @@ const KSEBInvoices = () => {
     const getPaymentStatusLabel = (row) =>
         getPaymentStatus(row) === "paid"
             ? "Paid"
-            : isPaymentSanctioned(row)
+            : getPaymentStatus(row) === "credit_note"
+                ? "Credit Note (Cancelled)"
+                : isPaymentSanctioned(row)
                 ? "Payment Sanctioned"
                 : "Not Paid";
 
@@ -358,13 +395,14 @@ const KSEBInvoices = () => {
 
     // Amount still to be received for one invoice.
     const getBalanceAmount = (row) => {
-        if (getPaymentStatus(row) === "paid") return 0;
+        if (isSettled(row)) return 0;
 
         const tracking = getTracking(getInvoiceNo(row));
 
         return Math.max(
             Number(row?.invoice_amount || 0) -
-                Number(tracking?.received_amount || 0),
+                Number(tracking?.received_amount || 0) -
+                getCreditNoteAmount(row),
             0
         );
     };
@@ -956,7 +994,7 @@ const KSEBInvoices = () => {
                 missingDocsCount++;
             }
 
-            if (getPaymentStatus(row) !== "paid") {
+            if (!isSettled(row)) {
                 notPaidCount++;
                 balanceAmount += getBalanceAmount(row);
             }
@@ -1080,7 +1118,7 @@ const KSEBInvoices = () => {
             const tracking = getTracking(invoiceNo);
             const sd = getSdInfo(row);
             const age =
-                getPaymentStatus(row) === "paid"
+                isSettled(row)
                     ? null
                     : getInvoiceDaysInfo(row);
 
@@ -1109,6 +1147,11 @@ const KSEBInvoices = () => {
                     : "Not Attached",
                 "Payment Status": getPaymentStatusLabel(row),
                 "Balance to Receive": getBalanceAmount(row),
+                "Credit Note Amount": getCreditNoteAmount(row),
+                "Credit Note No": (getCreditNote(row)?.notes || [])
+                    .map((note) => note.voucher_no)
+                    .filter(Boolean)
+                    .join(", "),
                 "Invoice Days": age ? age.days : "",
                 "Credit Days": age ? age.limit : "",
                 "Payment Due": age ? formatDate(age.dueDate) : "",
@@ -1184,7 +1227,8 @@ const KSEBInvoices = () => {
                     not_paid: "Not Paid",
                     sanctioned: "Payment Sanctioned",
                     sd_overdue: "Security Deposit Overdue",
-                    paid: "Paid"
+                    paid: "Paid",
+                    credit_note: "Credit Note (Cancelled)"
                 }[paymentFilter]
             },
             {
@@ -1264,7 +1308,7 @@ const KSEBInvoices = () => {
 
         const invoiceTableRows = filteredData.map((row, index) => {
             const age =
-                getPaymentStatus(row) === "paid"
+                isSettled(row)
                     ? null
                     : getInvoiceDaysInfo(row);
 
@@ -2056,12 +2100,27 @@ const KSEBInvoices = () => {
         const totalSteps = tracking?.total_steps || trackingSteps.length || 0;
         const doneSteps = tracking?.done_steps || 1;
         const isPaid = tracking?.current_step === "PAYMENT_COMPLETED";
+        // Cancelled / settled by credit note(s) (kseb_credit_notes.php)
+        const creditNote = getCreditNote(row);
+        const creditAmount = getCreditNoteAmount(row);
+        const isCreditNote = !isPaid && getPaymentStatus(row) === "credit_note";
+        const creditTitle = creditNote
+            ? (creditNote.notes || [])
+                .map(
+                    (note) =>
+                        `Credit Note ${note.voucher_no || ""} · ${formatDate(
+                            note.date
+                        )} · ₹ ${formatAmount(note.amount)}`
+                )
+                .join("\n")
+            : "";
         // Every invoice is a generated bill, so "Bill Generated"
         // is the first step even before anything else is marked.
-        const label =
-            tracking?.current_step_label ||
-            trackingSteps[0]?.label ||
-            "Bill Generated";
+        const label = isCreditNote
+            ? tracking?.current_step_label || "Credit Note (Cancelled)"
+            : tracking?.current_step_label ||
+                trackingSteps[0]?.label ||
+                "Bill Generated";
 
         // From kseb_receipts: part of the invoice settled by receipts
         // that were credited to the bank, and the bank credit itself.
@@ -2080,7 +2139,7 @@ const KSEBInvoices = () => {
 
         // Invoice days: days since the invoice date out of the credit
         // period ("12 / 45 days"). Not shown once the payment is done.
-        const age = isPaid ? null : getInvoiceDaysInfo(row);
+        const age = isPaid || isCreditNote ? null : getInvoiceDaysInfo(row);
         // Credit period reached / crossed: the day count turns red.
         const ageReached = Boolean(age && age.days >= age.limit);
 
@@ -2118,7 +2177,9 @@ const KSEBInvoices = () => {
                     expand the payment details under the invoice. */}
                 <span
                     title={
-                        canExpand
+                        isCreditNote && !canExpand
+                            ? creditTitle
+                            : canExpand
                             ? `${bankTitle}${bankTitle ? "\n\n" : ""}Click to ${
                                 isExpanded ? "hide" : "see"
                             } payment details`
@@ -2142,10 +2203,12 @@ const KSEBInvoices = () => {
                         lineHeight: 1.3,
                         background: isPaid
                             ? "#05693a"
-                            : tracking?.current_step
+                            : isCreditNote
+                                ? "#6b7280"
+                                : tracking?.current_step
                                 ? "#fff4d6"
                                 : "#eef0ef",
-                        color: isPaid
+                        color: isPaid || isCreditNote
                             ? "#fff"
                             : tracking?.current_step
                                 ? "#8a6100"
@@ -2155,6 +2218,31 @@ const KSEBInvoices = () => {
                     {label}
                     {canExpand && (isExpanded ? " ▲" : " ▼")}
                 </span>
+
+                {/* Credit note(s) against this invoice */}
+                {creditAmount > 0 && (
+                    <div
+                        title={creditTitle}
+                        style={{
+                            width: "100%",
+                            textAlign: "center",
+                            lineHeight: 1.35,
+                            fontSize: "10px",
+                            fontWeight: "700",
+                            color: "#6b7280"
+                        }}
+                    >
+                        CN ₹ {formatAmount(creditAmount)}
+                        {(creditNote?.notes || [])[0]?.voucher_no && (
+                            <div style={{ fontWeight: "600" }}>
+                                {(creditNote.notes || [])
+                                    .map((note) => note.voucher_no)
+                                    .filter(Boolean)
+                                    .join(", ")}
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* INVOICE DAYS: "12 / 45 days" - the day count turns
                     red once the credit period is reached ("50 / 45"). */}
@@ -2733,6 +2821,9 @@ const KSEBInvoices = () => {
                                 Security Deposit Overdue
                             </option>
                             <option value="paid">Paid</option>
+                            <option value="credit_note">
+                                Credit Note (Cancelled)
+                            </option>
                         </select>
 
                         <select

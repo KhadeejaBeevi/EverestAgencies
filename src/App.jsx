@@ -59,7 +59,7 @@ import DeleteAccount from "./DeleteAccount";
 import POEntry from "./pages/kseb/PODetails/POEntry"
 import KsebEnquiry from "./pages/kseb/KsebEnquiry";
 // Lazy: pdf.js + OCR only load when this page is opened
-const PdfReader = lazy(() => import("./pages/PdfReader/PdfReader"));
+const EnquiryQuotation = lazy(() => import("./pages/EnquiryQuotation/EnquiryQuotation"));
 import JobApplication from "./components/JobApplication/JobApplication";
 import JobApplicationResponse from "./components/JobApplication/JobApplicationResponse";
 import QuotationFollowup from "./pages/QuotationFollowup/QuotationFollowup";
@@ -79,6 +79,7 @@ import KsebOverallSales from "./pages/kseb/KSEBOverallSales";
 import KsebLocationReport from "./pages/kseb/KsebLocationReport";
 import KsebDetailReport from "./pages/kseb/KsebDetailReport";
 import KsebDashboard from "./pages/kseb/KsebDashboard";
+import KsebIncentive from "./pages/kseb/KsebIncentive";
 import SolarCustomers from "./pages/Solar/SolarCustomers";
 import LeadContributionReport from "./pages/newpartydetails/LeadContributionReport";
 import LeadCallReport from "./pages/newpartydetails/LeadCallReport";
@@ -346,11 +347,11 @@ function App() {
           </ProtectedRoute>
         } />
 
-        {/* PDF Reader: read text from PDFs, save it, send invoices to Tally */}
-        <Route path="/pdfreader" element={
-          <ProtectedRoute page="PDF Reader">
-            <Suspense fallback={<div className="p-6 text-center text-gray-500">Loading PDF Reader…</div>}>
-              <PdfReader />
+        {/* Enquiry → Quotation: read the enquiry PDF / photo, match stock items, create the Sales Order in Tally */}
+        <Route path="/enquiryquotation" element={
+          <ProtectedRoute page="Enquiry To Quotation">
+            <Suspense fallback={<div className="p-6 text-center text-gray-500">Loading…</div>}>
+              <EnquiryQuotation />
             </Suspense>
           </ProtectedRoute>
         } />
@@ -446,6 +447,12 @@ function App() {
           <Route path="/ksebdetailreport" element={
             <ProtectedRoute page="KSEB Detail Report">
               <KsebDetailReport />
+            </ProtectedRoute>
+          }/>
+
+          <Route path="/ksebincentive" element={
+            <ProtectedRoute page="KSEB Incentive">
+              <KsebIncentive />
             </ProtectedRoute>
           }/>
 

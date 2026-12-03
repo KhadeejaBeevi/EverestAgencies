@@ -16,6 +16,16 @@ const API = "/serverphp";
 const FILE_ACCEPT =
     "image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.odt,.ods";
 
+// Account Status choices. KSEB Enquiry also saves e.g. "2 Quotations" or
+// "5 Quotations" when an enquiry needs a different number of quotations;
+// such a value is added to the list when a PO with it is edited.
+const ACCOUNT_STATUS_OPTIONS = ["Single Quotation", "Three Quotations"];
+
+const accountStatusOptions = (current) =>
+    current && !ACCOUNT_STATUS_OPTIONS.includes(current)
+        ? [...ACCOUNT_STATUS_OPTIONS, current]
+        : ACCOUNT_STATUS_OPTIONS;
+
 const getFileExtension = (url) =>
     (url || "")
         .split("?")[0]
@@ -1675,13 +1685,11 @@ const handleAddChange = (e) => {
                                                 Select
                                             </option>
 
-                                            <option value="Single Quotation">
-                                                Single Quotation
-                                            </option>
-
-                                            <option value="Three Quotations">
-                                                Three Quotations
-                                            </option>
+                                            {accountStatusOptions(newPO.account_status).map((s) => (
+                                                <option key={s} value={s}>
+                                                    {s}
+                                                </option>
+                                            ))}
 
                                         </select>
 
@@ -1956,13 +1964,12 @@ const handleAddChange = (e) => {
                                             Select
                                         </option>
 
-                                        <option value="Single Quotation">
-                                            Single Quotation
-                                        </option>
-
-                                        <option value="Three Quotations">
-                                            Three Quotations
-                                        </option>
+                                        {/* Includes e.g. "5 Quotations" saved from KSEB Enquiry */}
+                                        {accountStatusOptions(editData.account_status).map((s) => (
+                                            <option key={s} value={s}>
+                                                {s}
+                                            </option>
+                                        ))}
 
                                     </select>
 

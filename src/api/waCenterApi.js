@@ -70,6 +70,25 @@ export const whatsappCenter = async (action, body = {}) => {
     return readResult(response);
 };
 
+// Copies messages sent through the WhatsApp API from Quotation Wise
+// (serverphp/whatsapp_api.php) into WhatsApp Center, so every API send is
+// listed here. Never throws: returns {added, updated} or {error}.
+export const syncApiMessages = async () => {
+    try {
+        const token = await getToken();
+        const response = await apiFetch("/serverphp/whatsapp_api.php", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...(await authHeader(token)) },
+            body: JSON.stringify({ action: "center_sync", idToken: token }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!result?.success) return { error: result?.message || `Sync failed (${response.status}).` };
+        return result;
+    } catch (error) {
+        return { error: error.message };
+    }
+};
+
 // Sample image/document/video for a new template's header → {handle}.
 export const uploadTemplateSample = async (file, format) => {
     const token = await getToken();

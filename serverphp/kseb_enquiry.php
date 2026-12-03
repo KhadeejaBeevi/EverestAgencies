@@ -5,7 +5,7 @@
 
    GET  ?action=list                 -> all enquiries (newest first)
    GET  ?action=download&id=ID       -> quotation PDF with its ORIGINAL name
-        &quotation=N                    (quotation 1, 2 or 3; default 1)
+        &quotation=N                    (quotation 1 … quotation_count; default 1)
         &file=N                         (enquiry attachment N instead)
         &inline=1                       (open in the browser instead of saving)
    GET  ?action=notifications&uid=UID[&special=1]
@@ -15,13 +15,14 @@
                                         everyone: their enquiries whose quotation
                                         was attached (or replaced) and not yet seen
    POST action=add                   -> sales person adds an enquiry (multipart)
+                                        quotation_count = number of quotation PDFs (1 – 10)
                                         quotation_no = Everest quotation number (optional)
                                         tender_id    = Tender Details row it came from (optional)
    POST action=update                -> edit an enquiry (multipart, keep_files = JSON paths,
                                         edited_by = name of the person editing,
-                                        quotation_no = Everest quotation number)
+                                        quotation_count, quotation_no = Everest quotation number)
    POST action=upload_quotation      -> quotation team attaches a PDF (multipart)
-        slot=1|2|3                      (2 and 3 only when three_quotation = 1)
+        slot=1 … quotation_count
    POST action=save_po               -> quotation converted to a PO (multipart):
                                         id, po_number, po_date (YYYY-MM-DD), quotation_number,
                                         po_added_by, po_file (PO PDF / image, optional on change)
@@ -34,11 +35,15 @@
    POST action=delete                -> remove an enquiry (JSON body)
    POST action=mark_seen             -> {"kind":"new"|"quotation"|"edited","ids":[..]} (JSON body)
 
-   3 QUOTATION
-     three_quotation = 1  -> the enquiry needs 3 quotations.
+   NUMBER OF QUOTATIONS
+     quotation_count = how many quotation PDFs the enquiry needs (1 – MAX_QUOTATIONS).
+     Usually 1 or 3; KSEB rarely asks for more.
+     three_quotation is kept for older pages / Tender Details:
+       1 = more than one quotation. A request that sends only three_quotation = 1
+       (no quotation_count) means 3 quotations, as before.
      Quotation 1 is stored in the original quotation_* columns (so the
-     notifications keep working); quotations 2 and 3 are stored in
-     extra_quotations as JSON: {"2": {path,name,uploaded_by,uploaded_at}, "3": {...}}
+     notifications keep working); quotations 2, 3, 4 … are stored in
+     extra_quotations as JSON: {"2": {path,name,uploaded_by,uploaded_at}, "3": {...}, ...}
 
    FROM TENDER DETAILS
      A tender (tender_details) can be added to KSEB Enquiry from the
@@ -69,7 +74,7 @@
      When the quotation is converted into a purchase order, save_po writes
      ONE row in po_details (the table behind the PO Details page):
        area_name, area_executive (= added_by), account_status
-       (Single Quotation / Three Quotations), quotation_number,
+       (Single Quotation / Three Quotations / "N Quotations"), quotation_number,
        quotation_date, quotation_image (copy of quotation 1 PDF),
        po_number, po_date, po_image (the PO file).
      The two rows point at each other:
@@ -87,6 +92,18 @@
 
    The table is created / upgraded automatically on first use.
 ===================================================== */
+
+/* Most quotation PDFs one enquiry can have (same as MAX_QUOTATIONS on the page) */
+const MAX_QUOTATIONS = 10;
+
+/* Number of quotation PDFs a saved row needs.
+   Rows saved before quotation_count existed: three_quotation = 1 -> 3, else 1. */
+function quotationCount($row)
+{
+    $n = (int)($row['quotation_count'] ?? 0);
+    if ($n >= 1) return min($n, MAX_QUOTATIONS);
+    return (int)($row['three_quotation'] ?? 0) ? 3 : 1;
+}
 
 /* ---------------- DOWNLOAD (original file name) ----------------
    Handled before the API key check: a plain link / new tab cannot
@@ -120,7 +137,7 @@ if (($_GET['action'] ?? '') === 'download') {
         $f     = $files[(int)$_GET['file']] ?? [];
         $path  = (string)($f['path'] ?? '');
         $name  = (string)($f['name'] ?? '');
-    } elseif ($slot === 2 || $slot === 3) {
+    } elseif ($slot >= 2 && $slot <= MAX_QUOTATIONS) {
         $extra = json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [];
         $q     = $extra[$slot] ?? [];
         $path  = (string)($q['path'] ?? '');
@@ -141,7 +158,8 @@ if (($_GET['action'] ?? '') === 'download') {
     if ($name === '') $name = basename($full);
     $ascii = preg_replace('/[^\x20-\x7E]/', '_', $name);
 
-    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($full) ?: 'application/octet-stream';
+    // detectUploadType also recognises damaged PDFs saved before the fix
+    $mime = detectUploadType($full) ?: ((new finfo(FILEINFO_MIME_TYPE))->file($full) ?: 'application/octet-stream');
 
     while (ob_get_level()) ob_end_clean();
     header('Access-Control-Allow-Origin: *');
@@ -181,6 +199,7 @@ try {
             added_by_uid VARCHAR(128) NULL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             three_quotation TINYINT(1) NOT NULL DEFAULT 0,
+            quotation_count TINYINT UNSIGNED NOT NULL DEFAULT 1,
             quotation_pdf VARCHAR(500) NULL,
             quotation_original_name VARCHAR(255) NULL,
             quotation_uploaded_by VARCHAR(255) NULL,
@@ -231,6 +250,12 @@ try {
     }
     if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE 'extra_quotations'")->fetch()) {
         $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN extra_quotations TEXT NULL AFTER quotation_uploaded_at");
+    }
+    // Added later: any number of quotations (1 – MAX_QUOTATIONS).
+    // Old rows: "3 Quotation" ticked -> 3, the rest -> 1.
+    if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE 'quotation_count'")->fetch()) {
+        $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN quotation_count TINYINT UNSIGNED NOT NULL DEFAULT 1 AFTER three_quotation");
+        $pdo->exec("UPDATE kseb_enquiries SET quotation_count = 3 WHERE three_quotation = 1");
     }
     // Added later: "Edited" (after quotation) / "Replaced" notifications.
     //   edited_after_quote = 1 -> enquiry was edited after a quotation was attached
@@ -312,6 +337,80 @@ try {
 /* Folder the PO Details page keeps its files in (get_po.php serves /serverphp/uploads/po/NAME) */
 define('PO_DIR', __DIR__ . '/uploads/po/');
 
+/* Work out the real type of an uploaded file from its content.
+   finfo alone rejects some valid files (e.g. PDFs from scanners/mail apps
+   that have a few bytes before "%PDF-", or servers whose magic DB reports
+   application/x-pdf / application/octet-stream), so fall back to checking
+   the file signature ourselves. Returns one of the allowed MIME types or null. */
+function detectUploadType($tmp)
+{
+    static $aliases = [
+        'application/pdf'   => 'application/pdf',
+        'application/x-pdf' => 'application/pdf',
+        'application/acrobat' => 'application/pdf',
+        'image/jpeg'  => 'image/jpeg',
+        'image/pjpeg' => 'image/jpeg',
+        'image/png'   => 'image/png',
+        'image/x-png' => 'image/png',
+        'image/webp'  => 'image/webp',
+        'image/gif'   => 'image/gif',
+    ];
+
+    $mime = class_exists('finfo') ? (new finfo(FILEINFO_MIME_TYPE))->file($tmp) : '';
+    if ($mime && isset($aliases[$mime])) return $aliases[$mime];
+
+    $h = @fopen($tmp, 'rb');
+    $head = $h ? (string)fread($h, 1024) : '';
+    if ($h) fclose($h);
+
+    // PDF readers accept "%PDF-" anywhere in the first 1 KB
+    if (strpos($head, '%PDF-') !== false) return 'application/pdf';
+    if (strncmp($head, "\xFF\xD8\xFF", 3) === 0) return 'image/jpeg';
+    if (strncmp($head, "\x89PNG\r\n\x1A\n", 8) === 0) return 'image/png';
+    if (strncmp($head, 'GIF87a', 6) === 0 || strncmp($head, 'GIF89a', 6) === 0) return 'image/gif';
+    if (strncmp($head, 'RIFF', 4) === 0 && substr($head, 8, 4) === 'WEBP') return 'image/webp';
+    return null;
+}
+
+/* Fix common damage in saved PDFs so every viewer opens them:
+   - junk/blank lines before "%PDF-" (offsets inside such files are counted
+     from "%PDF-", so dropping the prefix makes them line up again)
+   - a cut-off ending: "startxref" with no offset and/or no "%%EOF"
+   Only touches the file when one of these problems is found. */
+function repairPdf($path)
+{
+    $data = @file_get_contents($path);
+    if ($data === false || $data === '') return;
+
+    $changed = false;
+    $start = strpos($data, '%PDF-');
+    if ($start === false) return;
+    if ($start > 0) {
+        $data = substr($data, $start);
+        $changed = true;
+    }
+
+    $tail = substr($data, -1024);
+    if (strpos($tail, '%%EOF') === false) {
+        $trimmed = rtrim($data);
+        if (substr($trimmed, -9) === 'startxref') {
+            // Offset is missing: point it at the last classic xref table
+            if (preg_match_all('/(?:^|[\r\n])xref[\r\n ]/', $trimmed, $m, PREG_OFFSET_CAPTURE)) {
+                $last = end($m[0]);
+                $pos  = $last[1] + (($last[0][0] === "\r" || $last[0][0] === "\n") ? 1 : 0);
+                $data = $trimmed . "\n" . $pos . "\n%%EOF\n";
+            } else {
+                $data = $trimmed . "\n0\n%%EOF\n"; // viewers rebuild the table
+            }
+        } else {
+            $data = rtrim($data) . "\n%%EOF\n";
+        }
+        $changed = true;
+    }
+
+    if ($changed) @file_put_contents($path, $data);
+}
+
 /* Save uploaded enquiry attachments (PDF / images). Returns [{path, name, type}] */
 function saveEnquiryFiles($field)
 {
@@ -329,7 +428,6 @@ function saveEnquiryFiles($field)
     $absDir = __DIR__ . "/" . $relDir;
     if (!is_dir($absDir)) mkdir($absDir, 0755, true);
 
-    $finfo = new finfo(FILEINFO_MIME_TYPE);
     $count = count($_FILES[$field]['name']);
     if ($count > 10) respond(["success" => false, "message" => "Attach at most 10 files"], 400);
 
@@ -341,10 +439,13 @@ function saveEnquiryFiles($field)
         }
         $tmp  = $_FILES[$field]['tmp_name'][$i];
         $name = mb_substr(basename($_FILES[$field]['name'][$i]), 0, 200);
-        $mime = $finfo->file($tmp);
+        if ((int)$_FILES[$field]['size'][$i] === 0) {
+            respond(["success" => false, "message" => "$name is empty (0 bytes) - please re-save or re-download it and attach again"], 400);
+        }
+        $mime = detectUploadType($tmp);
 
-        if (!isset($allowed[$mime])) {
-            respond(["success" => false, "message" => "$name: only PDF or image files are allowed"], 400);
+        if ($mime === null || !isset($allowed[$mime])) {
+            respond(["success" => false, "message" => "$name: only PDF or image files are allowed (this file looks damaged or is not a real PDF/image)"], 400);
         }
         if ($_FILES[$field]['size'][$i] > 15 * 1024 * 1024) {
             respond(["success" => false, "message" => "$name is larger than 15 MB"], 400);
@@ -354,6 +455,7 @@ function saveEnquiryFiles($field)
         if (!move_uploaded_file($tmp, $absDir . $fileName)) {
             respond(["success" => false, "message" => "Could not save $name"], 500);
         }
+        if ($mime === 'application/pdf') repairPdf($absDir . $fileName);
         $saved[] = ["path" => $relDir . $fileName, "name" => $name, "type" => $mime];
     }
     return $saved;
@@ -402,6 +504,27 @@ function flag($v)
     return in_array(strtolower(trim((string)$v)), ['1', 'true', 'on', 'yes'], true) ? 1 : 0;
 }
 
+/* Number of quotations asked for in an add / update request.
+   quotation_count (new page) wins; otherwise three_quotation (older page,
+   Tender Details): ticked -> keep a saved count above 1, or 3; unticked -> 1. */
+function requestedQuotationCount($in, $row = null)
+{
+    if (isset($in['quotation_count']) && trim((string)$in['quotation_count']) !== '') {
+        return max(1, min(MAX_QUOTATIONS, (int)$in['quotation_count']));
+    }
+    if (!flag($in['three_quotation'] ?? 0)) return 1;
+    $saved = $row ? quotationCount($row) : 0;
+    return $saved > 1 ? $saved : 3;
+}
+
+/* PO Details "Account Status" for a number of quotations */
+function accountStatusFor($count)
+{
+    if ($count <= 1) return 'Single Quotation';
+    if ($count === 3) return 'Three Quotations';
+    return "$count Quotations";
+}
+
 /* True when the row has at least one quotation PDF attached (any slot) */
 function hasAnyQuotation($row)
 {
@@ -426,7 +549,8 @@ function evNumberFrom($text)
 }
 
 /* Row as the page expects it: lists decoded, quotation_name = original name,
-   quotations = [slot1, slot2, slot3] each {path, name, uploaded_by, uploaded_at} or null */
+   quotations = [slot1, slot2, … slotN] (N = quotation_count),
+   each {path, name, uploaded_by, uploaded_at} or null */
 function formatRow($r)
 {
     $r['emails'] = json_decode($r['emails'] ?: '[]', true) ?: [];
@@ -436,7 +560,8 @@ function formatRow($r)
         ?: ($r['quotation_pdf'] ? basename($r['quotation_pdf']) : null);
     $r['admin_seen'] = (int)$r['admin_seen'];
     $r['quotation_seen'] = (int)$r['quotation_seen'];
-    $r['three_quotation'] = (int)($r['three_quotation'] ?? 0);
+    $r['quotation_count'] = quotationCount($r);
+    $r['three_quotation'] = $r['quotation_count'] > 1 ? 1 : 0;
     $r['edited_after_quote'] = (int)($r['edited_after_quote'] ?? 0);
     $r['edit_seen'] = (int)($r['edit_seen'] ?? 1);
     $r['quotation_replaced'] = (int)($r['quotation_replaced'] ?? 0);
@@ -459,16 +584,18 @@ function formatRow($r)
     $r['lost_at'] = $r['lost_at'] ?? null;
 
     $extra = json_decode($r['extra_quotations'] ?? '' ?: '{}', true) ?: [];
-    $r['quotations'] = [
+    $quotations = [
         $r['quotation_pdf'] ? [
             "path"        => $r['quotation_pdf'],
             "name"        => $r['quotation_name'],
             "uploaded_by" => $r['quotation_uploaded_by'],
             "uploaded_at" => $r['quotation_uploaded_at'],
         ] : null,
-        !empty($extra[2]['path']) ? $extra[2] : null,
-        !empty($extra[3]['path']) ? $extra[3] : null,
     ];
+    for ($slot = 2; $slot <= $r['quotation_count']; $slot++) {
+        $quotations[] = !empty($extra[$slot]['path']) ? $extra[$slot] : null;
+    }
+    $r['quotations'] = $quotations;
     unset($r['extra_quotations']);
     return $r;
 }
@@ -582,6 +709,7 @@ if ($action === 'add') {
     $hasUpload = uploadCount('enquiry_files') > 0;
     $tenderId    = (int)($in['tender_id'] ?? 0);
     $quotationNo = mb_substr(trim((string)($in['quotation_no'] ?? '')), 0, 150);
+    $qCount      = requestedQuotationCount($in);
 
     if ($areaName === '') respond(["success" => false, "message" => "Area is required"], 400);
     if ($details === '' && !$hasUpload) {
@@ -614,8 +742,9 @@ if ($action === 'add') {
     $stmt = $pdo->prepare("
         INSERT INTO kseb_enquiries
             (area_id, area_name, area_type, emails, phones, enquiry_details, enquiry_files,
-             added_by, added_by_uid, three_quotation, tender_id, quotation_no, admin_seen, quotation_seen)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
+             added_by, added_by_uid, three_quotation, quotation_count, tender_id, quotation_no,
+             admin_seen, quotation_seen)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
     ");
     $stmt->execute([
         isset($in['area_id']) && $in['area_id'] !== '' ? (int)$in['area_id'] : null,
@@ -627,7 +756,8 @@ if ($action === 'add') {
         json_encode($files),
         trim($in['added_by'] ?? ''),
         trim($in['added_by_uid'] ?? ''),
-        flag($in['three_quotation'] ?? 0),
+        $qCount > 1 ? 1 : 0,
+        $qCount,
         $tenderId > 0 ? $tenderId : null,
         $quotationNo !== '' ? $quotationNo : null,
     ]);
@@ -650,7 +780,7 @@ if ($action === 'update') {
     $details  = trim($in['enquiry_details'] ?? '');
     $emails   = cleanList(listOf($in['emails'] ?? []));
     $phones   = cleanList(listOf($in['phones'] ?? []));
-    $three    = flag($in['three_quotation'] ?? 0);
+    $qCount   = requestedQuotationCount($in, $row);
     // Not sent (older page) -> keep the saved quotation number
     $quotationNo = array_key_exists('quotation_no', $in)
         ? mb_substr(trim((string)$in['quotation_no']), 0, 150)
@@ -682,17 +812,20 @@ if ($action === 'update') {
     }
 
     // Edited after a quotation was attached -> "Edited" notification for the
-    // special user (checked before the 3 Quotation PDFs may be removed below)
+    // special user (checked before extra quotation PDFs may be removed below)
     $editedAfterQuote = hasAnyQuotation($row);
 
     $files = array_merge($kept, saveEnquiryFiles('enquiry_files'));
 
-    // "3 Quotation" unticked -> quotation 2 / 3 PDFs are removed
+    // Fewer quotations than before -> PDFs above the new number are removed
     $extra = json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [];
-    if (!$three) {
-        foreach ($extra as $q) $removed[] = $q['path'] ?? '';
-        $extra = [];
+    foreach ($extra as $slot => $q) {
+        if ((int)$slot > $qCount) {
+            $removed[] = $q['path'] ?? '';
+            unset($extra[$slot]);
+        }
     }
+    ksort($extra);
 
     $editedBy = mb_substr(trim($in['edited_by'] ?? ''), 0, 255);
 
@@ -700,8 +833,8 @@ if ($action === 'update') {
     $stmt = $pdo->prepare("
         UPDATE kseb_enquiries
         SET area_id = ?, area_name = ?, area_type = ?, emails = ?, phones = ?,
-            enquiry_details = ?, enquiry_files = ?, three_quotation = ?, extra_quotations = ?,
-            quotation_no = ?,
+            enquiry_details = ?, enquiry_files = ?, three_quotation = ?, quotation_count = ?,
+            extra_quotations = ?, quotation_no = ?,
             edit_count = edit_count + 1, edited_at = NOW(), edited_by = ?
         WHERE id = ?
     ");
@@ -713,8 +846,9 @@ if ($action === 'update') {
         json_encode($phones),
         $details,
         json_encode($files),
-        $three,
-        $extra ? json_encode($extra) : null,
+        $qCount > 1 ? 1 : 0,
+        $qCount,
+        $extra ? json_encode($extra, JSON_FORCE_OBJECT) : null,
         $quotationNo !== '' ? $quotationNo : null,
         $editedBy,
         $id,
@@ -744,15 +878,21 @@ if ($action === 'upload_quotation') {
     $id   = (int)($_POST['id'] ?? 0);
     $slot = (int)($_POST['slot'] ?? 1);
     if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
-    if ($slot < 1 || $slot > 3) respond(["success" => false, "message" => "Invalid quotation number"], 400);
+    if ($slot < 1 || $slot > MAX_QUOTATIONS) respond(["success" => false, "message" => "Invalid quotation number"], 400);
 
-    $existing = $pdo->prepare("SELECT quotation_pdf, three_quotation, extra_quotations, edited_after_quote FROM kseb_enquiries WHERE id = ?");
+    $existing = $pdo->prepare("SELECT quotation_pdf, three_quotation, quotation_count, extra_quotations, edited_after_quote FROM kseb_enquiries WHERE id = ?");
     $existing->execute([$id]);
     $row = $existing->fetch();
     if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
 
-    if ($slot > 1 && !(int)$row['three_quotation']) {
-        respond(["success" => false, "message" => "This enquiry is not marked as 3 Quotation"], 400);
+    $qCount = quotationCount($row);
+    if ($slot > $qCount) {
+        respond([
+            "success" => false,
+            "message" => $qCount === 1
+                ? "This enquiry needs only 1 quotation"
+                : "This enquiry needs only $qCount quotations",
+        ], 400);
     }
 
     if (!isset($_FILES['quotation_pdf']) || $_FILES['quotation_pdf']['error'] !== UPLOAD_ERR_OK) {
@@ -763,11 +903,7 @@ if ($action === 'upload_quotation') {
     $ext  = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
 
     // Check the real file content, not just the name
-    $handle = fopen($file['tmp_name'], 'rb');
-    $magic  = $handle ? fread($handle, 5) : '';
-    if ($handle) fclose($handle);
-
-    if ($ext !== 'pdf' || $magic !== '%PDF-') {
+    if ($ext !== 'pdf' || detectUploadType($file['tmp_name']) !== 'application/pdf') {
         respond(["success" => false, "message" => "Only PDF files are allowed"], 400);
     }
     if ($file['size'] > 15 * 1024 * 1024) {
@@ -782,6 +918,7 @@ if ($action === 'upload_quotation') {
     if (!move_uploaded_file($file['tmp_name'], $absDir . $fileName)) {
         respond(["success" => false, "message" => "Could not save the file"], 500);
     }
+    repairPdf($absDir . $fileName);
 
     $originalName = mb_substr(basename($file['name']), 0, 255);
     $uploadedBy   = trim($_POST['uploaded_by'] ?? '');
@@ -874,12 +1011,13 @@ if ($action === 'save_po') {
         if ($_FILES['po_file']['error'] !== UPLOAD_ERR_OK) respond(["success" => false, "message" => "PO file upload failed"], 400);
         if ($_FILES['po_file']['size'] > 15 * 1024 * 1024) respond(["success" => false, "message" => "PO file must be smaller than 15 MB"], 400);
         $allowed = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($_FILES['po_file']['tmp_name']);
-        if (!isset($allowed[$mime])) respond(["success" => false, "message" => "PO file must be a PDF or image"], 400);
+        $mime = detectUploadType($_FILES['po_file']['tmp_name']);
+        if ($mime === null || !isset($allowed[$mime])) respond(["success" => false, "message" => "PO file must be a PDF or image"], 400);
         $newName = time() . "_" . bin2hex(random_bytes(4)) . "." . $allowed[$mime];
         if (!move_uploaded_file($_FILES['po_file']['tmp_name'], PO_DIR . $newName)) {
             respond(["success" => false, "message" => "Could not save the PO file"], 500);
         }
+        if ($mime === 'application/pdf') repairPdf(PO_DIR . $newName);
         if ($poImage !== '' && basename($poImage) === $poImage && is_file(PO_DIR . $poImage)) @unlink(PO_DIR . $poImage);
         $poImage = $newName;
     }
@@ -902,7 +1040,9 @@ if ($action === 'save_po') {
     $quotationNumber = evNumberFrom($quotationNumber) ?: $quotationNumber;
     if ($quotationNumber === '' || evNumberFrom($quotationNumber) === '') {
         $names = [(string)($row['quotation_original_name'] ?? '')];
-        foreach (json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [] as $q) {
+        $extra = json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [];
+        ksort($extra);
+        foreach ($extra as $q) {
             $names[] = (string)($q['name'] ?? '');
         }
         foreach ($names as $n) {
@@ -917,7 +1057,7 @@ if ($action === 'save_po') {
     $values = [
         'area_name'        => trim($row['area_name'] . ($row['area_type'] ? " ({$row['area_type']})" : '')),
         'area_executive'   => (string)$row['added_by'],
-        'account_status'   => (int)$row['three_quotation'] ? 'Three Quotations' : 'Single Quotation',
+        'account_status'   => accountStatusFor(quotationCount($row)),
         'quotation_number' => (string)$quotationNumber,
         'quotation_date'   => $row['quotation_uploaded_at'] ? substr($row['quotation_uploaded_at'], 0, 10) : null,
         'quotation_image'  => $quotationImage,

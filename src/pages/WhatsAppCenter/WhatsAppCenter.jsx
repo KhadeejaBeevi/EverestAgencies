@@ -3,7 +3,29 @@ import * as XLSX from "xlsx";
 import { toast } from "react-toastify";
 import { useSearchParams } from "react-router-dom";
 import Banner from "../../components/Banner/Banner.jsx";
-import { whatsappCenter } from "../../api/waCenterApi";
+import { whatsappCenter, syncApiMessages } from "../../api/waCenterApi";
+
+// Quotation Wise API sends are copied into WhatsApp Center before a list
+// loads. At most one sync runs at a time; a failure is shown once.
+let syncRunning = null;
+let syncErrorShown = false;
+const syncQuotationSends = () => {
+    if (!syncRunning) {
+        syncRunning = syncApiMessages()
+            .then((result) => {
+                if (result?.error && !syncErrorShown) {
+                    syncErrorShown = true;
+                    toast.warn(`Quotation WhatsApp messages could not be added: ${result.error}`);
+                }
+            })
+            .finally(() => { syncRunning = null; });
+    }
+    return syncRunning;
+};
+
+// How often the lists refresh by themselves.
+const INBOX_REFRESH_MS = 5000;
+const MESSAGES_REFRESH_MS = 20000;
 import TemplatesTab from "./TemplatesTab.jsx";
 
 /*
@@ -43,12 +65,31 @@ const fmt = (value) => {
     return d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 };
 
-// "9876543210, Rahul" per line → [{mobile, name}]
+const isMobile = (value) => String(value || "").replace(/\D/g, "").length >= 10;
+const mobileKey10 = (value) => String(value || "").replace(/\D/g, "").slice(-10);
+
+// Same number twice (e.g. a lead entered on two days) gets one message.
+const uniqueByMobile = (rows) => {
+    const seen = new Set();
+    return rows.filter((row) => {
+        const key = mobileKey10(row.mobile);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+};
+
+// One per line, number and name in either order, separated by comma, tab
+// (pasted from Excel) or semicolon: "9876543210, Rahul" or "Rahul	9876543210".
+// The first part that looks like a mobile number is the number; the rest
+// (except other numbers such as S.No) is the name.
 const parseRecipients = (text) =>
-    text.split(/\r?\n/).map((line) => {
-        const [mobile, ...rest] = line.split(/[,\t;]/);
-        return { mobile: (mobile || "").trim(), name: rest.join(" ").trim() };
-    }).filter((row) => row.mobile.replace(/\D/g, "").length >= 10);
+    uniqueByMobile(text.split(/\r?\n/).map((line) => {
+        const parts = line.split(/[,\t;]/).map((part) => part.trim()).filter(Boolean);
+        const mobile = parts.find(isMobile) || "";
+        const name = parts.filter((part) => part !== mobile && !/^[\d\s+()-]+$/.test(part)).join(" ");
+        return { mobile, name };
+    }).filter((row) => isMobile(row.mobile)));
 
 const StatusBadge = ({ row }) => {
     if (row.status === "failed") {
@@ -60,6 +101,94 @@ const StatusBadge = ({ row }) => {
 };
 
 // =====================================================================
+// CHECK SETUP: why messages stay at "Sent" (wa_center.php "diagnose")
+// =====================================================================
+const LEVEL = {
+    ok: { icon: "✅", color: "#198754", bg: "#eef8f1" },
+    warn: { icon: "⚠️", color: "#8a5a00", bg: "#fff8e6" },
+    error: { icon: "❌", color: "#dc3545", bg: "#fdeeee" },
+};
+
+const SetupCheck = ({ onClose }) => {
+    const [data, setData] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [connecting, setConnecting] = useState(false);
+
+    const run = useCallback(async () => {
+        setLoading(true);
+        try {
+            setData(await whatsappCenter("diagnose"));
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => { run(); }, [run]);
+
+    const connect = async () => {
+        setConnecting(true);
+        try {
+            const result = await whatsappCenter("webhook_subscribe");
+            toast[result.success ? "success" : "error"](result.message);
+            run();
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            setConnecting(false);
+        }
+    };
+
+    return (
+        <div style={{ ...card, marginBottom: "14px", borderColor: GREEN }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px", flexWrap: "wrap" }}>
+                <strong style={{ fontSize: "15px", flex: 1 }}>🩺 WhatsApp setup check</strong>
+                <button type="button" onClick={run} style={btn(false)} disabled={loading}>{loading ? "Checking..." : "Check again"}</button>
+                <button type="button" onClick={onClose} style={btn(false)}>Close</button>
+            </div>
+            {!data && loading && <div style={{ fontSize: "13px", color: "#666" }}>Asking Meta...</div>}
+            {data?.checks?.map((check, i) => {
+                const level = LEVEL[check.level] || LEVEL.warn;
+                return (
+                    <div key={i} style={{ background: level.bg, borderRadius: "8px", padding: "10px 12px", marginBottom: "8px" }}>
+                        <div style={{ fontWeight: 700, color: level.color, fontSize: "13px" }}>{level.icon} {check.label}</div>
+                        <div style={{ fontSize: "12px", whiteSpace: "pre-wrap", marginTop: "4px", wordBreak: "break-word" }}>{check.detail}</div>
+                        {check.fix === "subscribe" && (
+                            data.is_admin
+                                ? <button type="button" onClick={connect} disabled={connecting} style={{ ...btn(true, connecting), marginTop: "8px" }}>{connecting ? "Connecting..." : "Connect webhook"}</button>
+                                : <div style={{ fontSize: "12px", marginTop: "6px", fontWeight: 700 }}>Ask an Admin to open this check and press "Connect webhook".</div>
+                        )}
+                    </div>
+                );
+            })}
+            {data?.webhook_log?.length > 0 && (
+                <details style={{ marginTop: "6px" }}>
+                    <summary style={{ cursor: "pointer", fontSize: "12px", fontWeight: 700 }}>Last webhook calls from Meta</summary>
+                    <div style={{ overflowX: "auto" }}>
+                        <table style={{ width: "100%", borderCollapse: "collapse", marginTop: "6px" }}>
+                            <thead><tr>{["Time", "Result", "Statuses", "Replies", "Matched", "Note"].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+                            <tbody>
+                                {data.webhook_log.map((row, i) => (
+                                    <tr key={i}>
+                                        <td style={td}>{fmt(row.received_at)}</td>
+                                        <td style={{ ...td, color: row.result === "ok" ? "#198754" : "#dc3545", fontWeight: 700 }}>{row.result}</td>
+                                        <td style={td}>{row.statuses || "—"}</td>
+                                        <td style={td}>{row.incoming}</td>
+                                        <td style={td}>{row.matched}</td>
+                                        <td style={td}>{row.note || ""}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            )}
+        </div>
+    );
+};
+
+// =====================================================================
 // MESSAGES TAB
 // =====================================================================
 const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
@@ -67,10 +196,14 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
     const [rows, setRows] = useState([]);
     const [summary, setSummary] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [showCheck, setShowCheck] = useState(false);
+    const [canCheck, setCanCheck] = useState(false);
 
-    const load = useCallback(async () => {
-        setLoading(true);
+    // quiet: background refresh, without the loading state or error toasts.
+    const load = useCallback(async (quiet = false) => {
+        if (!quiet) setLoading(true);
         try {
+            await syncQuotationSends();
             const body = { ...filters, campaign_id: campaignFilter?.id || 0 };
             const [list, totals] = await Promise.all([
                 whatsappCenter("messages", body),
@@ -78,14 +211,22 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
             ]);
             setRows(list.data || []);
             setSummary(totals.data || null);
+            setCanCheck(!!totals.can_send);
         } catch (error) {
-            toast.error(error.message);
+            if (!quiet) toast.error(error.message);
         } finally {
-            setLoading(false);
+            if (!quiet) setLoading(false);
         }
     }, [filters, campaignFilter]);
 
-    useEffect(() => { load(); }, [load]);
+    // Loads now, then refreshes by itself while the browser tab is visible.
+    useEffect(() => {
+        load();
+        const timer = setInterval(() => {
+            if (document.visibilityState === "visible") load(true);
+        }, MESSAGES_REFRESH_MS);
+        return () => clearInterval(timer);
+    }, [load]);
 
     const set = (key) => (e) => setFilters((previous) => ({ ...previous, [key]: e.target.value }));
 
@@ -167,9 +308,21 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
                     <div style={{ fontSize: "11px" }}>Search</div>
                     <input value={filters.search} onChange={set("search")} placeholder="Mobile, name, template, reply..." style={input} />
                 </div>
-                <button type="button" onClick={load} style={btn(false)}>{loading ? "Loading..." : "Refresh"}</button>
+                <button type="button" onClick={() => load()} style={btn(false)}>{loading ? "Loading..." : "Refresh"}</button>
                 <button type="button" onClick={exportExcel} style={btn(false)} disabled={!rows.length}>Excel</button>
+                {canCheck && (
+                    <button type="button" onClick={() => setShowCheck(true)} style={btn(false)} title="Why are messages not delivered?">🩺 Check setup</button>
+                )}
             </div>
+
+            {showCheck && <SetupCheck onClose={() => setShowCheck(false)} />}
+
+            {canCheck && !showCheck && summary && summary.sent > 0 && summary.delivered === 0 && summary.failed === 0 && (
+                <div style={{ ...card, background: "#fff8e6", borderColor: "#f0d38a", marginBottom: "10px", fontSize: "13px" }}>
+                    ⚠️ No message has a Delivered or Failed update yet. Usually Meta's webhook is not connected, so updates never arrive.{" "}
+                    <button type="button" onClick={() => setShowCheck(true)} style={{ border: "none", background: "none", color: GREEN, cursor: "pointer", fontWeight: 700, padding: 0 }}>Check setup →</button>
+                </div>
+            )}
 
             {campaignFilter && (
                 <div style={{ marginBottom: "10px", fontSize: "13px" }}>
@@ -269,17 +422,46 @@ const SendTab = ({ canSend, onDone }) => {
         if (!file) return;
         try {
             const book = XLSX.read(await file.arrayBuffer());
-            const data = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: "" });
+            const sheet = book.Sheets[book.SheetNames[0]];
+            // The heading row may not be row 1 (title or notes above it):
+            // use the first row within the top 20 that has a Mobile/Phone heading.
+            const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false });
+            const mobileHeading = (cell) => /mobile|phone|whatsapp|contact\s*no|number/i.test(String(cell)) && !/alternate|alt\.?\s|other|second/i.test(String(cell));
+            let headerIndex = grid.slice(0, 20).findIndex((row) => row.some(mobileHeading));
+            if (headerIndex < 0) headerIndex = 0;
+            const data = XLSX.utils.sheet_to_json(sheet, { range: headerIndex, defval: "", raw: false });
             const keys = Object.keys(data[0] || {});
-            const mobileKey = keys.find((k) => /mobile|phone|number|whatsapp/i.test(k)) || keys[0];
-            const nameKey = keys.find((k) => /name/i.test(k));
-            const rows = data.map((row) => ({
+            const mobileKey = keys.find(mobileHeading) || keys.find((k) => /mobile|phone|number|whatsapp/i.test(k)) || keys[0];
+            const nameKey = keys.find((k) => /^\s*(customer\s*|party\s*)?name\s*$/i.test(k)) || keys.find((k) => /name/i.test(k));
+            const all = data.map((row) => ({
                 mobile: String(row[mobileKey] || "").trim(),
                 name: nameKey ? String(row[nameKey] || "").trim() : "",
                 extra: Object.fromEntries(keys.map((k) => [k, String(row[k] ?? "")])),
-            })).filter((row) => row.mobile.replace(/\D/g, "").length >= 10);
+            })).filter((row) => isMobile(row.mobile));
+            let rows = uniqueByMobile(all);
+            // No Phone heading found, or that column is empty: take every
+            // cell that looks like a mobile number, with the cell left of it
+            // (if it is text) as the name.
+            if (!rows.length) {
+                const found = [];
+                grid.forEach((row) => {
+                    row.forEach((cell, i) => {
+                        if (isMobile(cell) && String(cell).replace(/\D/g, "").length <= 13) {
+                            const left = [...row.slice(0, i)].reverse().find((c) => String(c).trim() && !/^[\d\s+()-]+$/.test(String(c)));
+                            found.push({ mobile: String(cell).trim(), name: left ? String(left).trim() : "", extra: {} });
+                        }
+                    });
+                });
+                rows = uniqueByMobile(found);
+            }
+            if (!rows.length) {
+                setSheetRows(null);
+                toast.error(`No mobile numbers found in "${book.SheetNames[0]}" (the first sheet). Put the leads on the first sheet, with a "Phone" or "Mobile" column.`);
+                return;
+            }
             setSheetRows(rows);
-            toast.success(`${rows.length} numbers loaded from ${file.name}`);
+            const skipped = all.length - rows.length;
+            toast.success(`${rows.length} numbers loaded from ${file.name} (columns "${mobileKey}"${nameKey ? ` and "${nameKey}"` : ""})` + (skipped ? `, ${skipped} duplicate(s) skipped` : ""));
         } catch (error) {
             toast.error(`Could not read the file: ${error.message}`);
         }
@@ -415,11 +597,11 @@ const SendTab = ({ canSend, onDone }) => {
                         onChange={(e) => setRecipientsText(e.target.value)}
                         rows={7}
                         style={{ ...input, fontFamily: "monospace" }}
-                        placeholder={"One per line:  mobile, name\n9876543210, Rahul\n9447000000, Anitha"}
+                        placeholder={"One per line (or paste the Name and Phone columns from Excel):\n9876543210, Rahul\nAnitha\t9447000000"}
                     />
                 )}
                 <div style={{ marginTop: "6px", fontSize: "12px" }}>
-                    or upload Excel/CSV (column "Mobile", optional "Name"):{" "}
+                    or upload Excel/CSV (first sheet; a "Phone" or "Mobile" column, optional "Name"; headings may be below a title row):{" "}
                     <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" onChange={(e) => loadSheet(e.target.files?.[0])} />
                 </div>
 
@@ -567,14 +749,27 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
         }
     }, []);
 
-    // New replies show up every 15 seconds.
+    // Live inbox: new messages and replies show up within a few seconds
+    // (checked every 5 s while the browser tab is visible, and at once when
+    // you come back to the tab). Quotation API sends are synced first so
+    // they appear in the chats too.
     useEffect(() => {
-        loadChats();
-        const timer = setInterval(() => {
+        const refresh = () => {
             loadChats();
             if (active) loadThread(active.number);
-        }, 15000);
-        return () => clearInterval(timer);
+        };
+        syncQuotationSends().then(refresh);
+        const timer = setInterval(() => {
+            if (document.visibilityState === "visible") refresh();
+        }, INBOX_REFRESH_MS);
+        const onVisible = () => {
+            if (document.visibilityState === "visible") syncQuotationSends().then(refresh);
+        };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener("visibilitychange", onVisible);
+        };
     }, [loadChats, loadThread, active]);
 
     useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end" }); }, [thread.data.length]);

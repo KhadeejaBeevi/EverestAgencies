@@ -45,6 +45,7 @@ import {
   Inbox,
   Megaphone,
   Lightbulb,
+  Award,
 } from "lucide-react";
 
 function Banner() {
@@ -296,7 +297,7 @@ function Banner() {
         { label: "Site Visits", icon: MapPinned, to: "/salessitevisit" },
         { label: "Stock Items", icon: Boxes, to: "/CRMstockitem" },
         { label: "Stock Check", icon: ClipboardCheck, to: "/stock-check" },
-        { label: "PDF Reader", icon: FileText, to: "/pdfreader" },
+        { label: "Enquiry → Quotation", icon: FileText, to: "/enquiryquotation" },
         { label: "Guest Catalog", icon: Lightbulb, to: "/guestcatalog" },
       ],
     },
@@ -334,6 +335,7 @@ function Banner() {
         { label: "KSEB Overall Sales", icon: BarChart3, to: "/kseboverallsales" },
         { label: "KSEB Invoices", icon: CreditCard, to: "/ksebinvoices" },
         { label: "KSEB Outstanding", icon: Wallet, to: "/kseboutstanding" },
+        { label: "KSEB Incentive", icon: Award, to: "/ksebincentive" },
       ],
     },
     {
