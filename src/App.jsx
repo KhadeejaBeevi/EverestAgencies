@@ -89,6 +89,8 @@ import LedgerChanges from "./pages/LedgerChanges/LedgerChanges";
 import SalesSiteVisit from "./pages/Sales/SalesSiteVisit";
 import GuestCatalog from "./pages/GuestCatalog/GuestCatalog";
 import GuestCatalogManage from "./pages/GuestCatalog/GuestCatalogManage";
+import Chat from "./pages/Chat/Chat";
+import ChatMessageAlert from "./pages/Chat/ChatMessageAlert";
 
 // Staff pop-up alerts. Hidden on the public guest page, so they never
 // appear while a customer is browsing on a staff member's phone.
@@ -101,6 +103,7 @@ function StaffAlerts() {
       <QuotationReadyAlert/>
       <KsebEnquiryAlert/>
       <PoSupplyAlert/>
+      <ChatMessageAlert/>
     </>
   );
 }
@@ -412,6 +415,13 @@ function App() {
             <ProtectedRoute page="Lead Contribution Report">
               <LeadContributionReport />
             </ProtectedRoute>
+          }/>
+
+          {/* Internal staff chat: open to every logged-in user */}
+          <Route path="/chat" element={
+            <SignedInOnly>
+              <Chat />
+            </SignedInOnly>
           }/>
 
           {/* Call & Conversion report is open to every logged-in user */}

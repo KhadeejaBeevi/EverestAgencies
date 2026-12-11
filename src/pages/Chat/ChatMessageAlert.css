@@ -1,0 +1,140 @@
+/* Chat message pop-up, shown on every staff page */
+
+.ichat-popups {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 100001;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+}
+
+.ichat-popup {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 12px 36px 12px 12px;
+  background: #fff;
+  border-left: 5px solid #16a34a;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.25);
+  cursor: pointer;
+  animation: ichat-popup-in 0.25s ease-out;
+}
+
+@keyframes ichat-popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ichat-popup-avatar {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: #cbd5e1;
+  color: #334155;
+  font-weight: 700;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ichat-popup-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ichat-popup-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.ichat-popup-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #16a34a;
+}
+
+.ichat-popup-name {
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ichat-popup-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: #16a34a;
+  border-radius: 9999px;
+  padding: 1px 7px;
+}
+
+.ichat-popup-text {
+  margin-top: 2px;
+  font-size: 14px;
+  color: #334155;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ichat-popup-reply {
+  margin-top: 8px;
+  padding: 4px 14px;
+  border-radius: 9999px;
+  background: #16a34a;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ichat-popup-reply:hover {
+  background: #15803d;
+}
+
+.ichat-popup-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px;
+  border-radius: 6px;
+  color: #94a3b8;
+}
+
+.ichat-popup-close:hover {
+  color: #334155;
+  background: #f1f5f9;
+}
+
+/* Phones: full width at the top, under the header */
+@media (max-width: 640px) {
+  .ichat-popups {
+    top: 12px;
+    bottom: auto;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: none;
+  }
+}

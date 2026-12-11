@@ -5,6 +5,7 @@ import { auth, db } from "../firebase";
 import { doc, getDoc } from "firebase/firestore";
 import "./Banner.css";
 import { isSpecialUser } from "../../config/specialUsers";
+import { useChatUnreadTotal } from "../../pages/Chat/ChatMessageAlert";
 
 import {
   ChevronDown,
@@ -55,6 +56,7 @@ function Banner() {
   // Admin-only menu items (e.g. KSEB Incentive)
   const [isAdmin, setIsAdmin] = useState(false);
   const [profile, setProfile] = useState({ photo: "", initials: "" });
+  const chatUnread = useChatUnreadTotal();
 
   // =====================================================
   // PROFILE AVATAR
@@ -606,6 +608,41 @@ function Banner() {
           ===================================================== */}
 
           <div className="flex items-center gap-1 md:gap-4 shrink-0">
+
+            {/* INTERNAL CHAT */}
+
+            <Link
+              to="/chat"
+              className="
+                relative
+                flex
+                p-2
+                rounded-xl
+                text-slate-300
+                hover:text-white
+                hover:bg-slate-800
+                transition
+              "
+              title="Chat"
+              aria-label={chatUnread ? `Chat, ${chatUnread} unread` : "Chat"}
+            >
+              <MessageCircle size={18} />
+              {chatUnread > 0 && (
+                <span
+                  className="
+                    absolute -top-0.5 -right-0.5
+                    min-w-[18px] h-[18px] px-1
+                    rounded-full
+                    bg-green-500 text-white
+                    text-[10px] font-bold
+                    flex items-center justify-center
+                    ring-2 ring-slate-900
+                  "
+                >
+                  {chatUnread > 99 ? "99+" : chatUnread}
+                </span>
+              )}
+            </Link>
 
             {/* NOTIFICATION */}
 
