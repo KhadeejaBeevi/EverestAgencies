@@ -341,7 +341,24 @@
 
 
 /* =========================================================
-   KSEB OFFICE COLUMN
+   COLUMN ORDER (widths below are by position: if you add,
+   remove or move a column, renumber the nth-child selectors)
+
+    1 ID                     11 Comparison
+    2 Timestamp              12 Tender Item Data
+    3 KSEB Office            13 Submission Last Date
+    4 Opening Date           14 Tender Photo
+    5 Opening Time           15 Executive Name
+    6 Quotation Notice No    16 Everest Executive Email
+    7 Quotation Date         17 Tender Dispatched Date
+    8 Everest Quotation No   18 Order Received Status
+    9 Sent Via               19 Action
+   10 SKU Rate
+========================================================= */
+
+
+/* =========================================================
+   KSEB OFFICE - COLUMN 3
 ========================================================= */
 
 .tender_table-wrapper .tender-table th:nth-child(3),
@@ -359,7 +376,7 @@
 
 
 /* =========================================================
-   QUOTATION NOTICE NUMBER
+   QUOTATION NOTICE NUMBER - COLUMN 6
 ========================================================= */
 
 .tender_table-wrapper .tender-table th:nth-child(6),
@@ -378,8 +395,6 @@
 
 /* =========================================================
    SENT VIA - COLUMN 9
-   (column widths below are by position: if you add or
-   remove a column, renumber the nth-child selectors)
 ========================================================= */
 
 .tender_table-wrapper .tender-table th:nth-child(9),
@@ -391,11 +406,29 @@
 
 
 /* =========================================================
-   TENDER ITEM DATA
+   COMPARISON - COLUMN 11 (right after SKU Rate)
 ========================================================= */
 
 .tender_table-wrapper .tender-table th:nth-child(11),
 .tender_table-wrapper .tender-table td:nth-child(11) {
+    min-width: 300px;
+    max-width: 350px;
+    width: 300px;
+
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+
+    vertical-align: top;
+}
+
+
+/* =========================================================
+   TENDER ITEM DATA - COLUMN 12
+========================================================= */
+
+.tender_table-wrapper .tender-table th:nth-child(12),
+.tender_table-wrapper .tender-table td:nth-child(12) {
     min-width: 220px;
     max-width: 220px;
     width: 220px;
@@ -409,12 +442,12 @@
 
 
 /* =========================================================
-   EXECUTIVE EMAIL - COLUMN 15
+   EXECUTIVE EMAIL - COLUMN 16
    IMPORTANT FIX
 ========================================================= */
 
-.tender_table-wrapper .tender-table th:nth-child(15),
-.tender_table-wrapper .tender-table td:nth-child(15) {
+.tender_table-wrapper .tender-table th:nth-child(16),
+.tender_table-wrapper .tender-table td:nth-child(16) {
     min-width: 250px;
     max-width: 250px;
     width: 250px;
@@ -434,34 +467,16 @@
 
 
 /* =========================================================
-   TENDER DISPATCHED DATE - COLUMN 16
+   TENDER DISPATCHED DATE - COLUMN 17
 ========================================================= */
 
-.tender_table-wrapper .tender-table th:nth-child(16),
-.tender_table-wrapper .tender-table td:nth-child(16) {
+.tender_table-wrapper .tender-table th:nth-child(17),
+.tender_table-wrapper .tender-table td:nth-child(17) {
     min-width: 180px;
     max-width: 180px;
     width: 180px;
 
     white-space: nowrap;
-    vertical-align: top;
-}
-
-
-/* =========================================================
-   COMPARISON - COLUMN 17
-========================================================= */
-
-.tender_table-wrapper .tender-table th:nth-child(17),
-.tender_table-wrapper .tender-table td:nth-child(17) {
-    min-width: 300px;
-    max-width: 350px;
-    width: 300px;
-
-    white-space: normal;
-    word-break: break-word;
-    overflow-wrap: anywhere;
-
     vertical-align: top;
 }
 
@@ -1156,7 +1171,7 @@
 ========================================================= */
 
 /*
-   KSEB Office
+   KSEB Office - column 3
 */
 .tender_table-wrapper .tender-table td:nth-child(3) {
     white-space: normal !important;
@@ -1165,7 +1180,7 @@
 }
 
 /*
-   Quotation Notice
+   Quotation Notice - column 6
 */
 .tender_table-wrapper .tender-table td:nth-child(6) {
     white-space: normal !important;
@@ -1174,18 +1189,30 @@
 }
 
 /*
-   Tender Item Data
+   Comparison - column 11
 */
 .tender_table-wrapper .tender-table td:nth-child(11) {
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+
+    min-width: 300px;
+    max-width: 350px;
+}
+
+/*
+   Tender Item Data - column 12
+*/
+.tender_table-wrapper .tender-table td:nth-child(12) {
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
 }
 
 /*
-   Executive Email
+   Executive Email - column 16
 */
-.tender_table-wrapper .tender-table td:nth-child(15) {
+.tender_table-wrapper .tender-table td:nth-child(16) {
     white-space: normal !important;
     overflow-wrap: anywhere !important;
     word-break: break-word !important;
@@ -1193,18 +1220,6 @@
     min-width: 250px;
     max-width: 250px;
     width: 250px;
-}
-
-/*
-   Comparison
-*/
-.tender_table-wrapper .tender-table td:nth-child(17) {
-    white-space: normal !important;
-    overflow-wrap: anywhere !important;
-    word-break: break-word !important;
-
-    min-width: 300px;
-    max-width: 350px;
 }
 
 
@@ -1237,7 +1252,7 @@
 
 
 /* =========================================================
-   SELECT INSIDE STATUS COLUMN
+   SELECT INSIDE STATUS COLUMN - COLUMN 18
 ========================================================= */
 
 .tender_table-wrapper .tender-table td:nth-child(18) select {
@@ -1246,10 +1261,10 @@
 
 
 /* =========================================================
-   EDIT MODE - EMAIL
+   EDIT MODE - EMAIL - COLUMN 16
 ========================================================= */
 
-.tender_table-wrapper .tender-table td:nth-child(15) input {
+.tender_table-wrapper .tender-table td:nth-child(16) input {
     min-width: 220px;
 
     width: 220px;
@@ -1259,10 +1274,10 @@
 
 
 /* =========================================================
-   EDIT MODE - COMPARISON
+   EDIT MODE - COMPARISON - COLUMN 11
 ========================================================= */
 
-.tender_table-wrapper .tender-table td:nth-child(17) textarea {
+.tender_table-wrapper .tender-table td:nth-child(11) textarea {
     width: 280px;
 
     min-width: 280px;

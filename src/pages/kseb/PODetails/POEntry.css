@@ -45,6 +45,46 @@
     background:#15803d;
 }
 
+/* Read supply dates from saved PO files (right side of the header) */
+.po_read-supply-btn{
+    position:absolute;
+    right:0;
+    background:#ea580c;
+    color:#fff;
+    border:none;
+    padding:12px 18px;
+    border-radius:8px;
+    cursor:pointer;
+    font-weight:600;
+}
+
+.po_read-supply-btn:hover{
+    background:#c2410c;
+}
+
+.po_read-supply-btn:disabled{
+    opacity:.7;
+    cursor:wait;
+}
+
+/* Supply Status column buttons */
+.po_supply-done-btn,
+.po_supply-undo-btn{
+    border:none;
+    color:#fff;
+    padding:4px 9px;
+    border-radius:6px;
+    cursor:pointer;
+    font-size:12px;
+    font-weight:600;
+    white-space:nowrap;
+}
+
+.po_supply-done-btn{ background:#16a34a; }
+.po_supply-done-btn:hover{ background:#15803d; }
+.po_supply-undo-btn{ background:#6b7280; }
+.po_supply-undo-btn:hover{ background:#4b5563; }
+
 .po-note{
     background:#fff7d6;
     padding:14px;
@@ -447,6 +487,12 @@
         position:static;
         width:100%;
         margin-top:15px;
+    }
+
+    .po_read-supply-btn{
+        position:static;
+        width:100%;
+        margin-top:10px;
     }
 
     .po_search-box{

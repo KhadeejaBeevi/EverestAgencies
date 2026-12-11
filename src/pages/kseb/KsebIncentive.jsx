@@ -29,6 +29,11 @@ import "./KsebIncentive.css";
 | Converted orders are fetched automatically from Call History each time the
 | page loads (calls with status "PO Received" / "Impress Money"). Contractor
 | orders are added by hand.
+|
+| Incentive is worked out on the PROFIT, not on the sales amount:
+|   profit    = invoice amount - landing cost - security deposit
+|   incentive = profit x rate %
+| Landing cost and security deposit are entered per order (Edit order).
 | Backend: serverphp/kseb_incentive.php
 */
 
@@ -78,6 +83,36 @@ const monthLabel = (ym) => {
     const [y, m] = ym.split("-").map(Number);
     return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 };
+
+// Profit the incentive is given on: sales - landing cost - security deposit.
+const num = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+};
+const profitOf = (amount, landing, deposit) => Math.max(0, num(amount) - num(landing) - num(deposit));
+const incentiveOf = (profit, rate) => Math.round(num(profit) * num(rate)) / 100;
+
+// Adds landing cost, security deposit and profit to a row from the server and
+// works the incentive out on the profit. An incentive already paid keeps the
+// amount that was actually paid.
+const withProfit = (r) => {
+    const order_amount = num(r.order_amount);
+    const landing_cost = num(r.landing_cost);
+    const security_deposit = num(r.security_deposit);
+    const profit = profitOf(order_amount, landing_cost, security_deposit);
+    return {
+        ...r,
+        order_amount,
+        landing_cost,
+        security_deposit,
+        profit,
+        incentive_amount: incentiveOf(profit, r.incentive_rate),
+    };
+};
+
+// Billed but the landing cost is not entered yet: the incentive would be
+// worked out on the full sales amount.
+const needsCost = (r) => r.order_amount > 0 && !(r.landing_cost > 0) && !r.incentive_paid_date;
 
 const statusOf = (r, today) => {
     if (r.incentive_paid_date) return "PAID";
@@ -130,6 +165,7 @@ export default function KsebIncentive() {
     const [showSettings, setShowSettings] = useState(false);
     const [selected, setSelected] = useState(new Set());
     const [needsOnly, setNeedsOnly] = useState(false);
+    const [costOnly, setCostOnly] = useState(false);
     const [fetchedNote, setFetchedNote] = useState(0);
     const [callStats, setCallStats] = useState(null);
     const [tally, setTally] = useState(null); // { billed, paid, warnings, checked_at }
@@ -140,7 +176,7 @@ export default function KsebIncentive() {
         setError("");
         try {
             const json = await callApi({ action: "list", refresh: refresh === true });
-            setRows(json.data || []);
+            setRows((json.data || []).map(withProfit));
             setSettings(json.settings);
             setMe(json.user || {});
             if (json.today) setToday(json.today);
@@ -218,6 +254,7 @@ export default function KsebIncentive() {
     const visible = useMemo(() => {
         let list = tab === "ALL" ? withStatus : withStatus.filter((r) => r.status === tab);
         if (needsOnly) list = list.filter(needsDetails);
+        if (costOnly) list = list.filter(needsCost);
         // Most urgent first: overdue, waiting by due date, to pay, paid.
         const rank = { OVERDUE: 0, WAITING: 1, DUE: 2, PAID: 3 };
         return [...list].sort(
@@ -227,23 +264,25 @@ export default function KsebIncentive() {
                     ? a.payment_due_date.localeCompare(b.payment_due_date)
                     : b.invoice_date.localeCompare(a.invoice_date))
         );
-    }, [withStatus, tab, needsOnly]);
+    }, [withStatus, tab, needsOnly, costOnly]);
 
     const needsCount = useMemo(() => withStatus.filter(needsDetails).length, [withStatus]);
+    const costMissing = useMemo(() => withStatus.filter(needsCost).length, [withStatus]);
 
     const totals = useMemo(() => {
         const t = {
-            ALL: { count: 0, amount: 0, incentive: 0 },
-            WAITING: { count: 0, amount: 0, incentive: 0 },
-            OVERDUE: { count: 0, amount: 0, incentive: 0 },
-            DUE: { count: 0, amount: 0, incentive: 0 },
-            PAID: { count: 0, amount: 0, incentive: 0 },
+            ALL: { count: 0, amount: 0, profit: 0, incentive: 0 },
+            WAITING: { count: 0, amount: 0, profit: 0, incentive: 0 },
+            OVERDUE: { count: 0, amount: 0, profit: 0, incentive: 0 },
+            DUE: { count: 0, amount: 0, profit: 0, incentive: 0 },
+            PAID: { count: 0, amount: 0, profit: 0, incentive: 0 },
         };
         withStatus.forEach((r) => {
             const inc = r.status === "PAID" ? r.incentive_paid_amount ?? r.incentive_amount : r.incentive_amount;
             for (const k of ["ALL", r.status]) {
                 t[k].count++;
                 t[k].amount += r.order_amount;
+                t[k].profit += r.profit;
                 t[k].incentive += inc;
             }
         });
@@ -257,12 +296,13 @@ export default function KsebIncentive() {
             if (!map.has(key))
                 map.set(key, {
                     name: r.coordinator_name,
-                    orders: 0, sales: 0, hold: 0, overdue: 0, due: 0, paid: 0, dueRows: [],
+                    orders: 0, sales: 0, profit: 0, hold: 0, overdue: 0, due: 0, paid: 0, dueRows: [],
                     types: { KSEB_PO: 0, IMPREST: 0, CONTRACTOR: 0 },
                 });
             const c = map.get(key);
             c.orders++;
             c.sales += r.order_amount;
+            c.profit += r.profit;
             c.types[r.order_type]++;
             if (r.status === "WAITING") c.hold += r.incentive_amount;
             if (r.status === "OVERDUE") {
@@ -303,13 +343,13 @@ export default function KsebIncentive() {
     const exportCsv = () => {
         const head = [
             "Coordinator", "Type", "KSEB Office", "Contractor", "PO No", "PO Date", "Invoice No",
-            "Invoice Date", "Amount", "Payment Due", "Payment Received", "Amount Received",
+            "Invoice Date", "Amount", "Landing Cost", "Security Deposit", "Profit", "Payment Due", "Payment Received", "Amount Received",
             "Payment Ref", "Rate %", "Incentive", "Status", "Incentive Paid On", "Incentive Paid Ref", "Remarks",
         ];
         const lines = visible.map((r) => [
             r.coordinator_name, ORDER_TYPES[r.order_type]?.label, r.kseb_office, r.contractor_name,
             r.po_number, r.po_date || "", r.invoice_number, r.invoice_date, r.order_amount,
-            r.payment_due_date, r.payment_received_date || "", r.payment_amount ?? "", r.payment_ref,
+            r.landing_cost, r.security_deposit, r.profit, r.payment_due_date, r.payment_received_date || "", r.payment_amount ?? "", r.payment_ref,
             r.incentive_rate, r.incentive_paid_amount ?? r.incentive_amount, STATUS[r.status].label,
             r.incentive_paid_date || "", r.incentive_paid_ref, r.remarks,
         ]);
@@ -335,7 +375,7 @@ export default function KsebIncentive() {
                         <p className="kinc-sub">
                             Converted orders per coordinator, fetched automatically from Call History
                             (PO Received / Impress Money) and checked in Tally for billing and payment
-                            {tally?.checked_at ? ` (last check ${tally.checked_at.slice(11, 16)})` : ""}. Incentive is released only after payment —
+                            {tally?.checked_at ? ` (last check ${tally.checked_at.slice(11, 16)})` : ""}. Incentive is on the profit (sales − landing cost − security deposit) and is released only after payment —
                             KSEB PO after {settings?.credit_days ?? 45} days, imprest and contractor orders at once.
                         </p>
                     </div>
@@ -419,6 +459,18 @@ export default function KsebIncentive() {
                     </div>
                 )}
 
+                {costMissing > 0 && (
+                    <div className="kinc-notice">
+                        <span>
+                            <b>{plural(costMissing, "order")}</b> without a landing cost. Their incentive is shown on the
+                            full sales amount until the landing cost is entered (Edit order).
+                        </span>
+                        <button className="kinc-btn kinc-btn--small kinc-btn--ghost" onClick={() => setCostOnly((v) => !v)}>
+                            {costOnly ? "Show all" : "Show these"}
+                        </button>
+                    </div>
+                )}
+
                 {/* Status cards double as tabs */}
                 <div className="kinc-cards">
                     {[
@@ -439,7 +491,7 @@ export default function KsebIncentive() {
                             </span>
                             <span className="kinc-card-hint">
                                 {plural(totals[key].count, "order")} ·{" "}
-                                {key === "ALL" ? `${rupees(totals.ALL.incentive)} incentive` : hint}
+                                {key === "ALL" ? `${rupees(totals.ALL.profit)} profit · ${rupees(totals.ALL.incentive)} incentive` : hint}
                             </span>
                         </button>
                     ))}
@@ -486,6 +538,7 @@ export default function KsebIncentive() {
                                         <th>Coordinator</th>
                                         <th className="num">Converted</th>
                                         <th className="num">Sales value</th>
+                                        <th className="num">Profit</th>
                                         <th className="num">On hold</th>
                                         <th className="num">To pay</th>
                                         <th className="num">Paid</th>
@@ -509,6 +562,7 @@ export default function KsebIncentive() {
                                             </td>
                                             <td className="num">{c.orders}</td>
                                             <td className="num">{rupees(c.sales)}</td>
+                                            <td className="num">{rupees(c.profit)}</td>
                                             <td className="num">
                                                 {rupees(c.hold)}
                                                 {c.overdue > 0 && <div className="kinc-red">{c.overdue} overdue</div>}
@@ -566,7 +620,7 @@ export default function KsebIncentive() {
                                         {me.is_manager && <th>Coordinator</th>}
                                         <th>Order</th>
                                         <th>Invoice</th>
-                                        <th className="num">Amount</th>
+                                        <th className="num">Amount / profit</th>
                                         <th>Payment</th>
                                         <th className="num">Incentive</th>
                                         <th />
@@ -709,6 +763,11 @@ function OrderRow({ r, today, me, checked, onToggle, onEdit, onPayment, onDelete
                     {!r.payment_received_date && r.tally_received > 0 && (
                         <span className="kinc-pill kinc-pill--amber">Part paid {rupees(r.tally_received)}</span>
                     )}
+                    {needsCost(r) && (
+                        <button className="kinc-pill kinc-pill--amber kinc-pill-btn" onClick={onEdit} disabled={!canEdit}>
+                            Add landing cost
+                        </button>
+                    )}
                     {needsDetails(r) && (
                         <button className="kinc-pill kinc-pill--amber kinc-pill-btn" onClick={onEdit} disabled={!canEdit}>
                             {r.order_amount > 0 ? "Not billed yet" : "Add amount"}
@@ -720,11 +779,20 @@ function OrderRow({ r, today, me, checked, onToggle, onEdit, onPayment, onDelete
                 {r.invoice_number || (r.source === "CALL" && r.order_type === "KSEB_PO" ? <span className="kinc-muted">Bill pending</span> : "—")}
                 <div className="kinc-muted">{niceDate(r.invoice_date)}</div>
             </td>
-            <td className="num">{rupees(r.order_amount)}</td>
+            <td className="num">
+                {rupees(r.order_amount)}
+                {(r.landing_cost > 0 || r.security_deposit > 0) && (
+                    <div className="kinc-muted">
+                        − {rupees(r.landing_cost)} cost
+                        {r.security_deposit > 0 && <> · − {rupees(r.security_deposit)} SD</>}
+                    </div>
+                )}
+                <div className="kinc-strong">Profit {rupees(r.profit)}</div>
+            </td>
             <td>{payment}</td>
             <td className="num">
                 <span className="kinc-strong">{rupees(r.incentive_paid_amount ?? r.incentive_amount)}</span>
-                <div className="kinc-muted">{r.incentive_rate}%</div>
+                <div className="kinc-muted">{r.incentive_rate}% of profit</div>
                 {r.status === "PAID" ? (
                     <span className="kinc-pill kinc-pill--green" title={r.incentive_paid_ref}>
                         Paid {niceDate(r.incentive_paid_date)}
@@ -811,6 +879,8 @@ function EntryModal({ row, me, settings, areas, coordinators, onClose, onSaved }
         invoice_number: row.invoice_number || "",
         invoice_date: row.invoice_date || localToday(),
         order_amount: row.order_amount ?? "",
+        landing_cost: row.landing_cost || "",
+        security_deposit: row.security_deposit || "",
         incentive_rate: row.incentive_rate ?? "",
         remarks: row.remarks || "",
         paid_now: isNew,
@@ -823,7 +893,8 @@ function EntryModal({ row, me, settings, areas, coordinators, onClose, onSaved }
     const creditDays = isPO ? (row.id && row.order_type === "KSEB_PO" ? row.credit_days : settings?.credit_days ?? 45) : 0;
     const rate =
         form.incentive_rate !== "" ? Number(form.incentive_rate) : Number(settings?.[`rate_${form.order_type}`] ?? 0);
-    const incentive = (Number(form.order_amount) || 0) * rate / 100;
+    const profit = profitOf(form.order_amount, form.landing_cost, form.security_deposit);
+    const incentive = incentiveOf(profit, rate);
     const alreadyPaid = !!row.payment_received_date;
 
     const save = async (e) => {
@@ -951,6 +1022,28 @@ function EntryModal({ row, me, settings, areas, coordinators, onClose, onSaved }
                         required
                     />
                 </Field>
+                <Field label="Landing cost (₹)" hint="Purchase cost of the material delivered to site">
+                    <input
+                        className="kinc-input"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        value={form.landing_cost}
+                        onChange={set("landing_cost")}
+                    />
+                </Field>
+                <Field label="Security deposit (₹)" hint="Leave empty if there is none">
+                    <input
+                        className="kinc-input"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        value={form.security_deposit}
+                        onChange={set("security_deposit")}
+                    />
+                </Field>
                 {me.is_manager ? (
                     <Field label="Incentive rate (%)" hint={`Default ${settings?.[`rate_${form.order_type}`] ?? 0}%`}>
                         <input
@@ -982,7 +1075,11 @@ function EntryModal({ row, me, settings, areas, coordinators, onClose, onSaved }
                 </Field>
 
                 <div className="kinc-preview kinc-field--wide">
-                    Incentive: <b>{rupees(incentive)}</b>{" "}
+                    Profit: {rupees(form.order_amount)} − {rupees(form.landing_cost)} landing cost
+                    {num(form.security_deposit) > 0 && <> − {rupees(form.security_deposit)} security deposit</>} ={" "}
+                    <b>{rupees(profit)}</b>
+                    <br />
+                    Incentive: {rate}% of profit = <b>{rupees(incentive)}</b>{" "}
                     {isPO
                         ? "— released after KSEB pays."
                         : form.paid_now || alreadyPaid
@@ -1000,10 +1097,12 @@ function PaymentModal({ row, onClose, onSave }) {
         payment_received_date: localToday(),
         payment_amount: row.order_amount,
         payment_ref: "",
+        security_deposit: row.security_deposit || "",
     });
     const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
     const days = form.payment_received_date ? daysBetween(row.invoice_date, form.payment_received_date) : null;
-    const incentive = (Number(form.payment_amount) || 0) * row.incentive_rate / 100;
+    const profit = profitOf(row.order_amount, row.landing_cost, form.security_deposit);
+    const incentive = incentiveOf(profit, row.incentive_rate);
     return (
         <Modal
             title="Payment received"
@@ -1023,14 +1122,23 @@ function PaymentModal({ row, onClose, onSave }) {
                 <Field label="Received on *" hint={days !== null ? `${days} days after invoice` : null}>
                     <input className="kinc-input" type="date" value={form.payment_received_date} onChange={set("payment_received_date")} />
                 </Field>
-                <Field label="Amount received (₹) *" hint="Incentive is worked out on this amount">
+                <Field label="Amount received (₹) *">
                     <input className="kinc-input" type="number" min="0" step="0.01" value={form.payment_amount} onChange={set("payment_amount")} />
+                </Field>
+                <Field label="Security deposit (₹)" hint="Held back by KSEB / customer — reduced from the profit">
+                    <input className="kinc-input" type="number" min="0" step="0.01" value={form.security_deposit} onChange={set("security_deposit")} />
                 </Field>
                 <Field label="Reference (UTR / cheque / voucher)" wide>
                     <input className="kinc-input" value={form.payment_ref} onChange={set("payment_ref")} />
                 </Field>
                 <div className="kinc-preview kinc-field--wide">
-                    {row.coordinator_name}'s incentive becomes payable: <b>{rupees(incentive)}</b>
+                    Profit {rupees(row.order_amount)} − {rupees(row.landing_cost)} landing cost
+                    {num(form.security_deposit) > 0 && <> − {rupees(form.security_deposit)} SD</>} = {rupees(profit)}
+                    <br />
+                    {row.coordinator_name}'s incentive becomes payable ({row.incentive_rate}% of profit): <b>{rupees(incentive)}</b>
+                    {!(row.landing_cost > 0) && (
+                        <div className="kinc-red">Landing cost is not entered — edit the order first.</div>
+                    )}
                 </div>
             </div>
         </Modal>

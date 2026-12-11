@@ -2,6 +2,7 @@
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/po_invoice_lookup.php';
+require_once __DIR__ . '/po_supply_common.php';
 header("Content-Type: application/json");
 
 if ($_SERVER['REQUEST_METHOD'] == 'OPTIONS') {
@@ -15,6 +16,9 @@ $hasLink = mysqli_query($conn, "SHOW COLUMNS FROM po_details LIKE 'kseb_enquiry_
 if ($hasLink && mysqli_num_rows($hasLink) === 0) {
     mysqli_query($conn, "ALTER TABLE po_details ADD COLUMN kseb_enquiry_id INT NULL");
 }
+
+// Supply date columns (read from the PO file) - see po_supply_common.php
+ensurePoSupplyColumns($conn);
 
 $sql = "
 SELECT
@@ -38,6 +42,16 @@ SELECT
 
     p.kseb_enquiry_id,
 
+    p.po_amount,
+
+    p.supply_date,
+    p.supply_date_text,
+    p.supply_date_source,
+    p.supply_status,
+    p.supply_done_at,
+    p.supply_done_by,
+    p.supply_note,
+
     p.created_at
 
 FROM po_details p
@@ -52,12 +66,11 @@ $result = mysqli_query($conn, $sql);
 /* Invoices billed against each PO number, from Tally's salesdata table
    (PO number is in EveInvVchOrderNos). If the table cannot be read, the
    page still works with the invoice details typed in by hand. */
-$invoiceMap = [];
-$salesResult = mysqli_query($conn, PO_INVOICE_SQL);
-if ($salesResult) {
-    $invoiceMap = buildPoInvoiceMap($salesResult);
-    mysqli_free_result($salesResult);
-}
+$invoiceMap = loadPoInvoiceMap();   // salesdata lives in the salescollection database
+
+
+// Balance supply entries (DC / invoice) of every PO
+$supplyEntries = loadPoSupplyEntries($conn);
 
 $data = [];
 
@@ -102,6 +115,21 @@ while ($row = mysqli_fetch_assoc($result)) {
         $row["invoice_source"] = trim((string)$row["invoice_number"]) !== "" ? "manual" : "";
     }
     $row["billed"] = $row["invoice_source"] !== "";
+
+    /* Supply: date read from the PO, supply_days_left = days until then (negative = overdue) */
+    $row["supply_due_date"] = poSupplyDueDate($row);
+    $row["supply_days_left"] = poSupplyDaysLeft($row);
+
+    /* Supplied / partially supplied / pending: billed for the whole PO amount
+       = supplied, billed for less = partial, or as set by hand (see po_supply_common.php) */
+    $row = poSupplyEffective($row, $supplyEntries[(int)$row["id"]] ?? []);
+
+    // Tally lookup status, shown at the top of the PO Details page:
+    // error = why salesdata could not be read ("" when it worked),
+    // rows / po_count = how much was read from salesdata
+    $row["invoice_lookup_error"]    = $GLOBALS['po_invoice_error'];
+    $row["invoice_lookup_rows"]     = $GLOBALS['po_invoice_rows'];
+    $row["invoice_lookup_po_count"] = count($invoiceMap);
 
     $data[] = $row;
 }

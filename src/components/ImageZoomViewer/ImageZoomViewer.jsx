@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import "./ImageZoomViewer.css";
+import useBackToClose from "../../hooks/useBackToClose";
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 6;
@@ -18,6 +19,9 @@ const ImageZoomViewer = ({ src, alt = "Preview", onClose }) => {
     const view = useRef({ scale: 1, x: 0, y: 0 });
 
     const [transform, setTransform] = useState({ scale: 1, x: 0, y: 0 });
+
+    // Phone Back button closes the viewer instead of leaving the page
+    useBackToClose(true, onClose);
 
     const applyView = (scale, x, y) => {
 

@@ -1240,6 +1240,12 @@ const QuotationWise = () => {
             weekStart.setDate(currentDate.getDate() - 6);
             const weekStartDate = normalizeDate(weekStart);
 
+            // Start of the "Last 3 Months Due" window: quotations dated on or
+            // after this day (same day, 3 months ago).
+            const threeMonthsAgo = new Date(currentDate);
+            threeMonthsAgo.setMonth(currentDate.getMonth() - 3);
+            const threeMonthsStartDate = normalizeDate(threeMonthsAgo);
+
             result = result.filter((row) => {
                 const quotationNo = getQuotationNo(row);
                 const followupDate = normalizeDate(
@@ -1309,6 +1315,19 @@ const QuotationWise = () => {
                     return followupDate < today;
                 }
 
+                // Overdue follow-ups of quotations dated in the last 3 months only.
+                // Lost must NOT appear.
+                if (followupQuickFilter === "due_3m") {
+                    if (rowStatus === "lost") return false;
+                    const quotationDate = normalizeDate(row?.date);
+                    return (
+                        Boolean(quotationDate) &&
+                        quotationDate >= threeMonthsStartDate &&
+                        quotationDate <= today &&
+                        followupDate < today
+                    );
+                }
+
                 return true;
             });
         }
@@ -1319,7 +1338,8 @@ const QuotationWise = () => {
         if (
             !followupDateFilter &&
             !String(followupQuickFilter).startsWith("date:") &&
-            followupQuickFilter !== "due"
+            followupQuickFilter !== "due" &&
+            followupQuickFilter !== "due_3m"
         ) {
             result = result.filter((row) =>
                 isInSelectedPeriod(row, selectedMonth === "all" ? "all" : Number(selectedMonth))
@@ -2461,6 +2481,8 @@ const QuotationWise = () => {
                                 })()
                                 : followupQuickFilter === "due"
                                     ? "All Due Follow-ups"
+                                    : followupQuickFilter === "due_3m"
+                                    ? "Last 3 Months Due Follow-ups"
                                     : followupQuickFilter === "week"
                                     ? "Last 7 Days Follow-ups"
                                     : followupQuickFilter === "wa_not_sent"
@@ -3238,6 +3260,7 @@ const QuotationWise = () => {
                             <option value="all">All Follow-ups</option>
                             <option value="none">New Follow-ups</option>
                             <option value="due">All Due Follow-ups</option>
+                            <option value="due_3m">Last 3 Months Due Follow-ups</option>
                             <option value="week">Last 7 Days Follow-ups</option>
                             <option value="wa_not_sent">WhatsApp Not Sent</option>
                             <option value="wa_sent">WhatsApp Sent</option>
@@ -4052,7 +4075,7 @@ const QuotationWise = () => {
                                                                                                                 fill="currentColor"
                                                                                                                 aria-hidden="true"
                                                                                                             >
-                                                                                                                <path d="M20.52 3.48A11.86 11.86 0 0 0 12.08 0C5.54 0 .22 5.32.22 11.86c0 2.09.55 4.13 1.59 5.93L.12 24l6.35-1.66a11.86 11.86 0 0 0 5.61 1.42h.01c6.54 0 11.86-5.32 11.86-11.86 0-3.17-1.23-6.15-3.43-8.42ZM12.09 21.74h-.01a9.88 9.88 0 0 1-5.03-1.38l-.36-.21-3.77.99 1.01-3.67-.23-.38a9.87 9.87 0 0 1-1.51-5.23C2.19 6.42 6.62 1.99 12.08 1.99c2.65 0 5.14 1.03 7.01 2.91a9.86 9.86 0 0 1 2.9 7.01c0 5.46-4.44 9.89-9.9 9.83Zm5.42-7.4c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.47-.89-.79-1.49-1.76-1.66-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.07-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.26.5 1.69.64.71.23 1.35.2 1.86.12.57-.08 1.78-.73 2.03-1.43.25-.7.25-1.3.17-1.43-.07-.13-.27-.2-.57-.35Z" />
+                                                                                                                <path d="M20.52 3.48A11.86 11.86 0 0 0 12.08 0C5.54 0 .22 5.32.22 11.86c0 2.09.55 4.13 1.59 5.93L.12 24l6.35-1.660a11.86 11.86 0 0 0 5.61 1.42h.01c6.54 0 11.86-5.32 11.86-11.86 0-3.17-1.23-6.150-3.43-8.42ZM12.09 21.74h-.01a9.88 9.88 0 0 1-5.03-1.38l-.36-.21-3.77.99 1.01-3.67-.23-.38a9.87 9.87 0 0 1-1.51-5.23C2.19 6.42 6.62 1.99 12.08 1.99c2.65 0 5.14 1.03 7.01 2.91a9.86 9.86 0 0 1 2.9 7.01c0 5.46-4.44 9.89-9.9 9.830Zm5.42-7.4c-.3-.15-1.78-.88-2.06-.98-.28-.1-.48-.15-.68.15-.2.3-.78.98-.95 1.18-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.47-.89-.79-1.49-1.76-1.66-2.060-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.07-.15-.68-1.63-.93-2.23-.24-.58-.49-.5-.68-.51h-.58c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.21 5.09 4.5.71.31 1.26.5 1.69.64.71.23 1.35.2 1.86.12.57-.08 1.78-.73 2.03-1.43.25-.7.25-1.3.17-1.43-.07-.13-.27-.2-.57-.35Z" />
                                                                                                             </svg>
                                                                                                         </button>
                                                                                                     </div>

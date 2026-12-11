@@ -46,11 +46,14 @@ import {
   Megaphone,
   Lightbulb,
   Award,
+  Search,
 } from "lucide-react";
 
 function Banner() {
   const [dashboardPath, setDashboardPath] = useState("/");
   const [tenderPath, setTenderPath] = useState("/tenderexecutive");
+  // Admin-only menu items (e.g. KSEB Incentive)
+  const [isAdmin, setIsAdmin] = useState(false);
   const [profile, setProfile] = useState({ photo: "", initials: "" });
 
   // =====================================================
@@ -85,6 +88,7 @@ function Banner() {
       if (!user) {
         setDashboardPath("/");
         setTenderPath("/tenderexecutive");
+        setIsAdmin(false);
         return;
       }
 
@@ -137,6 +141,8 @@ function Banner() {
           dashboardByRole[normalizedRole] || "/"
         );
 
+        setIsAdmin(normalizedRole === "admin");
+
         // =====================================================
         // TENDER PAGE BASED ON USER
         //
@@ -166,6 +172,7 @@ function Banner() {
 
         setDashboardPath("/");
         setTenderPath("/tenderexecutive");
+        setIsAdmin(false);
       }
     });
 
@@ -294,6 +301,7 @@ function Banner() {
       children: [
         { label: "Pending Orders", icon: PackageSearch, to: "/salesorders" },
         { label: "LR Details", icon: Truck, to: "/lrdetails" },
+        { label: "VRL Branches", icon: Search, to: "/vrlbranches" },
         { label: "Site Visits", icon: MapPinned, to: "/salessitevisit" },
         { label: "Stock Items", icon: Boxes, to: "/CRMstockitem" },
         { label: "Stock Check", icon: ClipboardCheck, to: "/stock-check" },
@@ -335,7 +343,10 @@ function Banner() {
         { label: "KSEB Overall Sales", icon: BarChart3, to: "/kseboverallsales" },
         { label: "KSEB Invoices", icon: CreditCard, to: "/ksebinvoices" },
         { label: "KSEB Outstanding", icon: Wallet, to: "/kseboutstanding" },
-        { label: "KSEB Incentive", icon: Award, to: "/ksebincentive" },
+        // Only admins see KSEB Incentive
+        ...(isAdmin
+          ? [{ label: "KSEB Incentive", icon: Award, to: "/ksebincentive" }]
+          : []),
       ],
     },
     {

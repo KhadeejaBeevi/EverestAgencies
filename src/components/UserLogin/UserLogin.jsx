@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
+import React, { useEffect, useState } from "react";
+import { signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged } from "firebase/auth";
 import { auth } from "../firebase";
 import { toast } from "react-toastify";
 import { useNavigate, Link } from "react-router-dom";
@@ -13,8 +13,7 @@ import {
   ArrowLeft,
   Lightbulb,
 } from "lucide-react";
-import { doc, getDoc } from "firebase/firestore";
-import { db } from "../firebase";
+import { getUserRole, getUserHomePath } from "../../utils/userHomePath";
 
 function Userlogin() {
   const [email, setEmail] = useState("");
@@ -23,6 +22,21 @@ function Userlogin() {
   const [loading, setLoading] = useState(false);
 
   const navigate = useNavigate();
+
+  // Already signed in (e.g. phone Back button from the dashboard, or the app
+  // was reopened): go straight to the dashboard instead of the login form.
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) return;
+      try {
+        const path = await getUserHomePath(user.uid);
+        if (path) navigate(path, { replace: true });
+      } catch (err) {
+        console.log(err);
+      }
+    });
+    return () => unsubscribe();
+  }, [navigate]);
 
  // Emails a reset link. Accounts with a dummy email never receive it,
  // so those users are told to ask an admin, who can send the link to
@@ -76,27 +90,7 @@ function Userlogin() {
 
     const user = userCredential.user;
 
-    let role = null;
-
-    // Check Users collection first
-    const userSnap = await getDoc(
-      doc(db, "Users", user.uid)
-    );
-
-    if (userSnap.exists()) {
-      role = userSnap.data().role;
-    }
-
-    // Check Admin roles collection (for old admin accounts)
-    if (!role) {
-      const roleSnap = await getDoc(
-        doc(db, "roles", user.uid)
-      );
-
-      if (roleSnap.exists()) {
-        role = roleSnap.data().role;
-      }
-    }
+    const role = await getUserRole(user.uid);
 
     if (!role) {
       toast.error("Role not assigned");
@@ -107,22 +101,22 @@ function Userlogin() {
     switch (role) {
       case "admin":
         toast.success("Admin Login Successful");
-        navigate("/admin-dashboard");
+        navigate("/admin-dashboard", { replace: true });
         break;
 
       case "KsebUser":
         toast.success("KSEB Login Successful");
-        navigate("/ksebuserdashboard");
+        navigate("/ksebuserdashboard", { replace: true });
         break;
 
       case "sales":
         toast.success("Sales Login Successful");
-        navigate("/salesdashboard");
+        navigate("/salesdashboard", { replace: true });
         break;
 
       case "user":
         toast.success("Login Successful");
-        navigate("/user-dashboard");
+        navigate("/user-dashboard", { replace: true });
         break;
 
       default:

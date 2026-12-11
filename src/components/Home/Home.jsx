@@ -1,5 +1,8 @@
-import React from "react";
-import { Link } from "react-router-dom";
+import React, { useEffect } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "../firebase";
+import { getUserHomePath } from "../../utils/userHomePath";
 import {
   ShieldCheck,
   Users,
@@ -8,6 +11,24 @@ import {
 } from "lucide-react";
 
 const Home = () => {
+const navigate = useNavigate();
+
+// The app always opens on this page. If the user is still signed in
+// (app reopened, or phone Back button), skip straight to their dashboard
+// instead of making them log in again.
+useEffect(() => {
+  const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    if (!user) return;
+    try {
+      const path = await getUserHomePath(user.uid);
+      if (path) navigate(path, { replace: true });
+    } catch (err) {
+      console.log(err);
+    }
+  });
+  return () => unsubscribe();
+}, [navigate]);
+
 const loginCards = [
   {
     title: "ENTER PORTAL",

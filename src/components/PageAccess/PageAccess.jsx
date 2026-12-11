@@ -36,9 +36,7 @@ const ALL_PAGES = [
     "Travel Plan",
     "Tender Details",
     "Tender Executive",
-    "Sample Monitoring",
     "PO Details",
-    "KSEB Enquiry",
 
     "Sales CRM",
     "New Party",
@@ -48,8 +46,8 @@ const ALL_PAGES = [
     "Sales Orders",
     "Solar New Leads",
     "Lorry Receipt",
+    "VRL Branch Search",
     "Sales Site Visit",
-    "Guest Catalog",
 
     "User Activity Report",
     "Manage Users",
@@ -57,26 +55,34 @@ const ALL_PAGES = [
     "Quotation Followup",
     "Enquiry Report",
     "Quotation Wise Followup",
-    "Customer PO",
-    "Order To Delivery",
-    "Order To Despatch",
-    "Order To Delivery Assign",
 
     "Telecaller Report",
     "Lead Contribution Report",
     "Ledger Changes",
-    "Enquiry To Quotation",
-    "KSEB Invoices",
-    "KSEB Outstanding",
+    "KSEB Payment",
     "KSEB Overall Sales",
     "KSEB Location Report",
     "KSEB Detail Report",
-    "KSEB Incentive",
     "Solar Customers",
     "Job Application",
     "Job Application Response",
-    "Everest Connect",
+
+    // Pages your App.jsx protects that were missing from this list
+    "Split Excel",
+    "Sample Monitoring",
+    "Guest Catalog",
+    "KSEB Enquiry",
+    "Enquiry To Quotation",
     "WhatsApp Center",
+    "Customer PO",
+    "Order To Delivery",
+    "Order To Despatch",
+    "KSEB Invoices",
+    "KSEB Outstanding",
+    "KSEB Incentive",
+    "AI Chatbot",
+    "Quotation Entry",
+    "Table Compare",
 
 ];
 
@@ -181,7 +187,7 @@ export default function PageAccess() {
 
 
 
-
+    
 
     const savePermissions = async () => {
 
@@ -193,9 +199,11 @@ export default function PageAccess() {
             data[page] = permissions[page] || false;
         });
 
+        // merge: keep any permission that is not in ALL_PAGES
         await setDoc(
             doc(db, "PagePermissions", selectedUser.id),
-            data
+            data,
+            { merge: true }
         );
 
         alert("Permissions Saved Successfully");

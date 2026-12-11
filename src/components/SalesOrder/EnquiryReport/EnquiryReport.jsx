@@ -92,7 +92,7 @@ const REMARK_OPTIONS = [
     "Pending Quotation",
     "Completed",
     "Item Not Available",
-     "Negotiation",
+    "Negotiation",
     "Negotiation Rework Completed",
     "Customer Cancelled",
     "Customer Not Responding",
@@ -544,9 +544,11 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
                 {formatDate(item.enquiry_date)}
             </td>
 
-            {/* CUSTOMER (sticky left) */}
+            {/* CUSTOMER (sticky left) - a long name wraps onto more lines */}
             <td style={rowCellStyle} className="sticky-customer">
-                <strong>{formatText(item.customer_name)}</strong>
+                <div className="customer-name">
+                    <strong>{formatText(item.customer_name)}</strong>
+                </div>
             </td>
 
             {/* ADDRESS */}

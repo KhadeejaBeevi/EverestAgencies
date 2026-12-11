@@ -1,4 +1,5 @@
 import Banner from "../../components/Banner/Banner.jsx";
+import ImageZoomViewer from "../../components/ImageZoomViewer/ImageZoomViewer.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, X, Trash2, Paperclip, Phone, FileText, Search, ChevronDown, Link2, Truck, Mail, Package } from "lucide-react";
 import { auth, db } from "../../components/firebase";
@@ -72,6 +73,8 @@ const formatDate = (value) => {
     const [y, m, d] = String(value).split("T")[0].split("-");
     return y && m && d ? `${d}-${m}-${y}` : value;
 };
+
+const isImagePath = (path) => /\.(jpe?g|png|webp|gif)(?:[?#]|$)/i.test(String(path || ""));
 
 const fileUrl = (path) => {
     if (!path) return "";
@@ -205,6 +208,15 @@ function SearchPicker({ options, value, onChange, placeholder, noun, maxRows }) 
 }
 
 export default function SampleMonitoring() {
+
+    // Photo attachments open full screen in the app (with a close button)
+    const [previewImage, setPreviewImage] = useState(null);
+
+    const openAttachment = (e, path) => {
+        if (!isImagePath(path)) return; // PDFs / documents open as before
+        e.preventDefault();
+        setPreviewImage(fileUrl(path));
+    };
 
     const [samples, setSamples] = useState([]);
     const [areas, setAreas] = useState([]);
@@ -646,6 +658,7 @@ export default function SampleMonitoring() {
                         {d.letter_file && (
                             <a
                                 href={fileUrl(d.letter_file)}
+                                onClick={(e) => openAttachment(e, d.letter_file)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="sm-attachment-link"
@@ -868,6 +881,7 @@ export default function SampleMonitoring() {
                 {s.attachment_url && (
                     <a
                         href={fileUrl(s.attachment_url)}
+                        onClick={(e) => openAttachment(e, s.attachment_url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="sm-attachment-link"
@@ -1440,6 +1454,13 @@ export default function SampleMonitoring() {
                         </div>
                     </form>
                 </div>
+            )}
+
+            {previewImage && (
+                <ImageZoomViewer
+                    src={previewImage}
+                    onClose={() => setPreviewImage(null)}
+                />
             )}
         </div>
     );

@@ -1,7 +1,7 @@
 .izv-overlay {
     position: fixed;
     inset: 0;
-    z-index: 99999;
+    z-index: 2147483647; /* above every popup, so the close button is always visible */
     background: rgba(0, 0, 0, 0.92);
     display: flex;
     flex-direction: column;
@@ -42,8 +42,9 @@
 
 .izv-close {
     position: absolute;
-    top: 12px;
-    right: 12px;
+    /* keep clear of the phone status bar / notch */
+    top: calc(12px + env(safe-area-inset-top, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
     z-index: 2;
     width: 44px;
     height: 44px;
@@ -103,5 +104,5 @@
     color: #cbd5e1;
     font-size: 12px;
     text-align: center;
-    padding: 4px 16px 14px;
+    padding: 4px 16px calc(14px + env(safe-area-inset-bottom, 0px));
 }

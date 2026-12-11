@@ -2865,11 +2865,17 @@ const KSEBOutstanding = () => {
             Object.entries(openingBreakup).map(([name, value]) => [ledgerKey(name), value])
         );
 
+        // Rows are keyed by ledgerKey: bills, receipts and notes of one
+        // ledger can carry its name with a different case / spacing
+        // (e.g. a receipt's ledger line vs the sale's party name), and
+        // must still land on the same row.
         const getRow = (party, src) => {
-            if (!map.has(party)) {
-                const breakup = breakupByKey.get(ledgerKey(party)) || null;
+            const rowKey = ledgerKey(party);
 
-                map.set(party, {
+            if (!map.has(rowKey)) {
+                const breakup = breakupByKey.get(rowKey) || null;
+
+                map.set(rowKey, {
                     party,
                     distribution: src.distribution || "Unassigned",
                     executive: src.executive || "",
@@ -2895,7 +2901,10 @@ const KSEBOutstanding = () => {
                     // salesdatalatest33 first; else the Tally XML total
                     // (the bills pending on 1st April add up to it).
                     openingBalance: (() => {
-                        const value = openingBalances[party] ?? openingBalances[String(party).trim()];
+                        const value =
+                            openingBalances[party] ??
+                            openingBalances[String(party).trim()] ??
+                            Object.entries(openingBalances).find(([name]) => ledgerKey(name) === rowKey)?.[1];
 
                         if (value !== undefined && value !== null) return Number(value);
 
@@ -2906,7 +2915,7 @@ const KSEBOutstanding = () => {
                 });
             }
 
-            return map.get(party);
+            return map.get(rowKey);
         };
 
         bills.forEach((b) => {
@@ -2935,7 +2944,7 @@ const KSEBOutstanding = () => {
         });
 
         olderReceipts.forEach((r) => {
-            if (map.has(r.party)) map.get(r.party).older.push(r);
+            if (map.has(ledgerKey(r.party))) map.get(ledgerKey(r.party)).older.push(r);
         });
 
         receipts.forEach((r) => {

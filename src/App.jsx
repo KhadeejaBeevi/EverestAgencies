@@ -67,6 +67,7 @@ import EnquiryReport from "./components/SalesOrder/EnquiryReport/EnquiryReport";
 import QuotationWise from "./components/SalesOrder/QuotationWise/QuotationWise";
 import GlobalAlterationAlert from "./components/GlobalAlterationAlert";
 import QuotationReadyAlert from "./components/QuotationReadyAlert";
+import PoSupplyAlert from "./components/PoSupplyAlert";
 import KsebEnquiryAlert from "./components/KsebEnquiryAlert";
 import TelecallerReport from "./components/SalesOrder/TelecallerReport/TelecallerReport";
 import WhatsAppCenter from "./pages/WhatsAppCenter/WhatsAppCenter";
@@ -99,6 +100,7 @@ function StaffAlerts() {
       <GlobalAlterationAlert/>
       <QuotationReadyAlert/>
       <KsebEnquiryAlert/>
+      <PoSupplyAlert/>
     </>
   );
 }

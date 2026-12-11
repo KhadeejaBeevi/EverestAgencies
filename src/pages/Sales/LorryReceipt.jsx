@@ -1,4 +1,5 @@
 import Banner from "../../components/Banner/Banner.jsx";
+import ImageZoomViewer from "../../components/ImageZoomViewer/ImageZoomViewer.jsx";
 import React, {
     useState,
     useEffect,
@@ -23,6 +24,9 @@ import { apiFetch } from "../../api/apiClient";
 import { readLRFree } from "./lrFreeReader";
 
 const LRPage = () => {
+    // Image shown full screen in the app (with a close button)
+    const [previewImage, setPreviewImage] = useState(null);
+
 
     const [openPopup, setOpenPopup] = useState(false);
     const [lrTypeFilter, setLrTypeFilter] = useState("All");
@@ -881,10 +885,7 @@ console.log("LR DATA:", data);
                                                 alt="LR"
                                                 className="w-16 h-16 rounded-xl object-cover border cursor-pointer"
                                                 onClick={() =>
-                                                    window.open(
-                                                        BASE_URL + item.bill_image,
-                                                        "_blank"
-                                                    )
+                                                    setPreviewImage(BASE_URL + item.bill_image)
                                                 }
                                             />
 
@@ -903,10 +904,7 @@ console.log("LR DATA:", data);
                                                 alt="LR"
                                                 className="w-16 h-16 rounded-xl object-cover border cursor-pointer"
                                                 onClick={() =>
-                                                    window.open(
-                                                        BASE_URL + item.lr_image,
-                                                        "_blank"
-                                                    )
+                                                    setPreviewImage(BASE_URL + item.lr_image)
                                                 }
                                             />
 
@@ -1592,6 +1590,13 @@ console.log("LR DATA:", data);
                 style={{ display: "none" }}
             />
 
+
+            {previewImage && (
+                <ImageZoomViewer
+                    src={previewImage}
+                    onClose={() => setPreviewImage(null)}
+                />
+            )}
         </div>
     );
 };

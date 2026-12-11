@@ -1,4 +1,5 @@
 import Banner from "../../components/Banner/Banner.jsx";
+import ImageZoomViewer from "../../components/ImageZoomViewer/ImageZoomViewer.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./SalesSiteVisit.css";
 import { auth, db } from "../../components/firebase";
@@ -9,6 +10,9 @@ import { apiFetch } from "../../api/apiClient";
 const currentMonth = () => new Date().toISOString().slice(0, 7);
 
 export default function SalesSiteVisit() {
+    // Image shown full screen in the app (with a close button)
+    const [previewImage, setPreviewImage] = useState(null);
+
     const videoRef = useRef(null);
     const canvasRef = useRef(null);
     const autocompleteRef = useRef(null);
@@ -830,9 +834,13 @@ export default function SalesSiteVisit() {
                                 </td>
                                 <td>
                                     {visit.image && (
-                                        <a href={`/serverphp/${visit.image}`} target="_blank" rel="noopener noreferrer">
-                                            <img src={`/serverphp/${visit.image}`} alt="site" className="ssv-thumb" />
-                                        </a>
+                                        <img
+                                            src={`/serverphp/${visit.image}`}
+                                            alt="site"
+                                            className="ssv-thumb"
+                                            style={{ cursor: "pointer" }}
+                                            onClick={() => setPreviewImage(`/serverphp/${visit.image}`)}
+                                        />
                                     )}
                                 </td>
                                 <td>{visit.followup_date || "-"}</td>
@@ -885,7 +893,7 @@ export default function SalesSiteVisit() {
                                 src={`/serverphp/${visit.image}`}
                                 alt=""
                                 className="ssv-card-image"
-                                onClick={() => window.open(`/serverphp/${visit.image}`, "_blank")}
+                                onClick={() => setPreviewImage(`/serverphp/${visit.image}`)}
                             />
                         )}
 
@@ -899,6 +907,13 @@ export default function SalesSiteVisit() {
                     </div>
                 ))}
             </div>
+
+            {previewImage && (
+                <ImageZoomViewer
+                    src={previewImage}
+                    onClose={() => setPreviewImage(null)}
+                />
+            )}
         </div>
     );
 }

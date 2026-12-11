@@ -1118,10 +1118,14 @@ const KSEBPayment = () => {
     return (
         <>
             <style>{`
-                html,
-                body,
-                #root {
-                    overflow: hidden;
+                /* Only lock page scrolling on bigger screens, where the
+                   table has its own scroll box. Phones scroll the page. */
+                @media (min-width: 768px) {
+                    html,
+                    body,
+                    #root {
+                        overflow: hidden;
+                    }
                 }
 
                 .kseb-invoice-table-container {

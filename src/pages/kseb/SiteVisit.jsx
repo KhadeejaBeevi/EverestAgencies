@@ -1,4 +1,5 @@
 import Banner from "../../components/Banner/Banner.jsx";
+import ImageZoomViewer from "../../components/ImageZoomViewer/ImageZoomViewer.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import "./SiteVisit.css";
 import { auth, db } from "../../components/firebase";
@@ -12,6 +13,9 @@ import { onAuthStateChanged } from "firebase/auth";
 import { apiFetch } from "../../api/apiClient";
 
 export default function SiteVisit() {
+    // Image shown full screen in the app (with a close button)
+    const [previewImage, setPreviewImage] = useState(null);
+
     const videoRef = useRef(null);
     const canvasRef = useRef(null);
     const [showExpenseList, setShowExpenseList] = useState(false);
@@ -1221,13 +1225,13 @@ useEffect(() => {
 
                                         <td>
 
-                                            <a
-                                                href={`/serverphp/${expense.bill_image}`}
-                                                target="_blank"
-                                                rel="noreferrer"
+                                            <button
+                                                type="button"
+                                                onClick={() => setPreviewImage(`/serverphp/${expense.bill_image}`)}
+                                                style={{ background: "none", border: "none", padding: 0, color: "#2563eb", textDecoration: "underline", cursor: "pointer" }}
                                             >
                                                 View Bill
-                                            </a>
+                                            </button>
 
                                         </td>
 
@@ -1343,19 +1347,13 @@ useEffect(() => {
 
                                         <td>
 
-                                            <a
-                                                href={`/serverphp/${visit.image}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                            >
-
-                                                <img
-                                                    src={`/serverphp/${visit.image}`}
-                                                    alt="site"
-                                                    className="tableImage"
-                                                />
-
-                                            </a>
+                                            <img
+                                                src={`/serverphp/${visit.image}`}
+                                                alt="site"
+                                                className="tableImage"
+                                                style={{ cursor: "pointer" }}
+                                                onClick={() => setPreviewImage(`/serverphp/${visit.image}`)}
+                                            />
 
                                         </td>
                                         <td>{visit.followup_date || "-"}</td>
@@ -1480,10 +1478,7 @@ useEffect(() => {
                                 alt=""
                                 className="cardImage"
                                 onClick={() =>
-                                    window.open(
-                                        `/serverphp/${visit.image}`,
-                                        "_blank"
-                                    )
+                                    setPreviewImage(`/serverphp/${visit.image}`)
                                 }
                             />
 
@@ -1523,6 +1518,13 @@ useEffect(() => {
                 ))}
 
             </div>
+
+            {previewImage && (
+                <ImageZoomViewer
+                    src={previewImage}
+                    onClose={() => setPreviewImage(null)}
+                />
+            )}
         </div>
     );
 }

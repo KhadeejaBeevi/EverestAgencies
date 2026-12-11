@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { X, Download } from "lucide-react";
+import useBackToClose from "../../hooks/useBackToClose";
 
 // =========================================================
 // PHOTO VIEWER
@@ -12,7 +13,7 @@ const styles = {
   overlay: {
     position: "fixed",
     inset: 0,
-    zIndex: 200000,
+    zIndex: 2147483647, // above every popup
     background: "rgba(0,0,0,0.75)",
     display: "flex",
     alignItems: "center",
@@ -70,6 +71,9 @@ const styles = {
 };
 
 export default function PhotoViewer({ open, photo, name, subtitle, onClose }) {
+  // Phone Back button closes the viewer instead of leaving the page
+  useBackToClose(Boolean(open && photo), onClose);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => e.key === "Escape" && onClose?.();

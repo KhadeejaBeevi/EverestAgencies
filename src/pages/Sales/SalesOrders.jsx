@@ -1,4 +1,5 @@
 import Banner from "../../components/Banner/Banner.jsx";
+import ImageZoomViewer from "../../components/ImageZoomViewer/ImageZoomViewer.jsx";
 import React, { useState, useRef, useEffect } from "react";
 import "./SalesOrders.css";
 import { auth, db } from "../../components/firebase";
@@ -19,6 +20,9 @@ const salesmanList = [
 ];
 
 export default function SalesOrders() {
+    // Image shown full screen in the app (with a close button)
+    const [previewImage, setPreviewImage] = useState(null);
+
   const [orders, setOrders] = useState([]);
   const [showModal, setShowModal] = useState(false);
   const [filterStatus, setFilterStatus] = useState("All");
@@ -455,7 +459,7 @@ export default function SalesOrders() {
                       src={getImageUrl(o.po_image_url)}
                       className="table-image"
                       onClick={() =>
-                      window.open(getImageUrl(o.po_image_url), "_blank")
+                      setPreviewImage(getImageUrl(o.po_image_url))
                       }
                     />
                   )}
@@ -523,7 +527,7 @@ export default function SalesOrders() {
           alt=""
           className="w-full max-h-36 object-contain bg-gray-100 rounded-lg mb-3 border"
           onClick={() =>
-           window.open(getImageUrl(o.po_image_url), "_blank")
+           setPreviewImage(getImageUrl(o.po_image_url))
           }
         />
       )}
@@ -555,6 +559,13 @@ export default function SalesOrders() {
 </div>
 
 
+
+      {previewImage && (
+          <ImageZoomViewer
+              src={previewImage}
+              onClose={() => setPreviewImage(null)}
+          />
+      )}
     </div>
   );
 }

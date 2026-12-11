@@ -10,6 +10,7 @@ import KsebInvoiceTrackingModal, {
     openKsebDocument
 } from "./KsebInvoiceTrackingModal.jsx";
 import KsebPaymentDetailsModal from "./KsebPaymentDetailsModal.jsx";
+import { openImageViewer } from "../../components/ImageZoomViewer/GlobalImageViewer.jsx";
 
 const API = "/serverphp";
 
@@ -98,6 +99,9 @@ const KSEBInvoices = () => {
         fetchInvoices();
         fetchPoDetails();
     }, []);
+
+    // Phones get a card list instead of the wide table
+    const isMobile = screenWidth < 768;
 
     useEffect(() => {
         const handleResize = () => setScreenWidth(window.innerWidth);
@@ -1755,7 +1759,12 @@ const KSEBInvoices = () => {
     const handleOpenDocument = async (doc) => {
         // PO Details files are plain links (/serverphp/uploads/po/...)
         if (doc.__poDetailsUrl) {
-            window.open(doc.__poDetailsUrl, "_blank", "noopener");
+            if (/\.(jpe?g|png|webp|gif)(?:[?#]|$)/i.test(doc.__poDetailsUrl)) {
+                // Photos open in the app's viewer (with a close button)
+                openImageViewer(doc.__poDetailsUrl);
+            } else {
+                window.open(doc.__poDetailsUrl, "_blank", "noopener");
+            }
             return;
         }
 
@@ -2292,6 +2301,271 @@ const KSEBInvoices = () => {
     };
 
     // Expanded item details under an invoice row.
+    // PO number, "Same PO" warning and reference (used by the mobile cards)
+    const renderPoInfo = (row, samePoInvoices, hasPoDoc) => (
+        <>
+            {row.order_no && (
+                <div
+                    style={{
+                        color: samePoInvoices.length > 0 ? "#dc3545" : "inherit"
+                    }}
+                >
+                    {hasPoDoc ? (
+                        <AttachedTag label="PO" warn={samePoInvoices.length > 0}>
+                            {row.order_no}
+                        </AttachedTag>
+                    ) : (
+                        row.order_no
+                    )}
+                </div>
+            )}
+
+            {samePoInvoices.length > 0 && (
+                <div
+                    style={{
+                        marginTop: "3px",
+                        color: "#dc3545",
+                        fontSize: "11px",
+                        fontWeight: "700"
+                    }}
+                >
+                    Same PO:{" "}
+                    {samePoInvoices.map((other) => getInvoiceNo(other)).join(", ")}
+                </div>
+            )}
+
+            {row.reference && (
+                <div style={{ marginTop: row.order_no ? "4px" : "0", color: "#555" }}>
+                    Ref: {row.reference}
+                </div>
+            )}
+
+            {!row.order_no && !row.reference && (
+                <span style={{ color: "#999" }}>—</span>
+            )}
+        </>
+    );
+
+    // =====================================================
+    // MOBILE: one card per invoice instead of the wide table
+    // =====================================================
+    const cardLabelStyle = {
+        fontSize: "11px",
+        fontWeight: "700",
+        color: "#6b7280",
+        textTransform: "uppercase",
+        letterSpacing: "0.03em",
+        marginBottom: "4px"
+    };
+
+    const renderInvoiceCard = (row, index) => {
+        const invoiceNo = getInvoiceNo(row);
+        const partyName = getPartyName(row);
+        const isExpanded = expandedInvoice === invoiceNo;
+        const items = Array.isArray(row.items) ? row.items : [];
+        const isPartyExpanded = expandedParty === invoiceNo;
+        const hasAddress = Boolean(
+            row.mailing_name || row.mailing_address || row.mobile
+        );
+        const samePoInvoices = getSamePoInvoices(row);
+        const hasInvoiceDoc = hasInvoiceDocument(row);
+        const hasPoDoc = hasPoDocument(row);
+
+        return (
+            <div
+                key={`${invoiceNo}-${index}`}
+                style={{
+                    background: row.__groupBg || "#fff",
+                    border: "1px solid #e5e7eb",
+                    borderLeft: "4px solid #05693a",
+                    borderRadius: "12px",
+                    padding: "12px",
+                    boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
+                    fontSize: "13px",
+                    color: "#1f2937"
+                }}
+            >
+                {/* TOP: number, date, amount */}
+                <div
+                    style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        marginBottom: "8px"
+                    }}
+                >
+                    <span style={{ color: "#6b7280", fontWeight: "600" }}>
+                        #{index + 1} · {formatDate(getInvoiceDate(row))}
+                    </span>
+                    <span
+                        style={{
+                            color: "#198754",
+                            fontWeight: "800",
+                            fontSize: "15px",
+                            whiteSpace: "nowrap"
+                        }}
+                    >
+                        ₹ {formatAmount(row.invoice_amount)}
+                    </span>
+                </div>
+
+                {/* INVOICE NO (tap to see items) */}
+                <div
+                    style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        gap: "6px",
+                        fontWeight: "700",
+                        fontSize: "14px",
+                        wordBreak: "break-word"
+                    }}
+                >
+                    {hasInvoiceDoc ? (
+                        <AttachedTag label="Invoice">{invoiceNo}</AttachedTag>
+                    ) : (
+                        <span>{invoiceNo}</span>
+                    )}
+                </div>
+
+                {/* PARTY */}
+                <div style={{ marginTop: "6px", fontWeight: "600", wordBreak: "break-word" }}>
+                    {partyName}
+                    {row.credit_period && (
+                        <div style={{ marginTop: "2px", color: "#dc3545", fontSize: "11px" }}>
+                            Credit Period: {row.credit_period}
+                        </div>
+                    )}
+                </div>
+
+                {hasAddress && (
+                    <button
+                        type="button"
+                        onClick={() => toggleParty(invoiceNo)}
+                        style={{
+                            marginTop: "4px",
+                            padding: 0,
+                            border: "none",
+                            background: "none",
+                            color: "#05693a",
+                            fontSize: "12px",
+                            fontWeight: "700",
+                            cursor: "pointer"
+                        }}
+                    >
+                        {isPartyExpanded ? "▲ Hide address" : "▼ Show address"}
+                    </button>
+                )}
+
+                {isPartyExpanded && hasAddress && (
+                    <div
+                        style={{
+                            marginTop: "6px",
+                            padding: "7px 9px",
+                            background: "#f7f9f8",
+                            borderLeft: "3px solid #05693a",
+                            borderRadius: "4px",
+                            fontSize: "12px",
+                            lineHeight: "1.5",
+                            whiteSpace: "pre-wrap",
+                            wordBreak: "break-word"
+                        }}
+                    >
+                        {row.mailing_name && (
+                            <div style={{ fontWeight: "700" }}>{row.mailing_name}</div>
+                        )}
+                        {row.mailing_address && <div>{row.mailing_address}</div>}
+                        {row.mobile && (
+                            <div style={{ marginTop: "4px" }}>
+                                <strong>Mobile:</strong>{" "}
+                                <a href={`tel:${row.mobile}`}>{row.mobile}</a>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* PO NUMBER */}
+                <div
+                    style={{
+                        marginTop: "10px",
+                        paddingTop: "10px",
+                        borderTop: "1px dashed #e5e7eb",
+                        fontWeight: "600",
+                        wordBreak: "break-word"
+                    }}
+                >
+                    <div style={cardLabelStyle}>PO Number</div>
+                    {renderPoInfo(row, samePoInvoices, hasPoDoc)}
+                </div>
+
+                {/* ATTACHMENTS */}
+                <div style={{ marginTop: "10px" }}>
+                    <div style={cardLabelStyle}>Attachments</div>
+                    {renderAttachmentsCell(row)}
+                </div>
+
+                {/* SECURITY DEPOSIT + TRACKING */}
+                <div
+                    style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "10px",
+                        marginTop: "10px"
+                    }}
+                >
+                    <div style={{ minWidth: 0 }}>
+                        <div style={cardLabelStyle}>Security Deposit</div>
+                        {renderSdCell(row)}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                        <div style={cardLabelStyle}>Tracking</div>
+                        {renderTrackingCell(row, invoiceNo)}
+                    </div>
+                </div>
+
+                {/* ITEMS */}
+                {items.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => toggleInvoice(invoiceNo)}
+                        style={{
+                            marginTop: "12px",
+                            width: "100%",
+                            padding: "9px",
+                            borderRadius: "8px",
+                            border: "1px solid #05693a",
+                            background: isExpanded ? "#05693a" : "#fff",
+                            color: isExpanded ? "#fff" : "#05693a",
+                            fontWeight: "700",
+                            fontSize: "13px",
+                            cursor: "pointer"
+                        }}
+                    >
+                        {isExpanded
+                            ? "▲ Hide items"
+                            : `▼ Show items (${items.length})`}
+                    </button>
+                )}
+
+                {isExpanded && (
+                    <div style={{ marginTop: "10px", overflowX: "auto" }}>
+                        {renderInvoiceDetails(row, invoiceNo, items)}
+                    </div>
+                )}
+
+                {expandedPayment === invoiceNo && (
+                    <div style={{ marginTop: "10px", overflowX: "auto" }}>
+                        <KsebPaymentDetailsModal
+                            inline
+                            invoice={row}
+                            onClose={() => setExpandedPayment(null)}
+                        />
+                    </div>
+                )}
+            </div>
+        );
+    };
+
     const renderInvoiceDetails = (row, invoiceNo, items) => (
         <div
             style={{
@@ -2522,10 +2796,14 @@ const KSEBInvoices = () => {
     return (
         <>
             <style>{`
-                html,
-                body,
-                #root {
-                    overflow: hidden;
+                /* Only lock page scrolling on bigger screens, where the
+                   table has its own scroll box. Phones scroll the page. */
+                @media (min-width: 768px) {
+                    html,
+                    body,
+                    #root {
+                        overflow: hidden;
+                    }
                 }
 
                 .kseb-invoice-table-container {
@@ -2861,7 +3139,8 @@ const KSEBInvoices = () => {
                         </button>
                     </div>
 
-                    {/* TOTALS */}
+                    {/* TOTALS (hidden on phones so the invoice cards get the space) */}
+                    {!isMobile && (
                     <div
                         style={{
                             display: "flex",
@@ -2945,6 +3224,7 @@ const KSEBInvoices = () => {
                             </div>
                         )}
                     </div>
+                    )}
                 </div>
 
                 {loading && (
@@ -2973,7 +3253,23 @@ const KSEBInvoices = () => {
                     </div>
                 )}
 
-                {!loading && filteredData.length > 0 && (
+                {!loading && filteredData.length > 0 && isMobile && (
+                    <div
+                        style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "12px",
+                            marginTop: "10px",
+                            paddingBottom: "20px"
+                        }}
+                    >
+                        {groupedDisplayData.map((row, index) =>
+                            renderInvoiceCard(row, index)
+                        )}
+                    </div>
+                )}
+
+                {!loading && filteredData.length > 0 && !isMobile && (
                     <div
                         className="kseb-invoice-table-container"
                         style={{

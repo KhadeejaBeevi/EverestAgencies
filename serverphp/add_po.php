@@ -1,8 +1,7 @@
 <?php
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
-header("Access-Control-Allow-Methods: POST, GET, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type");
+require_once __DIR__ . '/po_supply_common.php';
 header("Content-Type: application/json");
 
 if ($_SERVER['REQUEST_METHOD'] == 'OPTIONS') {
@@ -17,6 +16,8 @@ if ($conn->connect_error) {
         "message" => $conn->connect_error
     ]));
 }
+
+ensurePoSupplyColumns($conn);
 
 $uploadDir = "uploads/po/";
 
@@ -207,8 +208,14 @@ $stmt->bind_param(
 
 if ($stmt->execute()) {
 
+    $newId = $conn->insert_id;
+
+    // Supply date read from the PO file / typed in the form
+    savePoSupplyFromPost($conn, $newId);
+
     echo json_encode([
         "success" => true,
+        "id" => $newId,
         "message" => "Purchase Order Added Successfully"
     ]);
 

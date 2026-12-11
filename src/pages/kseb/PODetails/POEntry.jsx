@@ -1,5 +1,5 @@
 import Banner from "../../../components/Banner/Banner.jsx";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import "./POEntry.css";
 import { useNavigate } from "react-router-dom";
 import { auth, db } from "../../../components/firebase";
@@ -8,6 +8,15 @@ import { doc, getDoc } from "firebase/firestore";
 import { FaBars } from "react-icons/fa";
 import { apiFetch } from "../../../api/apiClient";
 import { listEnquiries, loadAreas } from "../tenderEnquiry";
+import { rupees, savePoAmount, saveSupplyDate, supplyDueDate, supplyState } from "./poSupply";
+import SupplyDetailsModal from "./SupplyDetailsModal";
+import {
+    correctedPeriodDate,
+    describeSupplyResult,
+    readSupplyDateFromFile,
+    readSupplyDateFromUrl,
+    recountFromPoDate,
+} from "./poSupplyDate";
 
 const API = "/serverphp";
 
@@ -70,6 +79,7 @@ const POEntry = () => {
     const [showPreview, setShowPreview] = useState(false);
 
     const [previewImage, setPreviewImage] = useState("");
+    const [previewZoom, setPreviewZoom] = useState(false);
 
     const [previewTitle, setPreviewTitle] = useState("");
     const [showFilters, setShowFilters] = useState(false);
@@ -103,6 +113,20 @@ const POEntry = () => {
 
     const canManagePO =
         userRole === "admin" || userRole === "special";
+
+    // Supply date: All / due (tomorrow, today, overdue) / next 7 days / not done / done / none
+    const [supplyFilter, setSupplyFilter] = useState("All");
+
+    // Reading the supply date from the chosen PO file
+    // status: idle | reading | found | notfound | unsupported | error
+    const [supplyRead, setSupplyRead] = useState({ status: "idle" });
+    const supplyReadToken = useRef(0);
+
+    // "Read supply dates" for saved POs: { done, total, found }
+    const [bulkRead, setBulkRead] = useState(null);
+
+    // PO whose Supply Details box is open (id; the row is taken from poList)
+    const [supplyPoId, setSupplyPoId] = useState(null);
 const [newPO, setNewPO] = useState({
     quotation_number: "",
     quotation_date: "",
@@ -116,6 +140,12 @@ const [newPO, setNewPO] = useState({
     po_number: "",
     po_date: "",
     po_image: null,
+
+    // PO value and supply / delivery date (read from the PO file)
+    po_amount: "",
+    supply_date: "",
+    supply_date_text: "",
+    supply_date_source: "",
 });
     const [invoiceRows, setInvoiceRows] = useState([
         {
@@ -252,6 +282,32 @@ const [newPO, setNewPO] = useState({
 
     };
 
+    /* Supply dates read as "within N days" before the PO date was known were
+       counted from the reading day: count them again from the PO date. */
+    const fixPeriodSupplyDates = async (list) => {
+        if (!Array.isArray(list)) return;
+        const fixes = list
+            .filter((po) => po.supply_date_source === "auto" && po.supply_date_text)
+            .map((po) => ({
+                po,
+                date: correctedPeriodDate(po.supply_date_text, cleanDate(po.po_date).slice(0, 10), cleanDate(po.supply_date).slice(0, 10))
+            }))
+            .filter((f) => f.date);
+        if (!fixes.length) return;
+        for (const { po, date } of fixes) {
+            try {
+                await saveSupplyDate(po.id, date, po.supply_date_text, "auto");
+            } catch (err) {
+                console.error(err);
+            }
+        }
+        const fixed = Object.fromEntries(fixes.map((f) => [String(f.po.id), f.date]));
+        setPoList((prev) => prev.map((po) =>
+            fixed[String(po.id)] ? { ...po, supply_date: fixed[String(po.id)], supply_due_date: fixed[String(po.id)] } : po
+        ));
+        window.dispatchEvent(new Event("po-supply-changed"));
+    };
+
     const fetchPOs = async () => {
 
         try {
@@ -265,6 +321,8 @@ const [newPO, setNewPO] = useState({
             setPoList(data);
 
             loadTallyNames();
+
+            fixPeriodSupplyDates(data);
 
         }
         catch (err) {
@@ -296,7 +354,14 @@ const [newPO, setNewPO] = useState({
 
             po_image: null,
 
+            po_amount: "",
+            supply_date: "",
+            supply_date_text: "",
+            supply_date_source: "",
+
         });
+
+        cancelSupplyRead();
 
         setInvoiceRows([
             {
@@ -354,6 +419,8 @@ const [newPO, setNewPO] = useState({
 
                 alert("Purchase Order Added Successfully");
 
+                window.dispatchEvent(new Event("po-supply-changed"));
+
                 setShowAddModal(false);
 
                 resetForm();
@@ -395,10 +462,21 @@ const [editData, setEditData] = useState({
     invoice_number: "",
     invoice_date: "",
     invoice_amount: "",
-    invoice_image: ""
+    invoice_image: "",
+
+    po_amount: "",
+    supply_date: "",
+    supply_date_text: "",
+    supply_date_source: ""
 });
 
     const [editInvoiceRows, setEditInvoiceRows] = useState([]);
+
+    // Latest form values, for the PO reading that finishes later
+    const newPORef = useRef(newPO);
+    newPORef.current = newPO;
+    const editDataRef = useRef(editData);
+    editDataRef.current = editData;
 
     // The PO open in the Edit box (to know if its invoice comes from Tally)
     const editingItem =
@@ -433,8 +511,15 @@ const [editData, setEditData] = useState({
         invoice_number: typedInvoiceNumber || "",
         invoice_date: cleanDate(typedInvoiceDate),
         invoice_amount: cleanAmount(typedInvoiceAmount),
-        invoice_image: null
+        invoice_image: null,
+
+        po_amount: cleanAmount(item.po_amount),
+        supply_date: cleanDate(item.supply_date),
+        supply_date_text: item.supply_date_text || "",
+        supply_date_source: item.supply_date_source || ""
     });
+
+    cancelSupplyRead();
 
     // Load existing invoice details into the state used by the edit form
     setEditInvoiceRows([
@@ -467,12 +552,20 @@ const [editData, setEditData] = useState({
                 [name]: files[0]
             }));
 
+            // New PO file: read the supply date from it
+            if (name === "po_image" && files[0]) {
+                readSupply("edit", files[0], editData.po_date);
+            }
+
             return;
         }
 
+        const supplyChanges = supplyFieldChanges("edit", name, value, editData);
+
         setEditData(prev => ({
             ...prev,
-            [name]: value
+            [name]: value,
+            ...supplyChanges
         }));
 
 
@@ -612,6 +705,8 @@ const [editData, setEditData] = useState({
 
         setPreviewImage(image);
 
+        setPreviewZoom(false);
+
         setShowPreview(true);
 
     };
@@ -739,6 +834,12 @@ const updatePO = async (id) => {
             editData.po_date || ""
         );
 
+        // Supply date (read from the PO file or typed in)
+        formData.append("supply_date", editData.supply_date || "");
+        formData.append("supply_date_text", editData.supply_date_text || "");
+        formData.append("supply_date_source", editData.supply_date_source || "");
+        formData.append("po_amount", editData.po_amount || "");
+
         // New PO file only if selected
         if (editData.po_image) {
             formData.append(
@@ -797,7 +898,9 @@ const updatePO = async (id) => {
             );
 
             setEditingId(null);
+            cancelSupplyRead();
             fetchPOs();
+            window.dispatchEvent(new Event("po-supply-changed"));
 
         } else {
             alert(result.message);
@@ -823,14 +926,196 @@ const handleAddChange = (e) => {
             ...prev,
             [name]: files[0]
         }));
+
+        // PO file chosen: read the supply date from it
+        if (name === "po_image" && files[0]) {
+            readSupply("add", files[0], newPO.po_date);
+        }
         return;
     }
 
+    const supplyChanges = supplyFieldChanges("add", name, value, newPO);
+
     setNewPO(prev => ({
         ...prev,
-        [name]: value
+        [name]: value,
+        ...supplyChanges
     }));
 };
+
+    /* ================= SUPPLY DATE ================= */
+
+    const cancelSupplyRead = () => {
+        supplyReadToken.current += 1;
+        setSupplyRead({ status: "idle" });
+    };
+
+    /* Read the supply date from a PO file (File) or a saved PO (URL) and put it
+       in the Add ("add") or Edit ("edit") form. Only a suggestion: the date
+       box stays editable. */
+    const readSupply = async (target, source, poDate) => {
+        const token = ++supplyReadToken.current;
+        const isMine = () => token === supplyReadToken.current;
+
+        setSupplyRead({ status: "reading", target, message: "Reading the PO for the supply date..." });
+
+        const onProgress = (p) => {
+            if (!isMine()) return;
+            setSupplyRead((prev) => ({
+                ...prev,
+                message:
+                    p.stage === "ocr"
+                        ? `Reading page ${p.page} of ${p.total} with OCR (can take a minute)...`
+                        : `Reading page ${p.page} of ${p.total}...`
+            }));
+        };
+
+        try {
+            const { result, unsupported, poNumber, poDate: foundPoDate, poAmount } =
+                typeof source === "string"
+                    ? await readSupplyDateFromUrl(source, cleanDate(poDate), onProgress)
+                    : await readSupplyDateFromFile(source, cleanDate(poDate), onProgress);
+
+            if (!isMine()) return;
+
+            if (unsupported) {
+                setSupplyRead({
+                    status: "unsupported",
+                    target,
+                    message: "The supply date can only be read from a PDF or a photo. Enter it by hand."
+                });
+                return;
+            }
+
+            // PO number / PO date read from the PO fill the boxes that are still empty
+            // (latest form values: the user may have typed while the PO was read)
+            const setter = target === "add" ? setNewPO : setEditData;
+            const current = (target === "add" ? newPORef : editDataRef).current;
+            const changes = {};
+            const filled = [];
+            if (poNumber && !String(current.po_number || "").trim()) {
+                changes.po_number = poNumber;
+                filled.push("PO Number");
+            }
+            if (foundPoDate && !cleanDate(current.po_date)) {
+                changes.po_date = foundPoDate;
+                filled.push("PO Date");
+            }
+            // re-reading a saved PO file corrects a wrong amount read earlier
+            const rereadSaved = typeof source === "string";
+            if (poAmount && (rereadSaved ? Number(cleanAmount(current.po_amount)) !== poAmount : !cleanAmount(current.po_amount))) {
+                changes.po_amount = String(poAmount);
+                filled.push("PO Amount");
+            }
+            if (result) {
+                changes.supply_date = result.date;
+                changes.supply_date_text = result.phrase;
+                changes.supply_date_source = "auto";
+            }
+            setter((prev) => ({ ...prev, ...changes }));
+            const filledNote = () =>
+                filled.length ? `${filled.join(", ")} filled from the PO. ` : "";
+
+            if (!result) {
+                setSupplyRead({
+                    status: "notfound",
+                    target,
+                    message: `${filledNote()}No supply date found in this PO. Enter it by hand if the PO has one.`
+                });
+                return;
+            }
+
+            setSupplyRead({ status: "found", target, result, note: filledNote() });
+        }
+        catch (err) {
+            console.error(err);
+            if (!isMine()) return;
+            setSupplyRead({ status: "error", target, message: `Could not read the PO: ${err.message}` });
+        }
+    };
+
+    /* Extra form changes when a field changes:
+       - supply date typed by hand -> source "manual"
+       - PO date changed and the supply date was "N days from PO date" -> count again */
+    const supplyFieldChanges = (target, name, value, prev) => {
+        if (name === "supply_date") {
+            return { supply_date_source: value ? "manual" : "" };
+        }
+        if (
+            name === "po_date" &&
+            value &&
+            prev.supply_date_source === "auto" &&
+            supplyRead.target === target &&
+            supplyRead.status === "found" &&
+            supplyRead.result?.kind === "period"
+        ) {
+            const recounted = recountFromPoDate(supplyRead.result, value);
+            setSupplyRead((s) => ({ ...s, result: recounted }));
+            return { supply_date: recounted.date };
+        }
+        return {};
+    };
+
+    /* Saved POs with a PO file but no supply date yet: read them one by one */
+    /* Saved POs with a PO file but no supply date or no PO amount yet:
+       read them one by one and save what is found */
+    const readAllSupplyDates = async () => {
+        const todo = poList.filter(
+            (p) =>
+                p.po_image_url &&
+                (isPdf(p.po_image_url) || isImageFile(p.po_image_url)) &&
+                ((!cleanDate(p.supply_date) && p.supply_status !== "done") || !cleanAmount(p.po_amount))
+        );
+
+        if (!todo.length) {
+            alert("Every PO with a PDF / photo already has a supply date and PO amount.");
+            return;
+        }
+
+        if (!window.confirm(
+            `Read the supply date and PO amount from ${todo.length} PO file(s)?\n` +
+            "Scanned PDFs and photos are read with OCR, so this can take a few minutes. Keep this page open."
+        )) return;
+
+        let dates = 0;
+        let amounts = 0;
+        setBulkRead({ done: 0, total: todo.length, found: 0 });
+
+        for (let i = 0; i < todo.length; i++) {
+            const po = todo[i];
+            try {
+                const { result, poAmount } = await readSupplyDateFromUrl(po.po_image_url, cleanDate(po.po_date));
+                if (result && !cleanDate(po.supply_date)) {
+                    await saveSupplyDate(po.id, result.date, result.phrase, "auto");
+                    dates += 1;
+                }
+                if (poAmount && !cleanAmount(po.po_amount)) {
+                    await savePoAmount(po.id, poAmount);
+                    amounts += 1;
+                }
+            }
+            catch (err) {
+                console.error(`PO ${po.po_number}: could not read the PO file`, err);
+            }
+            setBulkRead({ done: i + 1, total: todo.length, found: dates + amounts });
+        }
+
+        setBulkRead(null);
+        alert(
+            `Read ${todo.length} PO file(s): supply date found in ${dates}, PO amount found in ${amounts}.\n` +
+            "Check them in the PO Amount and Supply Date columns."
+        );
+        fetchPOs();
+        window.dispatchEvent(new Event("po-supply-changed"));
+    };
+
+    // The reminder popup saved a change (supply done): reload
+    useEffect(() => {
+        const reload = () => fetchPOs();
+        window.addEventListener("po-supply-changed-alert", reload);
+        return () => window.removeEventListener("po-supply-changed-alert", reload);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const handleInvoiceChange = (
         index,
@@ -980,9 +1265,20 @@ const handleAddChange = (e) => {
                 !filterDate ||
                 item.po_date === filterDate;
 
+            const st = supplyState(item);
+            const matchesSupply =
+                supplyFilter === "All" ||
+                (supplyFilter === "Due" && st.alert) ||
+                (supplyFilter === "Week" && st.key !== "done" && st.key !== "none" && st.days <= 7) ||
+                (supplyFilter === "Pending" && st.key !== "done" && st.key !== "none") ||
+                (supplyFilter === "Partial" && st.key === "partial") ||
+                (supplyFilter === "Done" && st.key === "done") ||
+                (supplyFilter === "None" && st.key === "none");
+
             return (
                 matchesSearch &&
-                matchesDate
+                matchesDate &&
+                matchesSupply
             );
 
         });
@@ -1009,6 +1305,136 @@ const handleAddChange = (e) => {
             );
 
     }, []);
+
+    /* Supply Date box + what was found in the PO (Add and Edit forms) */
+    const renderSupplyField = (target, data, onChange, savedPoUrl) => {
+        const read = supplyRead.target === target ? supplyRead : { status: "idle" };
+        const colors = {
+            reading: ["#eff6ff", "#1e40af"],
+            found: ["#dcfce7", "#166534"],
+            notfound: ["#fef3c7", "#92400e"],
+            unsupported: ["#f3f4f6", "#374151"],
+            error: ["#fee2e2", "#991b1b"],
+        };
+        const [bg, color] = colors[read.status] || ["transparent", "#374151"];
+
+        return (
+            <div style={{ gridColumn: "1 / -1" }}>
+                <div className="form-group">
+                    <label>Supply Date (as per PO)</label>
+                    <input
+                        type="date"
+                        name="supply_date"
+                        value={data.supply_date || ""}
+                        onChange={onChange}
+                        style={{ maxWidth: 260 }}
+                    />
+                </div>
+
+                {read.status !== "idle" && (
+                    <div style={{ background: bg, color, padding: "8px 12px", borderRadius: 6, fontSize: 13, marginTop: 4 }}>
+                        {read.status === "reading" && <>⏳ {read.message}</>}
+                        {read.status === "found" && (
+                            <>
+                                {read.note && <div>✓ {read.note}</div>}
+                                ✓ Supply date found in PO: <b>{formatDate(read.result.date)}</b> · {describeSupplyResult(read.result)}
+                                <div style={{ fontStyle: "italic", marginTop: 2, color: "#14532d" }}>“{read.result.phrase}”</div>
+                                <div style={{ marginTop: 2 }}>Please check the date. Change it above if it is wrong.</div>
+                            </>
+                        )}
+                        {["notfound", "unsupported", "error"].includes(read.status) && <>⚠ {read.message}</>}
+                    </div>
+                )}
+
+                {read.status === "idle" && data.supply_date && data.supply_date_text && (
+                    <div style={{ fontSize: 12, color: "#555", marginTop: 4, fontStyle: "italic" }}>
+                        From PO: “{data.supply_date_text}”
+                    </div>
+                )}
+
+                {savedPoUrl && read.status !== "reading" && (
+                    <button
+                        type="button"
+                        className="po_edit-btn"
+                        style={{ marginTop: 6 }}
+                        onClick={() => readSupply(target, savedPoUrl, data.po_date)}
+                    >
+                        Read supply date & PO amount from saved PO file
+                    </button>
+                )}
+            </div>
+        );
+    };
+
+    /* Supply Date / Supply Status cells (table) */
+    const renderSupplyDate = (item) => {
+        const due = supplyDueDate(item);
+        if (!due) return "-";
+        return (
+            <span title={item.supply_date_text ? `From PO: ${item.supply_date_text}` : undefined}>
+                {formatDate(due)}
+                {item.supply_date_source === "auto" && (
+                    <div style={{ fontSize: 11, color: "#6b7280" }}>read from PO</div>
+                )}
+            </span>
+        );
+    };
+
+    const renderSupplyStatus = (item) => {
+        const st = supplyState(item);
+        const badge = (text, bg, color, title) => (
+            <span
+                style={{ background: bg, color, fontWeight: 700, fontSize: 12, padding: "2px 8px", borderRadius: 999, whiteSpace: "nowrap" }}
+                title={title}
+            >
+                {text}
+            </span>
+        );
+
+        const entries = item.supply_entries || [];
+        const balance = item.supply_balance_amount;
+
+        return (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+                {st.key === "none"
+                    ? <span style={{ color: "#9ca3af" }}>-</span>
+                    : badge(
+                        `${st.key === "done" ? "✓ " : ""}${st.label}`,
+                        st.bg,
+                        st.color,
+                        item.supply_done_by && item.supply_status !== "pending"
+                            ? `Set by ${item.supply_done_by}${item.supply_done_at ? ` on ${formatDate(item.supply_done_at)}` : ""}`
+                            : undefined
+                    )}
+
+                {/* Partially supplied: still show how close the date is */}
+                {st.key === "partial" && st.dueLabel && badge(st.dueLabel, st.alert ? "#fee2e2" : "#f3f4f6", st.alert ? "#991b1b" : "#374151")}
+
+                {st.key === "partial" && Number(balance) > 0 && (
+                    <span style={{ fontSize: 11, color: "#7c2d12" }}>Balance {rupees(balance)}</span>
+                )}
+
+                {item.supply_note && (
+                    <span style={{ fontSize: 11, color: "#4b5563", maxWidth: 180, whiteSpace: "normal" }} title={item.supply_note}>
+                        📝 {item.supply_note.length > 60 ? `${item.supply_note.slice(0, 57)}...` : item.supply_note}
+                    </span>
+                )}
+
+                {entries.length > 0 && (
+                    <span style={{ fontSize: 11, color: "#4b5563" }}>
+                        {entries.length} balance {entries.length === 1 ? "entry" : "entries"} (
+                        {[...new Set(entries.map((e) => e.entry_type))].join(" / ")})
+                    </span>
+                )}
+
+                {canManagePO && (
+                    <button type="button" className="po_supply-done-btn" onClick={() => setSupplyPoId(item.id)}>
+                        Supply Details
+                    </button>
+                )}
+            </div>
+        );
+    };
 
     if (checkingAccess) {
 
@@ -1093,21 +1519,32 @@ const handleAddChange = (e) => {
 
                             ) : isImageFile(previewImage) ? (
 
-                                <img
-
-                                    src={previewImage}
-
-                                    alt="Preview"
-
+                                <div
                                     style={{
-
-                                        width: "100%",
-
-                                        borderRadius: "10px"
-
+                                        maxHeight: "75vh",
+                                        overflow: "auto",
+                                        borderRadius: "10px",
+                                        border: "1px solid #e5e7eb",
+                                        background: "#f8f9fa"
                                     }}
-
-                                />
+                                >
+                                    {/* click the image to zoom in / out; scroll to see all of it */}
+                                    <img
+                                        src={previewImage}
+                                        alt="Preview"
+                                        title={previewZoom ? "Click to fit" : "Click to zoom"}
+                                        onClick={() => setPreviewZoom((z) => !z)}
+                                        style={{
+                                            display: "block",
+                                            width: previewZoom ? "200%" : "100%",
+                                            maxWidth: "none",
+                                            height: "auto",
+                                            maxHeight: "none",
+                                            objectFit: "contain",
+                                            cursor: previewZoom ? "zoom-out" : "zoom-in"
+                                        }}
+                                    />
+                                </div>
 
                             ) : (
 
@@ -1172,9 +1609,25 @@ const handleAddChange = (e) => {
                 {canManagePO && (
                     <button
                         className="po_add-btn"
-                        onClick={() => setShowAddModal(true)}
+                        onClick={() => {
+                            cancelSupplyRead();
+                            setShowAddModal(true);
+                        }}
                     >
                         + Add PO
+                    </button>
+                )}
+
+                {canManagePO && (
+                    <button
+                        className="po_read-supply-btn"
+                        onClick={readAllSupplyDates}
+                        disabled={!!bulkRead}
+                        title="Read the supply date and PO amount from saved PO files that do not have them yet"
+                    >
+                        {bulkRead
+                            ? `Reading ${bulkRead.done}/${bulkRead.total} (found ${bulkRead.found})...`
+                            : "Read from PO Files"}
                     </button>
                 )}
 
@@ -1254,12 +1707,32 @@ const handleAddChange = (e) => {
 
                         </div>
 
+                        <div className="po_filter-group">
+
+                            <label>Supply</label>
+
+                            <select
+                                value={supplyFilter}
+                                onChange={(e) => setSupplyFilter(e.target.value)}
+                            >
+                                <option value="All">All</option>
+                                <option value="Due">Due tomorrow / today / overdue</option>
+                                <option value="Week">Due in next 7 days</option>
+                                <option value="Pending">Not supplied</option>
+                                <option value="Partial">Partially supplied</option>
+                                <option value="Done">Supplied</option>
+                                <option value="None">No supply date</option>
+                            </select>
+
+                        </div>
+
                         <button
                             className="clear-filter-btn"
                             onClick={() => {
 
                                 setSearch("");
                                 setFilterDate("");
+                                setSupplyFilter("All");
 
                             }}
                         >
@@ -1324,7 +1797,13 @@ const handleAddChange = (e) => {
 
                                 <th>PO Date</th>
 
+                                <th>PO Amount</th>
+
                                 <th>PO Image</th>
+
+                                <th>Supply Date</th>
+
+                                <th>Supply Status</th>
 
                                 <th>Invoice No</th>
 
@@ -1382,11 +1861,17 @@ const handleAddChange = (e) => {
                                         {formatDate(item.po_date)}
                                     </td>
 
+                                    <td>{rupees(item.po_amount) || "-"}</td>
+
                                     <td>
 
                                         {renderAttachment(item.po_image_url, "Purchase Order File", "PO")}
 
                                     </td>
+
+                                    <td>{renderSupplyDate(item)}</td>
+
+                                    <td>{renderSupplyStatus(item)}</td>
 
                                     <td>
                                         {item.invoice_number || "-"}
@@ -1429,7 +1914,7 @@ const handleAddChange = (e) => {
 
                                 <tr>
 
-                                    <td colSpan="15">
+                                    <td colSpan="18">
 
                                         No Data Found
 
@@ -1499,6 +1984,15 @@ const handleAddChange = (e) => {
                                         )}
 
                                     </p>
+
+                                    {(supplyDueDate(item) || supplyState(item).key !== "none" || canManagePO) && (
+                                        <div style={{ margin: "4px 0" }}>
+                                            <strong>Supply by :</strong>{" "}
+                                            {formatDate(supplyDueDate(item)) || "-"}
+                                            {item.po_amount ? ` · PO ${rupees(item.po_amount)}` : ""}
+                                            <div style={{ marginTop: 4 }}>{renderSupplyStatus(item)}</div>
+                                        </div>
+                                    )}
 
                                     <p>
 
@@ -1757,6 +2251,17 @@ const handleAddChange = (e) => {
                                     </div>
 
                                     <div className="form-group">
+                                        <label>PO Amount (Including Tax)</label>
+                                        <input
+                                            type="number"
+                                            name="po_amount"
+                                            value={newPO.po_amount}
+                                            onChange={handleAddChange}
+                                            placeholder="Read from the PO file"
+                                        />
+                                    </div>
+
+                                    <div className="form-group">
                                         <label>PO File (Image / PDF / Doc)</label>
                                         <input
                                             type="file"
@@ -1765,6 +2270,8 @@ const handleAddChange = (e) => {
                                             onChange={handleAddChange}
                                         />
                                     </div>
+
+                                    {renderSupplyField("add", newPO, handleAddChange)}
 
                                     {/* Invoice Details */}
 
@@ -2053,6 +2560,19 @@ const handleAddChange = (e) => {
 
                                 <div className="form-group">
 
+                                    <label>PO Amount (Including Tax)</label>
+
+                                    <input
+                                        type="number"
+                                        name="po_amount"
+                                        value={editData.po_amount}
+                                        onChange={handleEditChange}
+                                    />
+
+                                </div>
+
+                                <div className="form-group">
+
                                     <label>
 
                                         Replace PO File (Image / PDF / Doc)
@@ -2067,6 +2587,13 @@ const handleAddChange = (e) => {
                                     />
 
                                 </div>
+
+                                {renderSupplyField(
+                                    "edit",
+                                    editData,
+                                    handleEditChange,
+                                    !editData.po_image ? editingItem?.po_image_url : ""
+                                )}
 
                                 {/* Invoice Details */}
 
@@ -2171,9 +2698,10 @@ const handleAddChange = (e) => {
 
                                 <button
                                     className="tender_cancel-btn"
-                                    onClick={() =>
-                                        setEditingId(null)
-                                    }
+                                    onClick={() => {
+                                        setEditingId(null);
+                                        cancelSupplyRead();
+                                    }}
                                 >
 
                                     Cancel
@@ -2187,6 +2715,20 @@ const handleAddChange = (e) => {
                     </div>
 
                 )}
+
+
+            {/* SUPPLY DETAILS: status, note, balance supplied through DC / invoice */}
+            {supplyPoId && poList.find((p) => p.id === supplyPoId) && (
+                <SupplyDetailsModal
+                    po={poList.find((p) => p.id === supplyPoId)}
+                    canEdit={canManagePO}
+                    onClose={() => setSupplyPoId(null)}
+                    onChanged={async () => {
+                        await fetchPOs();
+                        window.dispatchEvent(new Event("po-supply-changed"));
+                    }}
+                />
+            )}
         </div>
     );
 

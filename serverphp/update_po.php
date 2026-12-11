@@ -1,8 +1,7 @@
 <?php
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
-header("Access-Control-Allow-Methods: POST, GET, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type");
+require_once __DIR__ . '/po_supply_common.php';
 header("Content-Type: application/json");
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -354,6 +353,10 @@ $stmt->bind_param(
 
 
 if ($stmt->execute()) {
+
+    // Supply date read from the PO file / typed in the form
+    ensurePoSupplyColumns($conn);
+    savePoSupplyFromPost($conn, $id);
 
     echo json_encode([
         "success" => true,

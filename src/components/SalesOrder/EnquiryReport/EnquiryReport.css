@@ -1431,19 +1431,35 @@
 /* =========================================================
    STICKY LEFT COLUMN (Customer Name)
    Stays visible while scrolling the table sideways.
+   Its width is capped so a long name (with address, GSTIN,
+   ...) cannot widen it and cover the other columns: a long
+   name wraps onto as many lines as it needs instead.
 ========================================================= */
 
 .enquiry-table th.sticky-customer,
 .enquiry-table td.sticky-customer {
     position: sticky;
     left: 0;
-    min-width: 160px;
+    width: 220px;
+    min-width: 180px;
+    max-width: 220px;
+    white-space: normal;
     z-index: 5;
     box-shadow: 4px 0 6px -4px rgba(0, 0, 0, 0.18);
 }
 
 .enquiry-table thead th.sticky-customer {
     z-index: 30;
+}
+
+/* The cap is also set on the inner div, because browsers do not
+   always respect max-width on a table cell itself. */
+.enquiry-table .customer-name {
+    max-width: 220px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    line-height: 1.45;
 }
 
 

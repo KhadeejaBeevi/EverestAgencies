@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { doc, getDoc } from "firebase/firestore";
 import { auth, db } from "../../components/firebase";
+import { openImageViewer } from "../../components/ImageZoomViewer/GlobalImageViewer.jsx";
 
 /*
 |--------------------------------------------------------------------------
@@ -115,7 +116,8 @@ const postTracking = async (body) => {
 
         if (!response.ok || !result || result.success !== true) {
             throw new Error(
-                result?.message || `Request failed (${response.status})`
+                result?.message ||
+                    `Request failed (${response.status} ${response.statusText || ""})`.trim()
             );
         }
 
@@ -141,8 +143,13 @@ export const callTracking = async (body) => {
 | Also used by the document columns in KSEBPayment.jsx.
 */
 export const openKsebDocument = async (doc, download = false) => {
-    // Open the tab first so the browser does not block it as a pop-up.
-    const newTab = download ? null : window.open("", "_blank");
+    const isImage =
+        String(doc.mime_type || "").startsWith("image/") ||
+        /\.(jpe?g|png|webp|gif)$/i.test(doc.original_name || "");
+
+    // PDFs: open the tab first so the browser does not block it as a
+    // pop-up. Photos are shown in the app's own viewer (no new tab).
+    const newTab = download || isImage ? null : window.open("", "_blank");
 
     try {
         const { response } = await postTracking({
@@ -151,7 +158,19 @@ export const openKsebDocument = async (doc, download = false) => {
         });
 
         const blob = await response.blob();
+
+        if (!blob.size) {
+            throw new Error("The file is empty on the server");
+        }
+
         const url = URL.createObjectURL(blob);
+
+        if (isImage && !download) {
+            openImageViewer(url);
+            // Keep the photo available while the viewer is open.
+            window.setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+            return;
+        }
 
         if (download || !newTab) {
             const link = document.createElement("a");

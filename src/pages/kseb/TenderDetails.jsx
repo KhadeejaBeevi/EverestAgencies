@@ -1,4 +1,5 @@
 import Banner from "../../components/Banner/Banner.jsx";
+import ImageZoomViewer from "../../components/ImageZoomViewer/ImageZoomViewer.jsx";
 import React, { useDeferredValue, useEffect, useMemo, useState } from "react";
 import "./TenderDetails.css";
 import { useNavigate } from "react-router-dom";
@@ -317,6 +318,9 @@ const TenderDetails = () => {
     // FORMAT DATE
     // =========================================================
 
+    // e.g. "10 - Dec - 2026" (short month keeps the date columns narrow)
+    const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
     const formatDate = (date) => {
 
         if (!date) return "-";
@@ -325,13 +329,9 @@ const TenderDetails = () => {
 
         if (isNaN(parsedDate.getTime())) return date;
 
-        return parsedDate
-            .toLocaleDateString("en-GB", {
-                day: "2-digit",
-                month: "long",
-                year: "numeric",
-            })
-            .replace(/ /g, " - ");
+        const day = String(parsedDate.getDate()).padStart(2, "0");
+
+        return `${day} - ${SHORT_MONTHS[parsedDate.getMonth()]} - ${parsedDate.getFullYear()}`;
     };
 
     // =========================================================
@@ -806,13 +806,13 @@ const TenderDetails = () => {
                             <th>Everest Quotation No</th>
                             <th>Sent Via</th>
                             <th>SKU Rate</th>
+                            <th>Comparison</th>
                             <th>Tender Item Data</th>
                             <th>Submission Last Date</th>
                             <th>Tender Photo</th>
                             <th>Executive Name</th>
                             <th>Everest Executive Email</th>
                             <th>Tender Dispatched Date</th>
-                            <th>Comparison</th>
                             <th>Order Received Status</th>
                             <th>Action</th>
                         </tr>
@@ -911,6 +911,14 @@ const TenderDetails = () => {
                                                     </div>
                                                 </td>
 
+                                                {/* COMPARISON (IMAGE + TEXT) */}
+
+                                                <td className="comparison-column">
+                                                    <div className="comparison-display">
+                                                        {renderComparison(item)}
+                                                    </div>
+                                                </td>
+
                                                 {/* TENDER ITEM DATA */}
 
                                                 <td>
@@ -935,7 +943,7 @@ const TenderDetails = () => {
                                                             compact
                                                             imgProps={{ style: { cursor: "pointer", maxWidth: "60px" } }}
                                                             onImageClick={() =>
-                                                                window.open(item.tender_photo_url, "_blank")
+                                                                setPreviewImage(item.tender_photo_url)
                                                             }
                                                         />
                                                     ) : (
@@ -948,14 +956,6 @@ const TenderDetails = () => {
                                                 <td>{item.tender_everest_executive_email}</td>
 
                                                 <td>{formatDate(item.tender_dispatched_date)}</td>
-
-                                                {/* COMPARISON (IMAGE + TEXT) */}
-
-                                                <td className="comparison-column">
-                                                    <div className="comparison-display">
-                                                        {renderComparison(item)}
-                                                    </div>
-                                                </td>
 
                                                 {/* ORDER STATUS */}
 
@@ -1085,7 +1085,7 @@ const TenderDetails = () => {
                                                     <TenderFile
                                                         url={item.tender_photo_url}
                                                         imgProps={{ className: "mobile-tender-image" }}
-                                                        onImageClick={() => window.open(item.tender_photo_url, "_blank")}
+                                                        onImageClick={() => setPreviewImage(item.tender_photo_url)}
                                                     />
                                                 </div>
                                             )}
@@ -1323,53 +1323,10 @@ const TenderDetails = () => {
             {/* COMPARISON IMAGE PREVIEW */}
 
             {previewImage && (
-                <div
-                    onClick={() => setPreviewImage(null)}
-                    style={{
-                        position: "fixed",
-                        inset: 0,
-                        background: "rgba(0,0,0,0.75)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        zIndex: 9999,
-                        padding: "16px",
-                    }}
-                >
-                    <div
-                        onClick={(e) => e.stopPropagation()}
-                        style={{ position: "relative", maxWidth: "95vw", maxHeight: "90vh" }}
-                    >
-                        <button
-                            onClick={() => setPreviewImage(null)}
-                            style={{
-                                position: "absolute",
-                                top: "-14px",
-                                right: "-14px",
-                                width: "32px",
-                                height: "32px",
-                                borderRadius: "50%",
-                                border: "none",
-                                background: "#fff",
-                                cursor: "pointer",
-                                fontSize: "16px",
-                                fontWeight: "bold",
-                            }}
-                        >
-                            ✕
-                        </button>
-                        <img
-                            src={previewImage}
-                            alt="Comparison Preview"
-                            style={{
-                                maxWidth: "95vw",
-                                maxHeight: "90vh",
-                                borderRadius: "6px",
-                                background: "#fff",
-                            }}
-                        />
-                    </div>
-                </div>
+                <ImageZoomViewer
+                    src={previewImage}
+                    onClose={() => setPreviewImage(null)}
+                />
             )}
 
             {/* EDIT TENDER MODAL */}

@@ -522,7 +522,8 @@ export default function SolarCustomers() {
     return (
         <>
             <style>{`
-                html, body, #root { overflow: hidden; }
+                /* Lock page scrolling only on bigger screens (table has its own scroll box) */
+                @media (min-width: 768px) { html, body, #root { overflow: hidden; } }
                 .solar-table { scrollbar-width: thin; }
                 .solar-table::-webkit-scrollbar { width: 8px; height: 8px; }
                 .solar-table::-webkit-scrollbar-thumb { background: #aaa; border-radius: 5px; }
