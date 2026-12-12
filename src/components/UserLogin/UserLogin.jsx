@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged } from "firebase/auth";
 import { auth } from "../firebase";
 import { toast } from "react-toastify";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import everestLogo from "/everestlogo.png";
 import {
   Eye,
@@ -13,7 +13,7 @@ import {
   ArrowLeft,
   Lightbulb,
 } from "lucide-react";
-import { getUserRole, getUserHomePath } from "../../utils/userHomePath";
+import { getUserRole, getUserHomePath, homePathForRole, getReturnPath } from "../../utils/userHomePath";
 
 function Userlogin() {
   const [email, setEmail] = useState("");
@@ -22,6 +22,11 @@ function Userlogin() {
   const [loading, setLoading] = useState(false);
 
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Page the user was on before being sent to login (session expired or
+  // opened a link while logged out). After login they go back there.
+  const returnPath = getReturnPath(location.state);
 
   // Already signed in (e.g. phone Back button from the dashboard, or the app
   // was reopened): go straight to the dashboard instead of the login form.
@@ -30,13 +35,13 @@ function Userlogin() {
       if (!user) return;
       try {
         const path = await getUserHomePath(user.uid);
-        if (path) navigate(path, { replace: true });
+        if (path) navigate(returnPath || path, { replace: true });
       } catch (err) {
         console.log(err);
       }
     });
     return () => unsubscribe();
-  }, [navigate]);
+  }, [navigate, returnPath]);
 
  // Emails a reset link. Accounts with a dummy email never receive it,
  // so those users are told to ask an admin, who can send the link to
@@ -98,31 +103,23 @@ function Userlogin() {
       return;
     }
 
-    switch (role) {
-      case "admin":
-        toast.success("Admin Login Successful");
-        navigate("/admin-dashboard", { replace: true });
-        break;
+    const LOGIN_MESSAGES = {
+      admin: "Admin Login Successful",
+      KsebUser: "KSEB Login Successful",
+      sales: "Sales Login Successful",
+      user: "Login Successful",
+    };
 
-      case "KsebUser":
-        toast.success("KSEB Login Successful");
-        navigate("/ksebuserdashboard", { replace: true });
-        break;
+    const homePath = homePathForRole(role);
 
-      case "sales":
-        toast.success("Sales Login Successful");
-        navigate("/salesdashboard", { replace: true });
-        break;
-
-      case "user":
-        toast.success("Login Successful");
-        navigate("/user-dashboard", { replace: true });
-        break;
-
-      default:
-        toast.error("Access denied");
-        await auth.signOut();
+    if (!homePath) {
+      toast.error("Access denied");
+      await auth.signOut();
+      return;
     }
+
+    toast.success(LOGIN_MESSAGES[role]);
+    navigate(returnPath || homePath, { replace: true });
 
   } catch (error) {
     console.log(error);

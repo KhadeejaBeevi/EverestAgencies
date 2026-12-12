@@ -12,6 +12,7 @@ import {
 
 import { auth, db } from "../firebase";
 import { onAuthStateChanged } from "firebase/auth";
+import { clearAccessCache } from "../../utils/pagePermissions";
 const ALL_PAGES = [
     "Dashboard",
     "Admin Dashboard",
@@ -59,7 +60,6 @@ const ALL_PAGES = [
     "Telecaller Report",
     "Lead Contribution Report",
     "Ledger Changes",
-    "KSEB Payment",
     "KSEB Overall Sales",
     "KSEB Location Report",
     "KSEB Detail Report",
@@ -74,6 +74,7 @@ const ALL_PAGES = [
     "KSEB Enquiry",
     "Enquiry To Quotation",
     "WhatsApp Center",
+    "WhatsApp Sales Desk",
     "Customer PO",
     "Order To Delivery",
     "Order To Despatch",
@@ -205,6 +206,9 @@ export default function PageAccess() {
             data,
             { merge: true }
         );
+
+        // So an admin editing their own access sees it straight away
+        clearAccessCache();
 
         alert("Permissions Saved Successfully");
     };

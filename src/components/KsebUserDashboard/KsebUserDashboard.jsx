@@ -617,7 +617,8 @@ const KsebUserDashboard = () => {
             <div>
               <h1 className="text-4xl font-bold">
                 Welcome,{" "}
-                {KsebuserDetails?.firstName || "User"} 👋
+                {KsebuserDetails?.firstName || "User"}{" "}
+                <span className="wave-hand" role="img" aria-label="waving hand">👋</span>
               </h1>
 
               <p className="mt-4 text-blue-100 text-lg">

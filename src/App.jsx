@@ -1,20 +1,14 @@
-import React, { useEffect, useState, lazy, Suspense } from "react";
+import React, { lazy, Suspense } from "react";
 import './index.css';
-import { auth } from "./components/firebase";
-import { onAuthStateChanged } from "firebase/auth";
-import { toast, ToastContainer } from "react-toastify";
+import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import UserDashboard from './components/UserDashboard/UserDashboard';
-import Login from './components/UserLogin/UserLogin';
 import Home from './components/Home/Home';
 import UserLogin from './components/UserLogin/UserLogin';
-import Dashboard from './pages/Dashboard';
 import DashboardLayout from './pages/components/DashboardLayout';
 import Datapage from './pages/components/Datapage';
 import Sales from './pages/components/Salesimage';
-import Banner from './pages/Checkstockcomp/Banner';
-import StockSearch from './pages/Checkstockcomp/StockSearch';
 import AdminDashboard from './components/AdminDashboard/AdminDashboard';
 import CreateUser from './components/CreateUser/CreateUser';
 import Sidebarbanner from './pages/Checkstockcomp/Sidebar';
@@ -53,13 +47,15 @@ import UserSessionManager from "./components/UserSessionManager";
 import UserActivityReport from "./components/UserActivityReport/UserActivityReport";
 import PageAccess from "./components/PageAccess/PageAccess";
 import ProtectedRoute from "./components/ProtectedRoute";
-import IdleLogout from "./components/IdleLogout";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
 import DeleteAccount from "./DeleteAccount";
 import POEntry from "./pages/kseb/PODetails/POEntry"
 import KsebEnquiry from "./pages/kseb/KsebEnquiry";
 // Lazy: pdf.js + OCR only load when this page is opened
 const EnquiryQuotation = lazy(() => import("./pages/EnquiryQuotation/EnquiryQuotation"));
+// WhatsApp Sales Desk and its public "Is this really us?" page
+const WhatsAppDesk = lazy(() => import("./pages/WhatsAppDesk/WhatsAppDesk"));
+const VerifyNumber = lazy(() => import("./pages/WhatsAppDesk/VerifyNumber"));
 import JobApplication from "./components/JobApplication/JobApplication";
 import JobApplicationResponse from "./components/JobApplication/JobApplicationResponse";
 import QuotationFollowup from "./pages/QuotationFollowup/QuotationFollowup";
@@ -87,6 +83,8 @@ import LeadCallReport from "./pages/newpartydetails/LeadCallReport";
 import { SignedInOnly } from "./pages/newpartydetails/LeadGenReportGuard";
 import LedgerChanges from "./pages/LedgerChanges/LedgerChanges";
 import SalesSiteVisit from "./pages/Sales/SalesSiteVisit";
+import VrlBranchSearch from "./pages/Sales/VrlBranchSearch";
+import NotFound from "./NotFound";
 import GuestCatalog from "./pages/GuestCatalog/GuestCatalog";
 import GuestCatalogManage from "./pages/GuestCatalog/GuestCatalogManage";
 import Chat from "./pages/Chat/Chat";
@@ -110,22 +108,11 @@ function StaffAlerts() {
 
 
 function App() {
-
-
-  const [user, setUser] = useState(null);
-
-  useEffect(() => {
-
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-    });
-
-    return () => unsubscribe();
-
-  }, []);
   return (
     <Router>
       <UserSessionManager />
+   
+      
 
       <StaffAlerts />
       <Routes>
@@ -155,6 +142,13 @@ function App() {
 
         {/* Guest login: public light fittings catalog, no credentials needed */}
         <Route path="/guest" element={<GuestCatalog />} />
+
+        {/* Public: customers check whether a WhatsApp number is really ours */}
+        <Route path="/verify" element={
+          <Suspense fallback={<div className="p-6 text-center text-gray-500">Loading…</div>}>
+            <VerifyNumber />
+          </Suspense>
+        } />
 
         <Route path="/guestcatalog" element={
           <ProtectedRoute page="Guest Catalog">
@@ -328,6 +322,11 @@ function App() {
             <LRPage />
           </ProtectedRoute>} />
 
+        <Route path="/vrlbranches" element={
+          <ProtectedRoute page="VRL Branch Search">
+            <VrlBranchSearch />
+          </ProtectedRoute>} />
+
         <Route path="/salessitevisit" element={
           <ProtectedRoute page="Sales Site Visit">
             <SalesSiteVisit />
@@ -390,6 +389,14 @@ function App() {
           <Route path="/whatsappcenter" element={
             <ProtectedRoute page="WhatsApp Center">
               <WhatsAppCenter />
+            </ProtectedRoute>
+          }/>
+
+          <Route path="/whatsappdesk" element={
+            <ProtectedRoute page="WhatsApp Sales Desk">
+              <Suspense fallback={<div className="p-6 text-center text-gray-500">Loading…</div>}>
+                <WhatsAppDesk />
+              </Suspense>
             </ProtectedRoute>
           }/>
 
@@ -463,7 +470,7 @@ function App() {
           }/>
 
           <Route path="/ksebincentive" element={
-            <ProtectedRoute page="KSEB Incentive">
+            <ProtectedRoute page="KSEB Incentive" adminOnly>
               <KsebIncentive />
             </ProtectedRoute>
           }/>
@@ -508,6 +515,9 @@ function App() {
         <Route path="/privacy-policy" element={<PrivacyPolicy/>} />
 
         <Route path="/delete-account" element={<DeleteAccount/>} />
+
+        {/* Any other address: "Page not found" instead of a blank screen */}
+        <Route path="*" element={<NotFound />} />
 
 
       </Routes>

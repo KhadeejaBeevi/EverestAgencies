@@ -91,6 +91,18 @@ const parseRecipients = (text) =>
         return { mobile, name };
     }).filter((row) => isMobile(row.mobile)));
 
+// Where a message was sent from. phone_app / other_app are saved by the
+// webhook (serverphp/wa_center_capture.php); everything else by this web app.
+const SOURCE = {
+    phone_app: { label: "📱 Phone app", color: "#6f42c1", title: "Sent from the WhatsApp Business app on the phone" },
+    other_app: { label: "🔌 Other app", color: "#b35c00", title: "Sent through the WhatsApp API by another app or tool (text not available)" },
+};
+const PURPOSE_LABEL = {
+    campaign: "Campaign", quotation: "Quotation", reply: "Inbox reply", password_link: "Password link", alert: "Alert",
+    phone_app: "Phone app", other_app: "Other app",
+};
+const isOutside = (row) => !!SOURCE[row.purpose];
+
 const StatusBadge = ({ row }) => {
     if (row.status === "failed") {
         return <span title={row.error || ""} style={{ color: "#dc3545", fontWeight: 700 }}>❌ Failed</span>;
@@ -192,7 +204,8 @@ const SetupCheck = ({ onClose }) => {
 // MESSAGES TAB
 // =====================================================================
 const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
-    const [filters, setFilters] = useState({ from_date: daysAgo(30), to_date: today(), state: "", purpose: "", search: "" });
+    const [filters, setFilters] = useState({ from_date: daysAgo(30), to_date: today(), state: "", purpose: "", kind: "", template_name: "", search: "" });
+    const [templateNames, setTemplateNames] = useState([]);
     const [rows, setRows] = useState([]);
     const [summary, setSummary] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -207,7 +220,7 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
             const body = { ...filters, campaign_id: campaignFilter?.id || 0 };
             const [list, totals] = await Promise.all([
                 whatsappCenter("messages", body),
-                whatsappCenter("summary", filters),
+                whatsappCenter("summary", body),
             ]);
             setRows(list.data || []);
             setSummary(totals.data || null);
@@ -228,7 +241,19 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
         return () => clearInterval(timer);
     }, [load]);
 
+    // Template names used so far (for the Template filter).
+    useEffect(() => {
+        whatsappCenter("template_names")
+            .then((result) => setTemplateNames(result.data || []))
+            .catch(() => {});
+    }, []);
+
     const set = (key) => (e) => setFilters((previous) => ({ ...previous, [key]: e.target.value }));
+    const setKind = (kind) => setFilters((previous) => ({
+        ...previous,
+        kind,
+        template_name: kind === "text" ? "" : previous.template_name,
+    }));
 
     const exportExcel = () => {
         const sheet = XLSX.utils.json_to_sheet(rows.map((row, i) => ({
@@ -236,8 +261,11 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
             "Sent At": row.created_at,
             "Mobile": row.to_number,
             "Customer": row.customer_name || "",
-            "Type": row.purpose,
+            "Sent From": SOURCE[row.purpose] ? PURPOSE_LABEL[row.purpose] : "Web app",
+            "Kind": row.is_template ? "Template" : "Normal message",
+            "Type": PURPOSE_LABEL[row.purpose] || row.purpose,
             "Template": row.template_name || "",
+            "Message": row.message || "",
             "Category": row.category || "",
             "Campaign": row.campaign_name || "",
             "Status": row.status,
@@ -277,6 +305,29 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
                 {stat("Failed", summary?.failed, "#dc3545", "failed")}
             </div>
 
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center", marginBottom: "10px" }}>
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "#444" }}>Show:</span>
+                {[
+                    { key: "", label: "All messages", count: summary?.total },
+                    { key: "template", label: "📋 Templates", count: summary?.templates },
+                    { key: "text", label: "💬 Normal messages", count: summary?.texts },
+                ].map((option) => (
+                    <button
+                        key={option.key || "all"}
+                        type="button"
+                        onClick={() => setKind(option.key)}
+                        style={{ ...btn(filters.kind === option.key), padding: "6px 12px", fontSize: "13px" }}
+                    >
+                        {option.label}{option.count != null ? ` (${option.count})` : ""}
+                    </button>
+                ))}
+                {summary?.outside > 0 && (
+                    <span style={{ fontSize: "12px", color: "#666", marginLeft: "6px" }}>
+                        {summary.outside} sent from the phone app or other apps
+                    </span>
+                )}
+            </div>
+
             <div style={{ ...card, display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "flex-end", marginBottom: "12px" }}>
                 <div><div style={{ fontSize: "11px" }}>From</div><input type="date" value={filters.from_date} onChange={set("from_date")} style={input} /></div>
                 <div><div style={{ fontSize: "11px" }}>To</div><input type="date" value={filters.to_date} onChange={set("to_date")} style={input} /></div>
@@ -294,19 +345,38 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
                     </select>
                 </div>
                 <div>
-                    <div style={{ fontSize: "11px" }}>Type</div>
+                    <div style={{ fontSize: "11px" }}>Sent from / Type</div>
                     <select value={filters.purpose} onChange={set("purpose")} style={input}>
                         <option value="">All</option>
-                        <option value="campaign">Campaign</option>
-                        <option value="quotation">Quotation</option>
-                        <option value="reply">Inbox reply</option>
-                        <option value="password_link">Password link</option>
-                        <option value="alert">Alert</option>
+                        <optgroup label="Sent from">
+                            <option value="web_app">This web app</option>
+                            <option value="outside">Outside the web app (all)</option>
+                            <option value="phone_app">WhatsApp Business phone app</option>
+                            <option value="other_app">Other apps (API)</option>
+                        </optgroup>
+                        <optgroup label="Web app type">
+                            <option value="campaign">Campaign</option>
+                            <option value="quotation">Quotation</option>
+                            <option value="reply">Inbox reply</option>
+                            <option value="password_link">Password link</option>
+                            <option value="alert">Alert</option>
+                        </optgroup>
                     </select>
                 </div>
+                {filters.kind !== "text" && (
+                    <div>
+                        <div style={{ fontSize: "11px" }}>Template</div>
+                        <select value={filters.template_name} onChange={set("template_name")} style={{ ...input, maxWidth: "220px" }}>
+                            <option value="">All templates</option>
+                            {templateNames.map((t) => (
+                                <option key={t.name} value={t.name}>{t.name} ({t.count})</option>
+                            ))}
+                        </select>
+                    </div>
+                )}
                 <div style={{ flex: 1, minWidth: "180px" }}>
                     <div style={{ fontSize: "11px" }}>Search</div>
-                    <input value={filters.search} onChange={set("search")} placeholder="Mobile, name, template, reply..." style={input} />
+                    <input value={filters.search} onChange={set("search")} placeholder="Mobile, name, template, message, reply..." style={input} />
                 </div>
                 <button type="button" onClick={() => load()} style={btn(false)}>{loading ? "Loading..." : "Refresh"}</button>
                 <button type="button" onClick={exportExcel} style={btn(false)} disabled={!rows.length}>Excel</button>
@@ -348,13 +418,29 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
                                     <div style={{ fontWeight: 700 }}>{row.customer_name || "—"}</div>
                                     <div style={{ color: "#666" }}>{row.to_number}</div>
                                 </td>
-                                <td style={td}>
-                                    <div style={{ fontWeight: 700, color: GREEN }}>{row.template_name || row.purpose}</div>
+                                <td style={{ ...td, maxWidth: "320px" }}>
+                                    <div style={{ fontWeight: 700, color: GREEN }}>
+                                        {row.is_template ? "📋 " : "💬 "}
+                                        {row.template_name || (row.is_template ? "Template" : "Normal message")}
+                                    </div>
                                     <div style={{ color: "#666" }}>
-                                        {row.category && <span style={{ textTransform: "capitalize" }}>{row.category}</span>}
+                                        {isOutside(row) ? (
+                                            <span title={SOURCE[row.purpose].title} style={{ color: SOURCE[row.purpose].color, fontWeight: 700 }}>{SOURCE[row.purpose].label}</span>
+                                        ) : (
+                                            <span>{PURPOSE_LABEL[row.purpose] || row.purpose}</span>
+                                        )}
+                                        {row.category && <span style={{ textTransform: "capitalize" }}> · {row.category}</span>}
                                         {row.campaign_name && ` · ${row.campaign_name}`}
                                         {row.purpose === "quotation" && row.reference && ` · ${row.reference}`}
                                     </div>
+                                    {!row.is_template && row.message && (
+                                        <div style={{ marginTop: "3px", whiteSpace: "pre-wrap", color: "#222", maxHeight: "60px", overflow: "hidden" }} title={row.message}>
+                                            {row.message}
+                                        </div>
+                                    )}
+                                    {row.purpose === "other_app" && (
+                                        <div style={{ marginTop: "3px", color: "#999", fontStyle: "italic" }}>Text not available</div>
+                                    )}
                                 </td>
                                 <td style={td}>
                                     <StatusBadge row={row} />
@@ -951,7 +1037,7 @@ export default function WhatsAppCenter() {
             <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "16px", background: "#f6f7f6", minHeight: "100vh" }}>
                 <h2 style={{ margin: "0 0 4px", color: GREEN }}>WhatsApp Center</h2>
                 <div style={{ fontSize: "13px", color: "#666", marginBottom: "14px" }}>
-                    Messages from the business WhatsApp number: who received, saw and replied.
+                    Every message from the business WhatsApp number (this web app, the phone app and other apps): who received, saw and replied.
                 </div>
 
                 <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "14px" }}>

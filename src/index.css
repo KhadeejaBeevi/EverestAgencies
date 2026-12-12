@@ -14,3 +14,26 @@ body,
 * {
     box-sizing: border-box;
 }
+/* Waving hand next to "Welcome" (KSEB dashboards): waves hello when the page opens, then
+   stays still. Hovering it waves again. */
+.wave-hand {
+  display: inline-block;
+  transform-origin: 70% 70%;
+  animation: wave-hello 2s ease-in-out 0.3s 1 both;
+}
+.wave-hand:hover {
+  animation: wave-hello 1.2s ease-in-out 1;
+}
+@keyframes wave-hello {
+  0% { transform: rotate(0deg); }
+  10% { transform: rotate(14deg); }
+  20% { transform: rotate(-8deg); }
+  30% { transform: rotate(14deg); }
+  40% { transform: rotate(-4deg); }
+  50% { transform: rotate(10deg); }
+  60%, 100% { transform: rotate(0deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wave-hand,
+  .wave-hand:hover { animation: none; }
+}

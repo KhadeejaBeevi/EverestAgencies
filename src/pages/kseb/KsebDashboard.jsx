@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import {
@@ -20,6 +20,8 @@ import {
   BellRing,
   ArrowRight,
   Award,
+  FlaskConical,
+  FileQuestion,
 } from "lucide-react";
 
 import Banner from "../../components/Banner/Banner.jsx";
@@ -81,7 +83,7 @@ export default function KsebDashboard() {
   const [pos, setPos] = useState(null);
   const [visits, setVisits] = useState(null);
 
-  const navigate = useNavigate();
+  const location = useLocation();
   const can = (page) => permissions[page] === true;
 
   // =====================================================
@@ -278,64 +280,48 @@ export default function KsebDashboard() {
   }, [calls, tenders, pos, visits, userInfo, today, monthPrefix, weekAgo]);
 
   // =====================================================
-  // SIDE MENU (Tally style: press the letter to open)
+  // SIDE MENU
   // "page" must match <ProtectedRoute page="..."> in App.jsx
   // =====================================================
   const menuGroups = [
     {
       title: "Daily Work",
       items: [
-        { key: "D", label: "KSEB Directory", to: "/ksebdirectory", page: "KSEB Directory", icon: BookUser },
-        { key: "T", label: "Directory Table", to: "/ksebdirectorytable", page: "Kseb Directory Table", icon: Table2 },
-        { key: "C", label: "Call History", to: "/callhistory", page: "Call History", icon: PhoneCall, count: stats.callsToday },
-        { key: "S", label: "Site Visits", to: "/sitevisitdetails", page: "Site Visit", icon: MapPinned },
-        { key: "M", label: "Mark Attendance", to: "/attendance", page: "Attendance", icon: CalendarCheck },
-        { key: "V", label: "View Attendance", to: "/viewattendance", page: "View Attendance", icon: CalendarSearch },
-        { key: "N", label: "New Lead", to: "/new-kseb-lead", page: "New Kseb Lead", icon: UserPlus },
+        { label: "KSEB Directory", to: "/ksebdirectory", page: "KSEB Directory", icon: BookUser },
+        { label: "Directory Table", to: "/ksebdirectorytable", page: "Kseb Directory Table", icon: Table2 },
+        { label: "Call History", to: "/callhistory", page: "Call History", icon: PhoneCall, count: stats.callsToday },
+        { label: "Site Visits", to: "/sitevisitdetails", page: "Site Visit", icon: MapPinned },
+        { label: "Mark Attendance", to: "/attendance", page: "Attendance", icon: CalendarCheck },
+        { label: "View Attendance", to: "/viewattendance", page: "View Attendance", icon: CalendarSearch },
+        { label: "New Lead", to: "/new-kseb-lead", page: "New Kseb Lead", icon: UserPlus },
       ],
     },
     {
       title: "Office & Reports",
       items: [
-        { key: "R", label: "Tender Details", to: userInfo.tenderPath, page: tenderPage, icon: FileText, count: stats.tendersActive },
-        { key: "P", label: "PO Details", to: "/podetails", page: "PO Details", icon: ClipboardCheck, count: stats.poNoInvoice },
-        { key: "O", label: "Overall Sales", to: "/kseboverallsales", page: "KSEB Overall Sales", icon: BarChart3 },
-        { key: "I", label: "Invoices", to: "/ksebinvoices", page: "KSEB Invoices", icon: CreditCard },
-        { key: "U", label: "Outstanding", to: "/kseboutstanding", page: "KSEB Outstanding", icon: Wallet },
-        { key: "L", label: "Location Report", to: "/kseblocationreport", page: "KSEB Location Report", icon: MapPin },
-        { key: "E", label: "Detail Report", to: "/ksebdetailreport", page: "KSEB Detail Report", icon: FileBarChart },
-        { key: "G", label: "Incentive", to: "/ksebincentive", page: "KSEB Incentive", icon: Award },
+        { label: "Tender Details", to: userInfo.tenderPath, page: tenderPage, icon: FileText, count: stats.tendersActive },
+        { label: "Sample Monitoring", to: "/samplemonitoring", page: "Sample Monitoring", icon: FlaskConical },
+        { label: "KSEB Enquiry", to: "/ksebenquiry", page: "KSEB Enquiry", icon: FileQuestion },
+        { label: "PO Details", to: "/podetails", page: "PO Details", icon: ClipboardCheck, count: stats.poNoInvoice },
+        { label: "Overall Sales", to: "/kseboverallsales", page: "KSEB Overall Sales", icon: BarChart3 },
+        { label: "Invoices", to: "/ksebinvoices", page: "KSEB Invoices", icon: CreditCard },
+        { label: "Outstanding", to: "/kseboutstanding", page: "KSEB Outstanding", icon: Wallet },
+        { label: "Location Report", to: "/kseblocationreport", page: "KSEB Location Report", icon: MapPin },
+        { label: "Detail Report", to: "/ksebdetailreport", page: "KSEB Detail Report", icon: FileBarChart },
+        { label: "Incentive", to: "/ksebincentive", page: "KSEB Incentive", icon: Award, adminOnly: true },
       ],
     },
   ]
-    .map((g) => ({ ...g, items: g.items.filter((i) => can(i.page)) }))
+    // adminOnly cards (KSEB Incentive) need both the permission and the admin role,
+    // same as the KSEB menu in Banner.jsx
+    .map((g) => ({ ...g, items: g.items.filter((i) => can(i.page) && (!i.adminOnly || userInfo.isAdmin)) }))
     .filter((g) => g.items.length > 0);
 
   const hasAnyAccess = menuGroups.length > 0;
 
-  // Keyboard shortcuts: letter -> page
-  const shortcutMap = {};
-  menuGroups.forEach((g) => g.items.forEach((i) => (shortcutMap[i.key] = i.to)));
-  const shortcutKey = JSON.stringify(shortcutMap);
-
-  useEffect(() => {
-    const map = JSON.parse(shortcutKey);
-    const onKey = (e) => {
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
-      const tag = (e.target.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable) return;
-      const to = map[String(e.key).toUpperCase()];
-      if (to) {
-        e.preventDefault();
-        navigate(to);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [shortcutKey, navigate]);
 
   if (!loading && !loggedIn) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
   // Top stat boxes — only the ones with data
@@ -385,6 +371,14 @@ export default function KsebDashboard() {
 
       <div className="p-4 md:p-6 flex flex-col lg:flex-row gap-6 items-start">
       <main className="flex-1 min-w-0 w-full">
+        {/* ================= WELCOME ================= */}
+        {!loading && (
+          <h1 className="text-2xl md:text-3xl font-bold text-[#0f4c81] mb-5">
+            Welcome, {userInfo.firstName || "User"}{" "}
+            <span className="wave-hand" role="img" aria-label="waving hand">👋</span>
+          </h1>
+        )}
+
         {/* ================= NO ACCESS ================= */}
         {!loading && !hasAnyAccess && (
           <div className="bg-white rounded-3xl p-10 shadow-md text-center">
@@ -588,9 +582,6 @@ export default function KsebDashboard() {
       {hasAnyAccess && (
         <aside className="w-full lg:w-72 shrink-0 order-first lg:order-last lg:sticky lg:top-24 bg-white rounded-3xl shadow-md p-4">
           <h2 className="text-lg font-bold text-[#0f4c81] px-2">KSEB Menu</h2>
-          <p className="hidden lg:block text-xs text-gray-400 px-2 mt-1">
-            Press the letter key to open a page
-          </p>
 
           {menuGroups.map((g) => (
             <div key={g.title} className="mt-4">
@@ -603,14 +594,11 @@ export default function KsebDashboard() {
                   const Icon = item.icon;
                   return (
                     <Link
-                      key={item.key}
+                      key={item.to}
                       to={item.to}
                       className="group flex items-center gap-2 sm:gap-3 px-2 py-2 rounded-xl text-gray-700 hover:bg-[#eef4fa] hover:text-[#0f4c81] transition"
                     >
-                      <span className="w-6 h-6 rounded-md bg-[#dbeafe] text-[#0f4c81] text-xs font-bold flex items-center justify-center shrink-0 group-hover:bg-[#0f4c81] group-hover:text-white transition">
-                        {item.key}
-                      </span>
-                      <Icon size={16} className="hidden sm:block shrink-0 text-gray-400 group-hover:text-[#0f4c81]" />
+                      <Icon size={16} className="shrink-0 text-gray-400 group-hover:text-[#0f4c81]" />
                       <span className="text-sm font-medium truncate flex-1">
                         {item.label}
                       </span>

@@ -1,66 +1,84 @@
 import React, { useEffect, useState } from "react";
-import { Navigate } from "react-router-dom";
-import { auth, db } from "./firebase";
-import { doc, getDoc } from "firebase/firestore";
+import { Navigate, useLocation } from "react-router-dom";
+import { auth } from "./firebase";
 import { onAuthStateChanged } from "firebase/auth";
+import { loadAccess } from "../utils/pagePermissions";
 
-export default function ProtectedRoute({ page, children }) {
+// page:      the Page Access name the user must have ticked
+// adminOnly: also require the admin role (e.g. KSEB Incentive)
+//
+// status: "loading" | "guest" (not logged in) | "allowed" | "denied"
+export default function ProtectedRoute({ page, adminOnly = false, children }) {
 
-    const [loading, setLoading] = useState(true);
-    const [allowed, setAllowed] = useState(false);
+    const location = useLocation();
+    const [status, setStatus] = useState("loading");
     const [role, setRole] = useState("");
 
-   useEffect(() => {
+    useEffect(() => {
 
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+        setStatus("loading");
 
-        if (!user) {
-            setAllowed(false);
-            setLoading(false);
-            return;
-        }
+        const unsubscribe = onAuthStateChanged(auth, async (user) => {
 
-        try {
+            if (!user) {
+                setRole("");
+                setStatus("guest");
+                return;
+            }
 
-            const permissionDoc = await getDoc(
-                doc(db, "PagePermissions", user.uid)
-            );
+            try {
 
-            if (permissionDoc.exists()) {
+                const access = await loadAccess(user.uid);
 
-                const permissions = permissionDoc.data();
+                setRole(access.role);
 
-                setAllowed(permissions[page] === true);
+                const allowed =
+                    access.permissions[page] === true &&
+                    (!adminOnly || access.isAdmin);
 
-            } else {
+                setStatus(allowed ? "allowed" : "denied");
 
-                setAllowed(false);
+            } catch (err) {
+
+                console.log(err);
+                setStatus("denied");
 
             }
 
-        } catch (err) {
+        });
 
-            console.log(err);
-            setAllowed(false);
+        return () => unsubscribe();
 
-        }
+    }, [page, adminOnly]);
 
-        setLoading(false);
+    if (status === "loading") {
+        return (
+            <div className="min-h-screen flex items-center justify-center bg-gray-100">
+                <div className="h-10 w-10 rounded-full border-4 border-blue-200 border-t-blue-600 animate-spin" />
+            </div>
+        );
+    }
 
-    });
+    // Not logged in (or the session expired): go to the login page and
+    // remember where they were, so login brings them straight back here.
+    if (status === "guest") {
+        return (
+            <Navigate
+                to="/login"
+                replace
+                state={{ from: location }}
+            />
+        );
+    }
 
-    return () => unsubscribe();
-
-}, [page]);
-
-    if (loading) return <div>Loading...</div>;
-
-    if (!allowed) {
+    // Logged in, but this page is not ticked for them in Page Access
+    // (or it is admin-only and they are not an admin).
+    if (status === "denied") {
         return (
             <Navigate
                 to="/unauthorized"
                 replace
-                state={{ role }}
+                state={{ role, page }}
             />
         );
     }

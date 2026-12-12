@@ -6,11 +6,19 @@ import { doc, getDoc } from "firebase/firestore";
 import "./Banner.css";
 import { isSpecialUser } from "../../config/specialUsers";
 import { useChatUnreadTotal } from "../../pages/Chat/ChatMessageAlert";
+import { pageForPath } from "../../config/pageRoutes";
+import { loadAccess, clearAccessCache } from "../../utils/pagePermissions";
+
+// Last Page Access ticks seen, so the menu doesn't flicker empty while
+// they reload on every page change. Keyed by uid.
+let lastAccess = null;
 
 import {
   ChevronDown,
   Bell,
   LayoutDashboard,
+  MapPin,
+  FileBarChart,
   UsersRound,
   UserPlus,
   UserCog,
@@ -55,6 +63,13 @@ function Banner() {
   const [tenderPath, setTenderPath] = useState("/tenderexecutive");
   // Admin-only menu items (e.g. KSEB Incentive)
   const [isAdmin, setIsAdmin] = useState(false);
+  // Page Access ticks; null until loaded. Links the user can't open are
+  // hidden from the menu instead of leading to "Access Denied".
+  const [permissions, setPermissions] = useState(() =>
+    lastAccess && lastAccess.uid === auth.currentUser?.uid
+      ? lastAccess.permissions
+      : null
+  );
   const [profile, setProfile] = useState({ photo: "", initials: "" });
   const chatUnread = useChatUnreadTotal();
 
@@ -91,8 +106,19 @@ function Banner() {
         setDashboardPath("/");
         setTenderPath("/tenderexecutive");
         setIsAdmin(false);
+        setPermissions(null);
         return;
       }
+
+      loadAccess(user.uid)
+        .then((access) => {
+          lastAccess = { uid: user.uid, permissions: access.permissions };
+          setPermissions(access.permissions);
+        })
+        .catch((error) => {
+          console.error("Banner permission lookup failed:", error);
+          setPermissions({});
+        });
 
       try {
         // SPECIAL USERS (src/config/specialUsers.js) have access to
@@ -268,7 +294,7 @@ function Banner() {
   const isCurrent = (to) =>
     !!to && (to.includes("?")
       ? to === location.pathname + location.search
-      : to === location.pathname && !(to === "/whatsappcenter" && location.search.includes("tab=")));
+      : to === location.pathname && !((to === "/whatsappcenter" || to === "/whatsappdesk") && location.search.includes("tab=")));
 
   const desktopMenu = [
     { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, to: dashboardPath },
@@ -294,6 +320,9 @@ function Banner() {
       children: [
         { label: "Sales CRM", icon: ContactRound, to: "/salescrm" },
         { label: "New Lead GEN", icon: UserPlus, to: "/newpartyledgerdetails" },
+        { label: "Ledger Changes", icon: FileText, to: "/ledgerchanges" },
+        { label: "Lead Contribution Report", icon: BarChart3, to: "/leadcontributionreport" },
+        { label: "Lead Call Report", icon: PhoneCall, to: "/leadcallreport" },
       ],
     },
     {
@@ -315,7 +344,11 @@ function Banner() {
       key: "kseb",
       label: "KSEB",
       icon: Building2,
+      // Clicking "KSEB" opens the KSEB Dashboard (/kseb), the hub for all
+      // KSEB pages. Hovering on desktop still shows the quick-links list.
+      to: "/kseb",
       children: [
+        { label: "KSEB Dashboard", icon: LayoutDashboard, to: "/kseb" },
         {
           key: "ksebDirectory",
           label: "KSEB Directory",
@@ -345,10 +378,10 @@ function Banner() {
         { label: "KSEB Overall Sales", icon: BarChart3, to: "/kseboverallsales" },
         { label: "KSEB Invoices", icon: CreditCard, to: "/ksebinvoices" },
         { label: "KSEB Outstanding", icon: Wallet, to: "/kseboutstanding" },
+        { label: "KSEB Location Report", icon: MapPin, to: "/kseblocationreport" },
+        { label: "KSEB Detail Report", icon: FileBarChart, to: "/ksebdetailreport" },
         // Only admins see KSEB Incentive
-        ...(isAdmin
-          ? [{ label: "KSEB Incentive", icon: Award, to: "/ksebincentive" }]
-          : []),
+        { label: "KSEB Incentive", icon: Award, to: "/ksebincentive", adminOnly: true },
       ],
     },
     {
@@ -365,6 +398,9 @@ function Banner() {
       label: "WhatsApp",
       icon: MessageCircle,
       children: [
+        { label: "Sales Desk", icon: Inbox, to: "/whatsappdesk" },
+        { label: "Leads Board", icon: ClipboardList, to: "/whatsappdesk?tab=leads" },
+        { label: "Brand Protection", icon: ShieldCheck, to: "/whatsappdesk?tab=protection" },
         { label: "Messages & Status", icon: BarChart3, to: "/whatsappcenter" },
         { label: "Send Campaign", icon: Send, to: "/whatsappcenter?tab=send" },
         { label: "Campaigns", icon: Megaphone, to: "/whatsappcenter?tab=campaigns" },
@@ -388,7 +424,29 @@ function Banner() {
     },
   ];
 
-  const openMobileItem = desktopMenu.find(
+  // Hide links the user can't open: no Page Access tick for that page,
+  // or admin-only and not an admin. Dropdowns left empty are hidden too.
+  // The Dashboard link always stays, as the way home.
+  const canSee = (item) => {
+    if (item.adminOnly && !isAdmin) return false;
+    const page = pageForPath(item.to);
+    if (!page) return true;
+    return permissions ? permissions[page] === true : false;
+  };
+
+  const filterMenu = (items) =>
+    items
+      .map((item) => {
+        if (item.key === "dashboard") return item;
+        if (!item.children) return canSee(item) ? item : null;
+        const children = filterMenu(item.children);
+        return children.length ? { ...item, children } : null;
+      })
+      .filter(Boolean);
+
+  const visibleMenu = filterMenu(desktopMenu);
+
+  const openMobileItem = visibleMenu.find(
     (item) => item.key === mobileDropdown && item.children
   );
 
@@ -407,6 +465,8 @@ function Banner() {
 
   const handleLogout = async () => {
     try {
+      clearAccessCache();
+      lastAccess = null;
       await auth.signOut();
       window.location.href = "/";
     } catch (error) {
@@ -458,7 +518,7 @@ function Banner() {
             className="desktop-navbar hidden lg:flex"
             onMouseLeave={closeDesktopMenu}
           >
-            {desktopMenu.map((item) => {
+            {visibleMenu.map((item) => {
               const Icon = item.icon;
 
               if (!item.children) {
@@ -481,7 +541,7 @@ function Banner() {
               }
 
               const isOpen = openMenu === item.key;
-              const isActive = item.children.some((c) =>
+              const isActive = location.pathname === item.to || item.children.some((c) =>
                 c.children
                   ? c.children.some(
                       (g) => g.to === location.pathname
@@ -500,6 +560,28 @@ function Banner() {
                     }
                   }}
                 >
+                  {item.to ? (
+                    // Menu with its own page (KSEB): click opens the page,
+                    // hover shows the dropdown.
+                    <Link
+                      to={item.to}
+                      onClick={closeDesktopMenu}
+                      className={`navbar-item ${
+                        isOpen || isActive
+                          ? "navbar-item-active"
+                          : ""
+                      }`}
+                    >
+                      <Icon size={16} />
+                      <span>{item.label}</span>
+                      <ChevronDown
+                        size={14}
+                        className={`transition-transform ${
+                          isOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </Link>
+                  ) : (
                   <button
                     type="button"
                     onClick={() => toggleDropdown(item.key)}
@@ -519,6 +601,7 @@ function Banner() {
                       }`}
                     />
                   </button>
+                  )}
 
                   {isOpen && (
                     <div
@@ -726,7 +809,7 @@ function Banner() {
 
         <div ref={mobileNavRef} className="lg:hidden">
           <nav className="mobile-navbar">
-            {desktopMenu.map((item) => {
+            {visibleMenu.map((item) => {
               const Icon = item.icon;
 
               if (!item.children) {
@@ -748,6 +831,31 @@ function Banner() {
               }
 
               const isOpen = mobileDropdown === item.key;
+
+              // Menu with its own page (KSEB): tap opens that page, which
+              // already lists every KSEB page the user can open.
+              if (item.to) {
+                const isActive =
+                  location.pathname === item.to ||
+                  item.children.some((c) =>
+                    c.children
+                      ? c.children.some((g) => g.to === location.pathname)
+                      : c.to === location.pathname
+                  );
+                return (
+                  <Link
+                    key={item.key}
+                    to={item.to}
+                    onClick={closeMobileMenu}
+                    className={`mobile-navbar-item ${
+                      isActive ? "mobile-navbar-item-active" : ""
+                    }`}
+                  >
+                    <Icon size={15} />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              }
 
               return (
                 <button

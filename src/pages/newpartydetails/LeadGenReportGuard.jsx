@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../../components/firebase";
 import Banner from "../../components/Banner/Banner.jsx";
@@ -29,6 +29,7 @@ export function AdminOnly({ children }) {
 
 // Any logged-in user can open the report.
 export function SignedInOnly({ children }) {
+  const location = useLocation();
   const [state, setState] = useState("loading");
 
   useEffect(
@@ -37,7 +38,7 @@ export function SignedInOnly({ children }) {
   );
 
   if (state === "loading") return <div>Loading...</div>;
-  if (state === "out") return <Navigate to="/" replace />;
+  if (state === "out") return <Navigate to="/login" replace state={{ from: location }} />;
 
   return children;
 }

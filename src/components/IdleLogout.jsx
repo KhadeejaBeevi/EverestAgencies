@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { getAuth, signOut } from "firebase/auth";
+import { signOut } from "firebase/auth";
 import { auth } from "./firebase";
 
 const IDLE_TIME = 40 * 60 * 1000; 
@@ -8,12 +8,13 @@ export default function IdleLogout() {
   const timer = useRef(null);
 
   const logout = async () => {
+    // Already logged out by hand: nothing to do, and no alert.
+    if (!auth.currentUser) return;
+
     try {
+      await signOut(auth);
+
       alert("You have been logged out due to inactivity.");
-
-      const authInstance = getAuth();
-
-      await signOut(authInstance);
 
       window.location.href = "/";
     } catch (error) {
@@ -23,9 +24,9 @@ export default function IdleLogout() {
   };
 
   const resetTimer = () => {
+    clearTimeout(timer.current);
     if (!auth.currentUser) return;
 
-    clearTimeout(timer.current);
     timer.current = setTimeout(logout, IDLE_TIME);
   };
 

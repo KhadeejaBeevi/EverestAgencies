@@ -1,5 +1,4 @@
 import Banner from "../../components/Banner/Banner.jsx";
-import ImageZoomViewer from "../../components/ImageZoomViewer/ImageZoomViewer.jsx";
 import React, {
     useState,
     useEffect,
@@ -21,12 +20,8 @@ import {
 
 import "./LorryReceipt.css";
 import { apiFetch } from "../../api/apiClient";
-import { readLRFree } from "./lrFreeReader";
 
 const LRPage = () => {
-    // Image shown full screen in the app (with a close button)
-    const [previewImage, setPreviewImage] = useState(null);
-
 
     const [openPopup, setOpenPopup] = useState(false);
     const [lrTypeFilter, setLrTypeFilter] = useState("All");
@@ -93,149 +88,9 @@ const LRPage = () => {
     };
     const BASE_URL = "/serverphp/";
 
-    // ================= READ LR IMAGE & AUTOFILL =================
-
-    // { state: "idle" | "reading" | "done" | "error", message, details }
-    const [scan, setScan] = useState({ state: "idle" });
-
-    // Ignore a slow result if the image was replaced or removed meanwhile.
-    const scanIdRef = useRef(0);
-
-    const resetScan = () => {
-        scanIdRef.current += 1;
-        setScan({ state: "idle" });
-    };
-
-    // Phone photos are often 5-10 MB. Shrink to a JPEG of at most 2000px on
-    // the long side before sending: faster upload, still sharp enough to read.
-    const shrinkImage = (file, maxSide = 2000) =>
-        new Promise((resolve) => {
-
-            const url = URL.createObjectURL(file);
-            const img = new Image();
-
-            img.onload = () => {
-
-                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-                const canvas = document.createElement("canvas");
-
-                canvas.width = Math.round(img.width * scale);
-                canvas.height = Math.round(img.height * scale);
-                canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-
-                URL.revokeObjectURL(url);
-
-                canvas.toBlob(
-                    (blob) => resolve(blob || file),
-                    "image/jpeg",
-                    0.85
-                );
-            };
-
-            img.onerror = () => {
-                URL.revokeObjectURL(url);
-                resolve(file);
-            };
-
-            img.src = url;
-        });
-
-    // Put values read from the LR into the form. Empty values are skipped,
-    // so anything already typed is kept when the LR doesn't show it.
-    const applyLRDetails = (d, freeReader) => {
-
-        const detected = {
-            transporterName: d.transporter_name,
-            lrType: d.lr_type,
-            lrdate: d.lr_date,
-            partyName: d.party_name,
-            destination: d.destination,
-            deliveryTerms: d.delivery_terms,
-            paymentStatus: d.payment_status,
-        };
-
-        const updates = Object.fromEntries(
-            Object.entries(detected).filter(([, value]) => value)
-        );
-
-        setFormData((prev) => ({ ...prev, ...updates }));
-
-        const filled = Object.keys(updates).length;
-
-        setScan({
-            state: filled ? "done" : "error",
-            message: filled
-                ? `Filled ${filled} field${filled > 1 ? "s" : ""} from the LR${freeReader ? " (free reader)" : ""}. Please check them before saving.`
-                : "Couldn't find LR details in this photo. Try a clearer, straight photo or fill the form manually.",
-            details: d,
-        });
-    };
-
-    // Tries the server reader (read_lr.php, uses Anthropic credit) first. If it
-    // is not available (no key, credit used up, server error), reads the photo
-    // in the browser with the free reader instead.
-    const autofillFromLR = async (file) => {
-
-        const scanId = ++scanIdRef.current;
-        const isCurrent = () => scanId === scanIdRef.current;
-
-        setScan({ state: "reading", message: "Reading LR details…" });
-
-        try {
-
-            const image = await shrinkImage(file);
-
-            const data = new FormData();
-            data.append("lrImage", image, "lr.jpg");
-
-            const res = await apiFetch(`${BASE_URL}read_lr.php`, {
-                method: "POST",
-                body: data,
-            });
-
-            const result = await res.json();
-
-            if (result.status !== "success" || !result.data) {
-                throw new Error(result.message || "Server reader failed");
-            }
-
-            if (isCurrent()) applyLRDetails(result.data, false);
-            return;
-
-        } catch (err) {
-
-            console.log("Server LR reader unavailable, using free reader:", err);
-        }
-
-        if (!isCurrent()) return;
-
-        try {
-
-            const d = await readLRFree(file, (message) => {
-                if (isCurrent()) setScan({ state: "reading", message });
-            });
-
-            if (isCurrent()) applyLRDetails(d, true);
-
-        } catch (err) {
-
-            if (!isCurrent()) return;
-
-            console.log(err);
-
-            setScan({
-                state: "error",
-                message: "Could not read the LR. Please fill the form manually.",
-            });
-        }
-    };
-
     const handleImage = (e) => {
 
         const file = e.target.files[0];
-
-        // Let the same file be picked again later (Reupload).
-        e.target.value = "";
 
         if (!file) return;
 
@@ -243,8 +98,6 @@ const LRPage = () => {
             ...prev,
             lrImage: file,
         }));
-
-        autofillFromLR(file);
     };
     const handleBillImage = (e) => {
 
@@ -483,9 +336,9 @@ console.log("LR DATA:", data);
 
             const file = new File(
                 [blob],
-                `${captureType}-camera.jpg`,
+                `${captureType}-camera.png`,
                 {
-                    type: "image/jpeg",
+                    type: "image/png",
                 }
             );
 
@@ -502,11 +355,9 @@ console.log("LR DATA:", data);
                     ...prev,
                     lrImage: file,
                 }));
-
-                autofillFromLR(file);
             }
 
-        }, "image/jpeg", 0.92);
+        });
 
         // STOP CAMERA
 
@@ -611,8 +462,6 @@ console.log("LR DATA:", data);
             if (result.status === "success") {
 
                 alert("LR Saved");
-
-                resetScan();
 
                 fetchLR();
 
@@ -885,7 +734,10 @@ console.log("LR DATA:", data);
                                                 alt="LR"
                                                 className="w-16 h-16 rounded-xl object-cover border cursor-pointer"
                                                 onClick={() =>
-                                                    setPreviewImage(BASE_URL + item.bill_image)
+                                                    window.open(
+                                                        BASE_URL + item.bill_image,
+                                                        "_blank"
+                                                    )
                                                 }
                                             />
 
@@ -904,7 +756,10 @@ console.log("LR DATA:", data);
                                                 alt="LR"
                                                 className="w-16 h-16 rounded-xl object-cover border cursor-pointer"
                                                 onClick={() =>
-                                                    setPreviewImage(BASE_URL + item.lr_image)
+                                                    window.open(
+                                                        BASE_URL + item.lr_image,
+                                                        "_blank"
+                                                    )
                                                 }
                                             />
 
@@ -1010,7 +865,7 @@ console.log("LR DATA:", data);
             
             {openPopup && (
 
-                <div className="fixed inset-0 bg-white z-[9999] overflow-y-auto">
+                <div className="fixed inset-0 bg-white z-[100000] overflow-y-auto">
 
                     <div className="sticky top-0 bg-white border-b px-5 py-4 flex items-center justify-between z-50 shadow-sm">
 
@@ -1034,152 +889,6 @@ console.log("LR DATA:", data);
                             onSubmit={handleSubmit}
                             className="space-y-5 max-w-3xl mx-auto"
                         >
-
-                            <div>
-
-                                <label className="font-semibold text-gray-700">
-                                    LR Image
-                                </label>
-
-                                <p className="text-sm text-gray-500 mt-1">
-                                    Add the LR photo first. Transporter, LR date, party,
-                                    destination, delivery terms and payment are filled in
-                                    automatically.
-                                </p>
-
-                                <div className="flex gap-3 mt-3 flex-wrap mobile-stack">
-
-                                    
-                                    <label className="flex-1 border-2 border-dashed rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-gray-50 min-h-[140px]">
-
-                                        <Upload className="mb-2 text-gray-500" />
-
-                                        <span className="text-gray-600 text-sm">
-                                            Upload LR Image
-                                        </span>
-
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            capture="environment"
-                                            onChange={handleImage}
-                                            className="hidden"
-                                        />
-
-                                    </label>
-
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setCaptureType("lr");
-                                            openCamera();
-                                        }}
-                                        className="flex-1 border-2 border-dashed rounded-2xl p-6 flex flex-col items-center justify-center hover:bg-green-50 min-h-[140px]"
-                                    >
-
-                                        <Camera className="mb-2 text-green-600" />
-
-                                        <span className="text-gray-700 text-sm">
-                                            Open Camera
-                                        </span>
-
-                                    </button>
-
-                                </div>
-
-                                {formData.lrImage && (
-
-                                    <div className="mt-4">
-
-                                        <img
-                                            src={URL.createObjectURL(formData.lrImage)}
-                                            alt="preview"
-                                            className="w-40 h-40 object-cover rounded-2xl border"
-                                        />
-
-                                        <div className="flex gap-3 mt-3 flex-wrap mobile-stack">
-
-                                           
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setCaptureType("lr");
-                                                    openCamera();
-                                                }}
-                                                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl"
-                                            >
-                                                Retake
-                                            </button>
-
-                                            
-                                            <label className="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-xl cursor-pointer">
-
-                                                Reupload
-
-                                                <input
-                                                    type="file"
-                                                    accept="image/*"
-                                                    onChange={handleImage}
-                                                    className="hidden"
-                                                />
-
-                                            </label>
-
-                                           
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    resetScan();
-                                                    setFormData((prev) => ({
-                                                        ...prev,
-                                                        lrImage: null,
-                                                    }));
-                                                }}
-                                                className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl"
-                                            >
-                                                Remove
-                                            </button>
-
-                                        </div>
-
-                                        {scan.state === "reading" && (
-                                            <div className="mt-3 flex items-center gap-2 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 px-4 py-3 text-sm">
-                                                <RefreshCcw size={16} className="animate-spin shrink-0" />
-                                                {scan.message || "Reading LR details…"}
-                                            </div>
-                                        )}
-
-                                        {scan.state === "done" && (
-                                            <div className="mt-3 rounded-xl bg-green-50 border border-green-200 text-green-800 px-4 py-3 text-sm">
-                                                <div>{scan.message}</div>
-                                                {(scan.details?.lr_number || scan.details?.freight_amount) && (
-                                                    <div className="mt-1 text-green-700">
-                                                        {scan.details.lr_number && <>LR No: <b>{scan.details.lr_number}</b></>}
-                                                        {scan.details.lr_number && scan.details.freight_amount && " · "}
-                                                        {scan.details.freight_amount && <>Freight: <b>₹{scan.details.freight_amount}</b></>}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {scan.state === "error" && (
-                                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 text-sm">
-                                                <span>{scan.message}</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => autofillFromLR(formData.lrImage)}
-                                                    className="underline font-semibold"
-                                                >
-                                                    Try again
-                                                </button>
-                                            </div>
-                                        )}
-
-                                    </div>
-                                )}
-
-                            </div>
-
 
                            
                             <div>
@@ -1508,6 +1217,111 @@ console.log("LR DATA:", data);
 
                             </div>
                             
+                            <div>
+
+                                <label className="font-semibold text-gray-700">
+                                    LR Image
+                                </label>
+
+                                <div className="flex gap-3 mt-3 flex-wrap mobile-stack">
+
+                                    
+                                    <label className="flex-1 border-2 border-dashed rounded-2xl p-6 flex flex-col items-center justify-center cursor-pointer hover:bg-gray-50 min-h-[140px]">
+
+                                        <Upload className="mb-2 text-gray-500" />
+
+                                        <span className="text-gray-600 text-sm">
+                                            Upload LR Image
+                                        </span>
+
+                                        <input
+                                            type="file"
+                                            accept="image/*"
+                                            capture="environment"
+                                            onChange={handleImage}
+                                            className="hidden"
+                                        />
+
+                                    </label>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setCaptureType("lr");
+                                            openCamera();
+                                        }}
+                                        className="flex-1 border-2 border-dashed rounded-2xl p-6 flex flex-col items-center justify-center hover:bg-green-50 min-h-[140px]"
+                                    >
+
+                                        <Camera className="mb-2 text-green-600" />
+
+                                        <span className="text-gray-700 text-sm">
+                                            Open Camera
+                                        </span>
+
+                                    </button>
+
+                                </div>
+
+                                {formData.lrImage && (
+
+                                    <div className="mt-4">
+
+                                        <img
+                                            src={URL.createObjectURL(formData.lrImage)}
+                                            alt="preview"
+                                            className="w-40 h-40 object-cover rounded-2xl border"
+                                        />
+
+                                        <div className="flex gap-3 mt-3 flex-wrap mobile-stack">
+
+                                           
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setCaptureType("lr");
+                                                    openCamera();
+                                                }}
+                                                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl"
+                                            >
+                                                Retake
+                                            </button>
+
+                                            
+                                            <label className="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-xl cursor-pointer">
+
+                                                Reupload
+
+                                                <input
+                                                    type="file"
+                                                    accept="image/*"
+                                                    onChange={handleImage}
+                                                    className="hidden"
+                                                />
+
+                                            </label>
+
+                                           
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setFormData((prev) => ({
+                                                        ...prev,
+                                                        lrImage: null,
+                                                    }))
+                                                }
+                                                className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl"
+                                            >
+                                                Remove
+                                            </button>
+
+                                        </div>
+
+                                    </div>
+                                )}
+
+                            </div>
+
                             <button
                                 type="submit"
                                 className="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-2xl font-semibold"
@@ -1522,7 +1336,7 @@ console.log("LR DATA:", data);
 
             {cameraOn && (
 
-                <div className="fixed inset-0 bg-black/70 flex justify-center items-center z-[9999] p-4">
+                <div className="fixed inset-0 bg-black/70 flex justify-center items-center z-[100001] p-4">
 
                     <div className="bg-white rounded-3xl p-4 w-full max-w-md relative">
 
@@ -1590,13 +1404,6 @@ console.log("LR DATA:", data);
                 style={{ display: "none" }}
             />
 
-
-            {previewImage && (
-                <ImageZoomViewer
-                    src={previewImage}
-                    onClose={() => setPreviewImage(null)}
-                />
-            )}
         </div>
     );
 };
