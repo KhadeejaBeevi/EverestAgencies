@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { auth, db } from "../../firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
+import { useLocation, useNavigate } from "react-router-dom";
 import "./QuotationWise.css";
 import { apiFetch } from "../../../api/apiClient";
 import {
@@ -269,6 +270,96 @@ const QuotationWise = () => {
     };
 
     useEffect(() => () => clearTimeout(toastTimerRef.current), []);
+
+    // =====================================================
+    // OPEN ONE QUOTATION FROM A LINK: /quotationwise?quotation=EV/SO/1234/2026-27
+    // (used by the Quotation No. links in Enquiry Capture). Once the data
+    // has loaded, the filters are cleared, the list is searched for that
+    // number, and the quotation is expanded, scrolled to and highlighted.
+    // =====================================================
+    const location = useLocation();
+    const navigate = useNavigate();
+    const [focusQuotation, setFocusQuotation] = useState("");
+    const [highlightQuotation, setHighlightQuotation] = useState("");
+
+    useEffect(() => {
+        const target = new URLSearchParams(location.search).get("quotation");
+        if (target && target.trim()) setFocusQuotation(target.trim());
+    }, [location.search]);
+
+    useEffect(() => {
+        if (!focusQuotation || loading || data.length === 0) return;
+
+        const wanted = focusQuotation.toLowerCase();
+        const match = data.find((row) => getQuotationNo(row).toLowerCase() === wanted);
+
+        setSearchTerm(focusQuotation);
+        setDebouncedSearch(focusQuotation);
+        setStatusFilter("all");
+        setCustomerTypeFilter("all");
+        setFollowupFilter("all");
+        setFollowupDateFilter("");
+        setFollowupQuickFilter("all");
+        setPeriodType("month");
+        setSelectedMonth("all");
+        setSelectedFinancialYear("all");
+
+        if (match) {
+            const quotationNo = match.quotation_no || match.voucher_no || match.VoucherNumber || "";
+            setExpandedQuotation(quotationNo);
+            setHighlightQuotation(quotationNo);
+        } else {
+            showToast(`Quotation ${focusQuotation} was not found in Quotation Wise.`, "error");
+        }
+
+        // Drop the ?quotation= part so a reload doesn't jump there again.
+        navigate(location.pathname, { replace: true });
+        setFocusQuotation("");
+    }, [focusQuotation, loading, data]);
+
+    // Scroll the highlighted quotation into view, then fade the highlight.
+    useEffect(() => {
+        if (!highlightQuotation) return;
+
+        const scrollTimer = setTimeout(() => {
+            const container = tableContainerRef.current;
+            const rows = (container || document).querySelectorAll("tr[data-quotation-no]");
+            const target = Array.from(rows).find(
+                (row) => row.getAttribute("data-quotation-no") === highlightQuotation
+            );
+            if (!target) return;
+
+            // Phones: the page itself scrolls, so bring the card into view.
+            if (screenWidth <= 768 || !container) {
+                target.scrollIntoView({ behavior: "smooth", block: "start" });
+                return;
+            }
+
+            // Desktop: scroll ONLY the table, never the page, so the banner
+            // stays fully visible. (scrollIntoView would also move the page.)
+            window.scrollTo(0, 0);
+            document.documentElement.scrollTop = 0;
+            document.body.scrollTop = 0;
+
+            const containerRect = container.getBoundingClientRect();
+            const targetRect = target.getBoundingClientRect();
+            // With CSS zoom (small desktops) screen pixels differ from CSS pixels.
+            const zoom = container.offsetHeight ? containerRect.height / container.offsetHeight : 1;
+            const headerHeight = container.querySelector("thead")?.offsetHeight || 0;
+            const top =
+                container.scrollTop +
+                (targetRect.top - containerRect.top) / (zoom || 1) -
+                headerHeight - 8;
+
+            container.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+        }, 400);
+        const clearTimer = setTimeout(() => setHighlightQuotation(""), 6000);
+
+        return () => {
+            clearTimeout(scrollTimer);
+            clearTimeout(clearTimer);
+        };
+    }, [highlightQuotation]);
 
     useEffect(() => {
         const timer = setTimeout(() => setDebouncedSearch(searchTerm), 250);
@@ -1246,6 +1337,15 @@ const QuotationWise = () => {
             threeMonthsAgo.setMonth(currentDate.getMonth() - 3);
             const threeMonthsStartDate = normalizeDate(threeMonthsAgo);
 
+            // "Last Month Due" = quotations dated in the PREVIOUS calendar
+            // month (e.g. 1-30 November when today is in December).
+            const lastMonthStartDate = normalizeDate(
+                new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1)
+            );
+            const lastMonthEndDate = normalizeDate(
+                new Date(currentDate.getFullYear(), currentDate.getMonth(), 0)
+            );
+
             result = result.filter((row) => {
                 const quotationNo = getQuotationNo(row);
                 const followupDate = normalizeDate(
@@ -1315,6 +1415,19 @@ const QuotationWise = () => {
                     return followupDate < today;
                 }
 
+                // Overdue follow-ups of quotations dated in the previous
+                // calendar month only. Lost must NOT appear.
+                if (followupQuickFilter === "due_1m") {
+                    if (rowStatus === "lost") return false;
+                    const quotationDate = normalizeDate(row?.date);
+                    return (
+                        Boolean(quotationDate) &&
+                        quotationDate >= lastMonthStartDate &&
+                        quotationDate <= lastMonthEndDate &&
+                        followupDate < today
+                    );
+                }
+
                 // Overdue follow-ups of quotations dated in the last 3 months only.
                 // Lost must NOT appear.
                 if (followupQuickFilter === "due_3m") {
@@ -1339,6 +1452,7 @@ const QuotationWise = () => {
             !followupDateFilter &&
             !String(followupQuickFilter).startsWith("date:") &&
             followupQuickFilter !== "due" &&
+            followupQuickFilter !== "due_1m" &&
             followupQuickFilter !== "due_3m"
         ) {
             result = result.filter((row) =>
@@ -2481,6 +2595,8 @@ const QuotationWise = () => {
                                 })()
                                 : followupQuickFilter === "due"
                                     ? "All Due Follow-ups"
+                                    : followupQuickFilter === "due_1m"
+                                    ? "Last Month Due Follow-ups"
                                     : followupQuickFilter === "due_3m"
                                     ? "Last 3 Months Due Follow-ups"
                                     : followupQuickFilter === "week"
@@ -3260,6 +3376,7 @@ const QuotationWise = () => {
                             <option value="all">All Follow-ups</option>
                             <option value="none">New Follow-ups</option>
                             <option value="due">All Due Follow-ups</option>
+                            <option value="due_1m">Last Month Due Follow-ups</option>
                             <option value="due_3m">Last 3 Months Due Follow-ups</option>
                             <option value="week">Last 7 Days Follow-ups</option>
                             <option value="wa_not_sent">WhatsApp Not Sent</option>
@@ -3524,10 +3641,17 @@ const QuotationWise = () => {
                                                     ======================================= */}
 
                                                     <tr className="qw-main-row"
+                                                        data-quotation-no={quotationNo}
                                                         style={{
                                                             "--quotation-party-bg":
-                                                                groupedDisplayData.colors.get(row) ||
-                                                                "#fff"
+                                                                highlightQuotation &&
+                                                                highlightQuotation === quotationNo
+                                                                    ? "#fff3cd"
+                                                                    : groupedDisplayData.colors.get(row) ||
+                                                                      "#fff",
+                                                            ...(highlightQuotation && highlightQuotation === quotationNo
+                                                                ? { outline: "2px solid #ffb300", outlineOffset: "-2px" }
+                                                                : {})
                                                         }}
                                                     >
                                                         {/* S.NO */}

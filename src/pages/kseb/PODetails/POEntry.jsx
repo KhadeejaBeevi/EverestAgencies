@@ -1,7 +1,7 @@
 import Banner from "../../../components/Banner/Banner.jsx";
 import React, { useEffect, useRef, useState } from "react";
 import "./POEntry.css";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { auth, db } from "../../../components/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
@@ -71,7 +71,16 @@ const POEntry = () => {
 
         item.area_name;
 
-    const [search, setSearch] = useState("");
+    // ?po=<no> (e.g. from Call History) opens this page on that PO.
+    const [searchParams] = useSearchParams();
+    const poParam = (searchParams.get("po") || "").trim();
+
+    const [search, setSearch] = useState(poParam);
+
+    // Follow a new ?po= link while the page is already open.
+    useEffect(() => {
+        if (poParam) setSearch(poParam);
+    }, [poParam]);
 
     const [isMobile, setIsMobile] = useState(
         window.innerWidth <= 768

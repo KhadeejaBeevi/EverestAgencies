@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import "./KsebEnquiry.css";
 import "./KsebEnquiryActions.css";
 import { Pencil, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { auth, db } from "../../components/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
@@ -162,6 +163,8 @@ const isEditedPending = (r) => {
 const hasPo = (r) => !!String(r.po_number || "").trim();
 const hasAnyQuotation = (r) => quotationSlots(r).some(Boolean);
 const PO_DETAILS_PATH = "/podetails";
+/* Opens PO Details on this PO, same link as Call History (/podetails?po=<PO no>) */
+const poDetailsUrl = (poNo) => `${PO_DETAILS_PATH}?po=${encodeURIComponent(String(poNo).trim())}`;
 
 /* LOST: the quotation was sent but the order did not come to us.
    Saved by kseb_enquiry.php (action=mark_lost) in the columns
@@ -909,7 +912,16 @@ function PoCell({ enquiry: r, onOpen, onLost }) {
                     boxSizing: "border-box",
                 }}
             >
-                <div style={{ fontWeight: 700, color: "#166534", wordBreak: "break-all" }}>✅ PO No: {r.po_number}</div>
+                <div style={{ fontWeight: 700, color: "#166534", wordBreak: "break-all" }}>
+                    ✅ PO No:{" "}
+                    <Link
+                        to={poDetailsUrl(r.po_number)}
+                        style={{ color: "#166534", textDecoration: "underline" }}
+                        title="Open in PO Details"
+                    >
+                        {r.po_number}
+                    </Link>
+                </div>
                 {r.po_date && <div className="kenq-muted">PO date: {formatDate(r.po_date)}</div>}
                 {r.po_file && (
                     <a href={fileLink(`${API}/${r.po_file}`)} target="_blank" rel="noreferrer" style={{ display: "block" }}>
@@ -943,9 +955,14 @@ function PoCell({ enquiry: r, onOpen, onLost }) {
                     <button type="button" className="kenq-link-btn" style={{ padding: 0 }} onClick={() => onOpen(r)}>
                         Change
                     </button>
-                    <a href={PO_DETAILS_PATH} className="kenq-link-btn" style={{ padding: 0 }}>
+                    <Link
+                        to={poDetailsUrl(r.po_number)}
+                        className="kenq-link-btn"
+                        style={{ padding: 0 }}
+                        title="Open in PO Details"
+                    >
                         PO Details →
-                    </a>
+                    </Link>
                 </div>
             </div>
         );

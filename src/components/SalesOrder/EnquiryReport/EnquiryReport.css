@@ -1511,3 +1511,26 @@
 .enquiry-toolbar {
     flex-wrap: wrap;
 }
+
+
+/* =========================================================
+   QUOTATION NUMBER LINKS (open Quotation Wise)
+========================================================= */
+
+.quotation-link-list {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.quotation-link {
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.quotation-link:hover {
+    background: #0759b5;
+    color: #fff;
+    text-decoration: underline;
+}

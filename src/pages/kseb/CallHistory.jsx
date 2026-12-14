@@ -1,6 +1,6 @@
 import Banner from "../../components/Banner/Banner.jsx";
 import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 
 import "./CallHistory.css";
@@ -18,6 +18,12 @@ import { apiFetch } from "../../api/apiClient";
 // Statuses are compared case-insensitively so "Quotation Notice" and
 // "quotation notice" are always treated as the same stage.
 const normalize = (value) => (value || "").toString().trim().toLowerCase();
+
+// The server sends "-" for empty fields.
+const hasValue = (value) => {
+  const text = (value ?? "").toString().trim();
+  return text !== "" && text !== "-";
+};
 
 const QUOTATION_STATUSES = new Set([
   "quotation",
@@ -80,6 +86,16 @@ const stageTone = (status) => {
   if (isClosed(s)) return "negative";
   return "neutral";
 };
+
+/* ------------------------------------------------------------------ */
+/* Links to the PO Details and KSEB Invoices pages                     */
+/* ------------------------------------------------------------------ */
+
+const poDetailsUrl = (poNo) =>
+  `/podetails?po=${encodeURIComponent(poNo.toString().trim())}`;
+
+const invoiceUrl = (invoiceNo) =>
+  `/ksebinvoices?invoice=${encodeURIComponent(invoiceNo.toString().trim())}`;
 
 /* ------------------------------------------------------------------ */
 /* Date helpers (all in local time, never UTC)                         */
@@ -212,11 +228,40 @@ function QuotationPOTag({ po }) {
         title={`${label} on ${formatDate(po.po_date || po.call_date)}`}
       >
         ✓ {label}
-        {isPO(po.status) && po.po_no ? ` · ${po.po_no}` : ""}
+        {isPO(po.status) && hasValue(po.po_no) ? ` · ${po.po_no}` : ""}
       </span>
     );
   }
   return <span className="ch-po-tag ch-po-tag--waiting">Awaiting PO</span>;
+}
+
+// PO number (opens PO Details) and the invoices billed against it
+// (each opens KSEB Invoices).
+function PORef({ poNo, invoices }) {
+  if (!hasValue(poNo)) return <span className="ch-muted">-</span>;
+  return (
+    <div className="ch-stack">
+      <Link
+        to={poDetailsUrl(poNo)}
+        className="ch-ref-link"
+        title="Open in PO Details"
+      >
+        {poNo}
+      </Link>
+      {invoices.map((inv) => (
+        <Link
+          key={inv.invoice_number}
+          to={invoiceUrl(inv.invoice_number)}
+          className="ch-ref-link ch-ref-link--invoice"
+          title={`Open invoice in KSEB Invoices${
+            inv.invoice_date ? ` · ${formatDate(inv.invoice_date)}` : ""
+          }`}
+        >
+          Inv {inv.invoice_number}
+        </Link>
+      ))}
+    </div>
+  );
 }
 
 // Status of this call. A sale call (PO / Impress Money), or any earlier
@@ -231,7 +276,7 @@ function StatusBadge({ status, po }) {
         title={
           po
             ? `${saleLabel(po.status)} on ${formatDate(po.po_date || po.call_date)}${
-                isPO(po.status) && po.po_no ? ` · ${po.po_no}` : ""
+                isPO(po.status) && hasValue(po.po_no) ? ` · ${po.po_no}` : ""
               }`
             : undefined
         }
@@ -279,6 +324,7 @@ export default function CallHistory() {
   const now = new Date();
 
   const [callHistory, setCallHistory] = useState([]);
+  const [poRecords, setPoRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [loggedUser, setLoggedUser] = useState("");
@@ -348,7 +394,37 @@ export default function CallHistory() {
       .finally(() => setLoading(false));
   }, []);
 
+  // PO details hold the invoice numbers billed against each PO. If they
+  // cannot be loaded, the page still works; it just shows no invoices.
+  useEffect(() => {
+    apiFetch("/serverphp/get_po.php")
+      .then((res) => res.json())
+      .then((res) => {
+        const list = Array.isArray(res) ? res : res?.data;
+        setPoRecords(Array.isArray(list) ? list : []);
+      })
+      .catch((err) => console.error("PO FETCH ERROR:", err));
+  }, []);
+
   /* ------------------------- derived data -------------------------- */
+
+  // PO number (case-insensitive) -> invoices billed against it.
+  const invoicesByPo = useMemo(() => {
+    const map = {};
+    poRecords.forEach((po) => {
+      if (!hasValue(po.po_number) || !hasValue(po.invoice_number)) return;
+      const key = normalize(po.po_number);
+      const invoiceNo = po.invoice_number.toString().trim();
+      if (!map[key]) map[key] = [];
+      if (!map[key].some((inv) => inv.invoice_number === invoiceNo)) {
+        map[key].push({ invoice_number: invoiceNo, invoice_date: po.invoice_date });
+      }
+    });
+    return map;
+  }, [poRecords]);
+
+  const invoicesOf = (c) =>
+    hasValue(c.po_no) ? invoicesByPo[normalize(c.po_no)] || [] : [];
 
   const telecallers = useMemo(
     () =>
@@ -429,6 +505,7 @@ export default function CallHistory() {
         c.executive_name,
         c.quotation_no,
         c.po_no,
+        ...invoicesOf(c).map((inv) => inv.invoice_number),
       ].some((field) => (field ?? "").toString().toLowerCase().includes(term));
 
     const matchesTelecaller =
@@ -910,7 +987,7 @@ export default function CallHistory() {
               <input
                 id="ch-search"
                 type="search"
-                placeholder="Name, phone, place, quotation or PO no…"
+                placeholder="Name, phone, place, quotation, PO or invoice no…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -1092,7 +1169,7 @@ export default function CallHistory() {
                   <th>Customer</th>
                   <th>Stage</th>
                   <th>Quotation</th>
-                  <th>PO no</th>
+                  <th>PO / Invoice</th>
                   <th>Items</th>
                   <th>Remarks</th>
                   <th>Follow-up</th>
@@ -1176,7 +1253,9 @@ export default function CallHistory() {
                                   <span className="ch-muted">-</span>
                                 )}
                               </td>
-                              <td>{c.po_no || <span className="ch-muted">-</span>}</td>
+                              <td>
+                                <PORef poNo={c.po_no} invoices={invoicesOf(c)} />
+                              </td>
                               <td>
                                 <div className="ch-clamp" title={c.item_details || ""}>
                                   {c.item_details || <span className="ch-muted">-</span>}
@@ -1298,10 +1377,12 @@ export default function CallHistory() {
                               </>
                             )}
 
-                            {c.po_no && (
+                            {hasValue(c.po_no) && (
                               <>
-                                <dt>PO no</dt>
-                                <dd>{c.po_no}</dd>
+                                <dt>PO / Invoice</dt>
+                                <dd>
+                                  <PORef poNo={c.po_no} invoices={invoicesOf(c)} />
+                                </dd>
                               </>
                             )}
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Banner from "../../components/Banner/Banner.jsx";
+import { useSearchParams } from "react-router-dom";
 import { apiFetch } from "../../api/apiClient.js";
 
 import * as XLSX from "xlsx";
@@ -47,10 +48,17 @@ const AttachedTag = ({ label, warn = false, children }) => (
 const getCurrentMonth = () => String(new Date().getMonth() + 1);
 
 const KSEBInvoices = () => {
+    // ?invoice=<no> (e.g. from Call History) opens this page on that
+    // invoice: searched, all months, its items expanded.
+    const [searchParams] = useSearchParams();
+    const invoiceParam = (searchParams.get("invoice") || "").trim();
+
     const [data, setData] = useState([]);
     const [loading, setLoading] = useState(false);
-    const [searchTerm, setSearchTerm] = useState("");
-    const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
+    const [searchTerm, setSearchTerm] = useState(invoiceParam);
+    const [selectedMonth, setSelectedMonth] = useState(() =>
+        invoiceParam ? "all" : getCurrentMonth()
+    );
     const [sortOrder, setSortOrder] = useState("newest");
     const [amountSort, setAmountSort] = useState("default");
     const [viewMode, setViewMode] = useState("party");
@@ -61,7 +69,17 @@ const KSEBInvoices = () => {
     // (Other Documents are not checked)
     const [documentFilter, setDocumentFilter] = useState("all");
 
-    const [expandedInvoice, setExpandedInvoice] = useState(null);
+    const [expandedInvoice, setExpandedInvoice] = useState(
+        invoiceParam || null
+    );
+
+    // Follow a new ?invoice= link while the page is already open.
+    useEffect(() => {
+        if (!invoiceParam) return;
+        setSearchTerm(invoiceParam);
+        setSelectedMonth("all");
+        setExpandedInvoice(invoiceParam);
+    }, [invoiceParam]);
     const [expandedParty, setExpandedParty] = useState(null);
 
     const [exportOpen, setExportOpen] = useState(false);

@@ -980,3 +980,20 @@
     color: white;
   }
 }
+
+/* PO number / invoice number links (open PO Details / KSEB Invoices) */
+.ch-ref-link {
+  color: #2563eb;
+  font-weight: 600;
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.ch-ref-link:hover {
+  text-decoration: underline;
+}
+
+.ch-ref-link--invoice {
+  color: #05693a;
+  font-size: 11px;
+}

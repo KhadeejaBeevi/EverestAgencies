@@ -1,6 +1,7 @@
 import Banner from "../../Banner/Banner.jsx";
 import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 import { auth, db } from "../../firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
@@ -636,12 +637,23 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
             {/* QUOTATION NO (sticky right) */}
             <td style={rowCellStyle} className="sticky-quotation">
                 {item.sales_order_no ? (
-                    <span
-                        className="sales-order-badge"
-                        title="Quotation number linked with this enquiry"
-                    >
-                        {item.sales_order_no}
-                    </span>
+                    <div className="quotation-link-list">
+                        {String(item.sales_order_no)
+                            .split(",")
+                            .map(number => number.trim())
+                            .filter(Boolean)
+                            .map(number => (
+                                <Link
+                                    key={number}
+                                    to={`/quotationwise?quotation=${encodeURIComponent(number)}`}
+                                    className="sales-order-badge quotation-link"
+                                    title={`Open ${number} in Quotation Wise`}
+                                    onDoubleClick={event => event.stopPropagation()}
+                                >
+                                    {number}
+                                </Link>
+                            ))}
+                    </div>
                 ) : (
                     <span className="not-attached">Not Attached</span>
                 )}
