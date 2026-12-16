@@ -18,7 +18,7 @@ export default function EnquiryReport({ show, setShow }) {
   if (!show) return null;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100000]">
       <div className="bg-white p-6 rounded-lg shadow-xl w-full max-w-3xl relative max-h-[90vh] overflow-hidden">
         <button
           className="absolute top-2 right-3 text-xl font-bold text-gray-500 hover:text-red-600"

@@ -542,7 +542,7 @@ function EditModal({ item, categories, manufacturers, onClose, onSaved }) {
     };
 
     return (
-        <div className="fixed inset-0 z-[1000] bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[100001] bg-black/50 flex items-center justify-center p-4">
             <form onSubmit={save} className="bg-white w-full max-w-md rounded-2xl shadow-2xl max-h-[92vh] overflow-y-auto">
                 <div className="flex items-center justify-between px-5 py-4 border-b">
                     <h2 className="font-bold text-lg">Edit item</h2>

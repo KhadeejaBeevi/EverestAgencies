@@ -37,3 +37,9 @@ body,
   .wave-hand,
   .wave-hand:hover { animation: none; }
 }
+
+/* Toast messages above the banner and every popup, so a "Saved" or error
+   message from inside a popup is never hidden behind it. */
+.Toastify__toast-container {
+  z-index: 1000005 !important;
+}

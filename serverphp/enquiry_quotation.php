@@ -1,7 +1,7 @@
 <?php
 
-require_once __DIR__ . '/api_auth.php';            
-require_once __DIR__ . '/ledger_tally_common.php'; 
+require_once __DIR__ . '/api_auth.php';
+require_once __DIR__ . '/ledger_tally_common.php';
 
 header("Content-Type: application/json; charset=UTF-8");
 ini_set('max_execution_time', 300);
@@ -39,6 +39,8 @@ function eqDb()
                 `party`           VARCHAR(255) NULL,
                 `reference`       VARCHAR(120) NULL,
                 `items_json`      MEDIUMTEXT NULL,
+                `charges_json`    TEXT NULL,
+                `enquiry_id`      INT NULL,
                 `enquiry_text`    MEDIUMTEXT NULL,
                 `total`           DECIMAL(14,2) NULL,
                 `created_by`      VARCHAR(150) NULL,
@@ -51,6 +53,15 @@ function eqDb()
                 KEY `idx_created` (`created_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ");
+        // tables made before charges existed
+        $cols = eqColumns($db, "enquiry_quotations");
+        if ($cols && !isset($cols["charges_json"])) {
+            $db->exec("ALTER TABLE `enquiry_quotations` ADD COLUMN `charges_json` TEXT NULL AFTER `items_json`");
+        }
+        // link to Enquiry Capture (enquiry_report.id)
+        if ($cols && !isset($cols["enquiry_id"])) {
+            $db->exec("ALTER TABLE `enquiry_quotations` ADD COLUMN `enquiry_id` INT NULL AFTER `charges_json`, ADD KEY `idx_enquiry` (`enquiry_id`)");
+        }
     }
     return $db;
 }
@@ -62,7 +73,7 @@ function eqColumns(PDO $db, $table)
         foreach ($db->query("SHOW COLUMNS FROM `$table`") as $row) $cols[$row["Field"]] = true;
         return $cols;
     } catch (Throwable $e) {
-        return null; 
+        return null;
     }
 }
 
@@ -157,6 +168,25 @@ function eqAmount($n)
     return number_format((float)$n, 2, ".", "");
 }
 
+// One ledger line of the voucher. Positive amount = credit (charges, tax); negative = debit (discount).
+function eqLedgerEntry($ledger, $amount)
+{
+    return "<LEDGERENTRIES.LIST>\n<LEDGERNAME>" . xmlEscape($ledger) . "</LEDGERNAME>\n"
+        . "<ISDEEMEDPOSITIVE>" . ($amount < 0 ? "Yes" : "No") . "</ISDEEMEDPOSITIVE>\n"
+        . "<AMOUNT>" . eqAmount($amount) . "</AMOUNT>\n</LEDGERENTRIES.LIST>\n";
+}
+
+// GST state codes -> state names as Tally spells them (place of supply)
+const EQ_GST_STATES = [
+    "01" => "Jammu & Kashmir", "02" => "Himachal Pradesh", "03" => "Punjab", "04" => "Chandigarh", "05" => "Uttarakhand",
+    "06" => "Haryana", "07" => "Delhi", "08" => "Rajasthan", "09" => "Uttar Pradesh", "10" => "Bihar", "11" => "Sikkim",
+    "12" => "Arunachal Pradesh", "13" => "Nagaland", "14" => "Manipur", "15" => "Mizoram", "16" => "Tripura", "17" => "Meghalaya",
+    "18" => "Assam", "19" => "West Bengal", "20" => "Jharkhand", "21" => "Odisha", "22" => "Chhattisgarh", "23" => "Madhya Pradesh",
+    "24" => "Gujarat", "26" => "Dadra & Nagar Haveli and Daman & Diu", "27" => "Maharashtra", "29" => "Karnataka", "30" => "Goa",
+    "31" => "Lakshadweep", "32" => "Kerala", "33" => "Tamil Nadu", "34" => "Puducherry", "35" => "Andaman & Nicobar Islands",
+    "36" => "Telangana", "37" => "Andhra Pradesh", "38" => "Ladakh", "97" => "Other Territory",
+];
+
 function eqBuildSalesOrderXml(array $o, $company)
 {
     $type = trim((string)($o["voucher_type"] ?? "")) ?: "Sales Order";
@@ -168,6 +198,10 @@ function eqBuildSalesOrderXml(array $o, $company)
     $salesLedger = trim((string)($o["sales_ledger"] ?? ""));
     $defaultGodown = trim((string)($o["godown"] ?? ""));
     $tax = in_array($o["tax"] ?? "", ["intra", "inter", "none"], true) ? $o["tax"] : "intra";
+
+    // place of supply = delivery state; the page picks CGST+SGST (same state) or IGST (other state)
+    $posCode = preg_replace('/\D/', '', (string)($o["place_of_supply_code"] ?? ""));
+    $placeOfSupply = EQ_GST_STATES[$posCode] ?? trim((string)($o["place_of_supply"] ?? ""));
 
     if ($party === "") throw new InvalidArgumentException("Choose the party (customer ledger)");
     if (!preg_match('/^\d{8}$/', $date)) throw new InvalidArgumentException("Order date is required");
@@ -183,6 +217,14 @@ function eqBuildSalesOrderXml(array $o, $company)
     $inventory = "";
     $subtotal = 0.0;
     $taxTotals = ["cgst" => 0.0, "sgst" => 0.0, "igst" => 0.0];
+    $addTax = function ($amount, $gst) use ($tax, &$taxTotals) {
+        if ($tax === "intra") {
+            $taxTotals["cgst"] += $amount * $gst / 200;
+            $taxTotals["sgst"] += $amount * $gst / 200;
+        } elseif ($tax === "inter") {
+            $taxTotals["igst"] += $amount * $gst / 100;
+        }
+    };
     $count = 0;
 
     foreach (($o["lines"] ?? []) as $i => $l) {
@@ -200,12 +242,7 @@ function eqBuildSalesOrderXml(array $o, $company)
 
         $amount = round($qty * $rate * (1 - $disc / 100), 2);
         $subtotal += $amount;
-        if ($tax === "intra") {
-            $taxTotals["cgst"] += $amount * $gst / 200;
-            $taxTotals["sgst"] += $amount * $gst / 200;
-        } elseif ($tax === "inter") {
-            $taxTotals["igst"] += $amount * $gst / 100;
-        }
+        $addTax($amount, $gst);
 
         $q = eqQty($qty, $unit);
         $inventory .= "<ALLINVENTORYENTRIES.LIST>\n"
@@ -237,15 +274,33 @@ function eqBuildSalesOrderXml(array $o, $company)
 
     if ($count === 0) throw new InvalidArgumentException("Add at least one item");
 
+    // handling / transport / packing charges (+) and discount (-): taxable, after the items
     $ledgerEntries = "";
+    $chargesSum = 0.0;
+    $chargesOut = [];
+    foreach (($o["charges"] ?? []) as $c) {
+        if (!is_array($c)) continue;
+        $name = trim((string)($c["name"] ?? "")) ?: "Charge";
+        $ledger = trim((string)($c["ledger"] ?? ""));
+        $amount = round((float)($c["amount"] ?? 0), 2);
+        $gst = max(0, (float)($c["gst"] ?? 0));
+        if ($amount == 0.0) continue;
+        if ($ledger === "") throw new InvalidArgumentException("$name: choose the Tally ledger");
+        $chargesSum += $amount;
+        $addTax($amount, $gst);
+        $ledgerEntries .= eqLedgerEntry($ledger, $amount);
+        $chargesOut[] = ["name" => $name, "ledger" => $ledger, "amount" => $amount, "gst" => $gst];
+    }
+    $subtotal = round($subtotal + $chargesSum, 2);
+    if ($subtotal < 0) throw new InvalidArgumentException("The discount is more than the items total");
+
     $taxSum = 0.0;
     foreach ($taxLedgers as $key => $ledger) {
         $amt = round($taxTotals[$key], 2);
         if ($amt == 0.0) continue;
         if ($ledger === "") throw new InvalidArgumentException("Choose the " . strtoupper($key) . " ledger");
         $taxSum += $amt;
-        $ledgerEntries .= "<LEDGERENTRIES.LIST>\n<LEDGERNAME>" . xmlEscape($ledger) . "</LEDGERNAME>\n"
-            . "<ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE>\n<AMOUNT>" . eqAmount($amt) . "</AMOUNT>\n</LEDGERENTRIES.LIST>\n";
+        $ledgerEntries .= eqLedgerEntry($ledger, $amt);
     }
 
     $beforeRound = round($subtotal + $taxSum, 2);
@@ -254,10 +309,7 @@ function eqBuildSalesOrderXml(array $o, $company)
     if ($roundLedger !== "") {
         $total = round($beforeRound);
         $diff = round($total - $beforeRound, 2);
-        if ($diff != 0.0) {
-            $ledgerEntries .= "<LEDGERENTRIES.LIST>\n<LEDGERNAME>" . xmlEscape($roundLedger) . "</LEDGERNAME>\n"
-                . "<ISDEEMEDPOSITIVE>" . ($diff < 0 ? "Yes" : "No") . "</ISDEEMEDPOSITIVE>\n<AMOUNT>" . eqAmount($diff) . "</AMOUNT>\n</LEDGERENTRIES.LIST>\n";
-        }
+        if ($diff != 0.0) $ledgerEntries .= eqLedgerEntry($roundLedger, $diff);
     }
 
     $partyEntry = "<LEDGERENTRIES.LIST>\n<LEDGERNAME>" . xmlEscape($party) . "</LEDGERNAME>\n"
@@ -272,6 +324,7 @@ function eqBuildSalesOrderXml(array $o, $company)
         . "<PARTYLEDGERNAME>" . xmlEscape($party) . "</PARTYLEDGERNAME>\n"
         . "<PARTYNAME>" . xmlEscape($party) . "</PARTYNAME>\n"
         . "<BASICBUYERNAME>" . xmlEscape($party) . "</BASICBUYERNAME>\n"
+        . ($placeOfSupply !== "" ? "<PLACEOFSUPPLY>" . xmlEscape($placeOfSupply) . "</PLACEOFSUPPLY>\n" : "")
         . ($narration !== "" ? "<NARRATION>" . xmlEscape($narration) . "</NARRATION>\n" : "")
         . "<ISINVOICE>Yes</ISINVOICE>\n<PERSISTEDVIEW>Invoice Voucher View</PERSISTEDVIEW>\n"
         . $partyEntry . $ledgerEntries . $inventory
@@ -289,9 +342,11 @@ function eqBuildSalesOrderXml(array $o, $company)
         "xml" => $xml,
         "party" => $party,
         "order_no" => $orderNo,
-        "subtotal" => round($subtotal, 2),
+        "subtotal" => $subtotal,
+        "charges" => $chargesOut,
         "tax" => round($taxSum, 2),
         "total" => $total,
+        "place_of_supply" => $placeOfSupply,
     ];
 }
 
@@ -335,6 +390,73 @@ function eqFetchTallyCollection($url, $company, $type)
     }
     ksort($out, SORT_NATURAL | SORT_FLAG_CASE);
     return array_values($out);
+}
+
+
+/*
+ * The number Tally gave a voucher it has just created. Tally's import reply only has
+ * its MasterID (LASTVCHID), so ask Tally for the voucher with that MasterID on that date.
+ */
+function eqFetchVoucherNumber($url, $company, $masterId, $date)
+{
+    $masterId = (int)$masterId;
+    if ($masterId <= 0 || !preg_match('/^\d{8}$/', (string)$date)) return "";
+    $companyXml = trim((string)$company) !== "" ? "<SVCURRENTCOMPANY>" . xmlEscape($company) . "</SVCURRENTCOMPANY>" : "";
+    $xml = "<ENVELOPE><HEADER><VERSION>1</VERSION><TALLYREQUEST>Export</TALLYREQUEST>"
+        . "<TYPE>Collection</TYPE><ID>EverestEnqNewVch</ID></HEADER>"
+        . "<BODY><DESC><STATICVARIABLES><SVEXPORTFORMAT>\$\$SysName:XML</SVEXPORTFORMAT>"
+        . "<SVFROMDATE>$date</SVFROMDATE><SVTODATE>$date</SVTODATE>$companyXml</STATICVARIABLES>"
+        . "<TDL><TDLMESSAGE><COLLECTION NAME=\"EverestEnqNewVch\" ISMODIFY=\"No\">"
+        . "<TYPE>Voucher</TYPE><NATIVEMETHOD>VoucherNumber</NATIVEMETHOD><NATIVEMETHOD>MasterID</NATIVEMETHOD>"
+        . "<FILTER>EverestEnqByMasterId</FILTER></COLLECTION>"
+        . "<SYSTEM TYPE=\"Formulae\" NAME=\"EverestEnqByMasterId\">\$MasterID = $masterId</SYSTEM>"
+        . "</TDLMESSAGE></TDL></DESC></BODY></ENVELOPE>";
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => $xml,
+        CURLOPT_HTTPHEADER => ["Content-Type: text/xml; charset=utf-8", "Expect:"],
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT => 30,
+    ]);
+    $response = curl_exec($ch);
+    curl_close($ch);
+    if ($response === false) return "";
+    if (strncmp($response, "\xFF\xFE", 2) === 0 || strncmp($response, "\xFE\xFF", 2) === 0) {
+        $response = mb_convert_encoding($response, "UTF-8", "UTF-16");
+    }
+    return preg_match('/<VOUCHERNUMBER[^>]*>\s*([^<]+?)\s*<\/VOUCHERNUMBER>/i', $response, $m)
+        ? html_entity_decode($m[1], ENT_QUOTES | ENT_XML1, "UTF-8") : "";
+}
+
+/*
+ * Writes the new quotation number onto the enquiry in Enquiry Capture
+ * (enquiry_report.sales_order_no, a comma separated list). That also stops
+ * its quotation timer and tells the person who added the enquiry.
+ */
+function eqLinkEnquiry(PDO $db, $enquiryId, $quotationNo)
+{
+    $enquiryId = (int)$enquiryId;
+    $quotationNo = trim((string)$quotationNo);
+    if ($enquiryId <= 0 || $quotationNo === "") return false;
+    try {
+        $stmt = $db->prepare("SELECT sales_order_no FROM enquiry_report WHERE id = ?");
+        $stmt->execute([$enquiryId]);
+        $row = $stmt->fetch();
+        if (!$row) return false;
+        $list = array_values(array_filter(array_map("trim", explode(",", (string)$row["sales_order_no"])), "strlen"));
+        foreach ($list as $q) {
+            if (strcasecmp($q, $quotationNo) === 0) return true;
+        }
+        $list[] = $quotationNo;
+        $db->prepare("UPDATE enquiry_report SET sales_order_no = ? WHERE id = ?")->execute([implode(", ", $list), $enquiryId]);
+        return true;
+    } catch (Throwable $e) {
+        error_log("enquiry_quotation.php link enquiry: " . $e->getMessage());
+        return false;
+    }
 }
 
 
@@ -436,13 +558,14 @@ try {
 
     if ($method === "GET" && $action === "list") {
         $rows = $db->query("
-            SELECT id, file_name, file_path IS NOT NULL AS has_file, party, reference, items_json, total,
+            SELECT id, file_name, file_path IS NOT NULL AS has_file, party, reference, items_json, charges_json, enquiry_id, total,
                    created_by, created_at, tally_status, tally_order_no, tally_pushed_at, tally_error
             FROM enquiry_quotations ORDER BY id DESC LIMIT 100
         ")->fetchAll();
         foreach ($rows as &$r) {
             $r["items"] = $r["items_json"] ? json_decode($r["items_json"], true) : [];
-            unset($r["items_json"]);
+            $r["charges"] = $r["charges_json"] ? json_decode($r["charges_json"], true) : [];
+            unset($r["items_json"], $r["charges_json"]);
         }
         eqRespond(["success" => true, "data" => $rows]);
     }
@@ -484,17 +607,20 @@ try {
         }
         $items = $_POST["items"] ?? "[]";
         if (json_decode($items, true) === null) $items = "[]";
+        $charges = $_POST["charges"] ?? "[]";
+        if (!is_array(json_decode($charges, true))) $charges = "[]";
+        $enquiryId = (int)($_POST["enquiry_id"] ?? 0) ?: null;
         $id = (int)($_POST["id"] ?? 0);
         if ($id) {
-            $stmt = $db->prepare("UPDATE enquiry_quotations SET party = ?, reference = ?, items_json = ?, total = ? WHERE id = ?");
-            $stmt->execute([$_POST["party"] ?? "", $_POST["reference"] ?? "", $items, eqNum($_POST["total"] ?? null), $id]);
+            $stmt = $db->prepare("UPDATE enquiry_quotations SET party = ?, reference = ?, items_json = ?, charges_json = ?, enquiry_id = COALESCE(?, enquiry_id), total = ? WHERE id = ?");
+            $stmt->execute([$_POST["party"] ?? "", $_POST["reference"] ?? "", $items, $charges, $enquiryId, eqNum($_POST["total"] ?? null), $id]);
         } else {
             $stmt = $db->prepare("
-                INSERT INTO enquiry_quotations (file_name, file_path, party, reference, items_json, enquiry_text, total, created_by, created_by_uid)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO enquiry_quotations (file_name, file_path, party, reference, items_json, charges_json, enquiry_id, enquiry_text, total, created_by, created_by_uid)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             $stmt->execute([
-                $fileName ?: null, $relPath, $_POST["party"] ?? "", $_POST["reference"] ?? "", $items,
+                $fileName ?: null, $relPath, $_POST["party"] ?? "", $_POST["reference"] ?? "", $items, $charges, $enquiryId,
                 (string)($_POST["text"] ?? ""), eqNum($_POST["total"] ?? null),
                 mb_substr((string)($_POST["created_by"] ?? ""), 0, 150), mb_substr((string)($_POST["created_by_uid"] ?? ""), 0, 64),
             ]);
@@ -531,12 +657,26 @@ try {
         if (!$ok) {
             $error = $result["error"];
             if (!$result["line_errors"] && strpos((string)$error, "Could not reach") === false) {
-                $error = "Tally did not create the Sales Order. Check that the voucher type, party, sales/tax ledgers, stock items, units and godown exist with exactly these names.";
+                $error = "Tally did not create the Sales Order. Check that the voucher type, party, sales/tax/charge ledgers, stock items, units and godown exist with exactly these names.";
             }
         }
         $orderNo = $built["order_no"];
         if ($ok && $orderNo === "" && preg_match('/<LASTVCHID>\s*(\d+)\s*<\/LASTVCHID>/i', (string)$result["raw"], $m)) {
-            $orderNo = "VchID " . $m[1];
+            // Tally numbered it (e.g. EV/SO/9074/2026-27): read the number back
+            $date = preg_replace('/\D/', '', (string)($body["order"]["date"] ?? ""));
+            $orderNo = eqFetchVoucherNumber($tallyUrl, $tallyCompany, $m[1], $date) ?: "VchID " . $m[1];
+        }
+
+        // opened from Enquiry Capture: put the quotation number on that enquiry
+        $enquiryId = (int)($body["enquiry_id"] ?? 0);
+        if (!$enquiryId && $id) {
+            $q = $db->prepare("SELECT enquiry_id FROM enquiry_quotations WHERE id = ?");
+            $q->execute([$id]);
+            $enquiryId = (int)$q->fetchColumn();
+        }
+        $enquiryLinked = false;
+        if ($ok && $enquiryId && strpos($orderNo, "VchID ") !== 0) {
+            $enquiryLinked = eqLinkEnquiry($db, $enquiryId, $orderNo);
         }
         if ($id) {
             $upd = $db->prepare("
@@ -553,6 +693,8 @@ try {
             "line_errors" => $result["line_errors"],
             "total" => $built["total"],
             "order_no" => $orderNo,
+            "enquiry_id" => $enquiryId ?: null,
+            "enquiry_linked" => $enquiryLinked,
         ], $ok ? 200 : 502);
     }
 

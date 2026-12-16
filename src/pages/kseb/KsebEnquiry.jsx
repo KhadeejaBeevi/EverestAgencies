@@ -169,7 +169,15 @@ const poDetailsUrl = (poNo) => `${PO_DETAILS_PATH}?po=${encodeURIComponent(Strin
 /* LOST: the quotation was sent but the order did not come to us.
    Saved by kseb_enquiry.php (action=mark_lost) in the columns
    is_lost / lost_reason / lost_note / lost_by / lost_at. */
-const isLost = (r) => !hasPo(r) && !!Number(r.is_lost);
+/* IMPREST: KSEB paid for the order from their imprest money, so there is no PO.
+   Saved by kseb_enquiry.php (action=save_imprest / clear_imprest) in the columns
+   is_imprest / imprest_date / imprest_note / imprest_file / imprest_by / imprest_at.
+   An enquiry has a PO or Imprest, never both. */
+const hasImprest = (r) => !hasPo(r) && !!Number(r.is_imprest);
+// Order received: by PO or from imprest money
+const hasOrder = (r) => hasPo(r) || hasImprest(r);
+
+const isLost = (r) => !hasOrder(r) && !!Number(r.is_lost);
 const LOST_REASONS = [
     "Rate high / price not accepted",
     "Order given to competitor",
@@ -896,8 +904,188 @@ function LostModal({ enquiry: r, currentUserName, onClose, onSaved }) {
     );
 }
 
-/* PO column: PO details, Lost + reason, or "+ Add PO No." / "✕ Lost" */
-function PoCell({ enquiry: r, onOpen, onLost }) {
+/* =====================================================
+   IMPREST (ORDER PAID FROM IMPREST MONEY — NO PO)
+   Date + an optional note and bill / receipt file. Saved by kseb_enquiry.php
+   (action=save_imprest / clear_imprest).
+===================================================== */
+function ImprestModal({ enquiry: r, currentUserName, onClose, onSaved }) {
+    const editing = hasImprest(r);
+    const [date, setDate] = useState(r.imprest_date ? String(r.imprest_date).slice(0, 10) : todayStr());
+    const [note, setNote] = useState(r.imprest_note || "");
+    const [file, setFile] = useState(null);
+    const [removeSaved, setRemoveSaved] = useState(false);
+    const [saving, setSaving] = useState(false);
+
+    const pickFile = (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (!f) return;
+        if (!isAllowedFile(f)) return alert("The bill / receipt must be a PDF or image file");
+        if (f.size === 0) return alert(`${f.name} is empty (0 bytes)`);
+        if (f.size > MAX_FILE_MB * 1024 * 1024) return alert(`The file must be smaller than ${MAX_FILE_MB} MB`);
+        setFile(f);
+    };
+
+    const save = async (e) => {
+        e.preventDefault();
+        const fd = new FormData();
+        fd.append("action", "save_imprest");
+        fd.append("id", r.id);
+        fd.append("imprest_date", date);
+        fd.append("imprest_note", note.trim());
+        fd.append("imprest_by", currentUserName);
+        if (file) fd.append("imprest_file", file);
+        else if (removeSaved) fd.append("remove_imprest_file", "1");
+
+        setSaving(true);
+        try {
+            const res = await apiFetch(`${API}/kseb_enquiry.php`, { method: "POST", body: fd });
+            const json = await res.json();
+            if (!json.success) throw new Error(json.message);
+            onSaved();
+        } catch (err) {
+            alert("Could not save: " + err.message);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const undo = async () => {
+        if (!window.confirm("Remove the Imprest from this enquiry?")) return;
+        setSaving(true);
+        try {
+            const res = await apiFetch(`${API}/kseb_enquiry.php`, {
+                method: "POST",
+                body: JSON.stringify({ action: "clear_imprest", id: r.id }),
+            });
+            const json = await res.json();
+            if (!json.success) throw new Error(json.message);
+            onSaved();
+        } catch (err) {
+            alert("Could not remove: " + err.message);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const showSaved = r.imprest_file && !file && !removeSaved;
+
+    return (
+        <div className="kenq-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+            <form className="kenq-modal" style={{ maxWidth: 520 }} onSubmit={save}>
+                <div className="kenq-modal-head">
+                    <h3>{editing ? "Change Imprest" : "Paid from Imprest (no PO)"}</h3>
+                    <button type="button" className="kenq-icon-btn" onClick={onClose}>
+                        ×
+                    </button>
+                </div>
+
+                <div className="kenq-modal-body" style={{ display: "block" }}>
+                    <div className="kenq-box">
+                        <h4>{areaTitle(r)}</h4>
+                        <div className="kenq-muted" style={{ marginBottom: 10 }}>
+                            Added by {r.added_by || "—"}
+                            {quotationNumberOf(r) ? ` · ${quotationNumberOf(r)}` : ""}
+                        </div>
+
+                        <div className="kenq-field">
+                            <label>Date</label>
+                            <input
+                                autoFocus
+                                type="date"
+                                className="kenq-input"
+                                value={date}
+                                onChange={(e) => setDate(e.target.value)}
+                            />
+                        </div>
+
+                        <div className="kenq-field">
+                            <label>Note (optional)</label>
+                            <textarea
+                                className="kenq-input kenq-textarea"
+                                style={{ minHeight: 70 }}
+                                maxLength={1000}
+                                value={note}
+                                placeholder="e.g. cash / cheque, who paid, bill number…"
+                                onChange={(e) => setNote(e.target.value)}
+                            />
+                        </div>
+
+                        <div className="kenq-field">
+                            <label>Bill / Receipt (optional)</label>
+                            {showSaved && (
+                                <div style={{ marginBottom: 6, display: "flex", gap: 10, alignItems: "center" }}>
+                                    <a href={fileLink(`${API}/${r.imprest_file}`)} target="_blank" rel="noreferrer">
+                                        📎 {r.imprest_file_name || "Current file"}
+                                    </a>
+                                    <button
+                                        type="button"
+                                        className="kenq-icon-btn"
+                                        title="Remove this file"
+                                        onClick={() => setRemoveSaved(true)}
+                                    >
+                                        ×
+                                    </button>
+                                </div>
+                            )}
+                            <label className="kenq-upload">
+                                <input type="file" accept="application/pdf,.pdf,image/*" onChange={pickFile} />
+                                📎 {showSaved || file ? "Choose another file" : "Attach bill / receipt"}
+                            </label>
+                            {file && (
+                                <ul className="kenq-file-list">
+                                    <li>
+                                        <span>
+                                            {file.type.startsWith("image/") ? "🖼️" : "📄"} {file.name}
+                                            <small> ({(file.size / 1024 / 1024).toFixed(1)} MB)</small>
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="kenq-icon-btn"
+                                            title="Remove"
+                                            onClick={() => setFile(null)}
+                                        >
+                                            ×
+                                        </button>
+                                    </li>
+                                </ul>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                <div className="kenq-modal-foot">
+                    {editing && (
+                        <button
+                            type="button"
+                            className="kenq-secondary"
+                            style={{ marginRight: "auto", color: "#b91c1c" }}
+                            disabled={saving}
+                            onClick={undo}
+                        >
+                            Remove Imprest
+                        </button>
+                    )}
+                    <button type="button" className="kenq-secondary" onClick={onClose}>
+                        Cancel
+                    </button>
+                    <button
+                        type="submit"
+                        className="kenq-primary"
+                        style={{ background: "#b45309", borderColor: "#b45309" }}
+                        disabled={saving}
+                    >
+                        {saving ? "Saving…" : editing ? "Update" : "Save Imprest"}
+                    </button>
+                </div>
+            </form>
+        </div>
+    );
+}
+
+/* PO column: PO details, Imprest, Lost + reason, or "+ Add PO No." / "₹ Imprest" / "✕ Lost" */
+function PoCell({ enquiry: r, onOpen, onLost, onImprest }) {
     if (hasPo(r)) {
         const byLine = [r.po_added_by, formatDateTime(r.po_added_at)].filter(Boolean).join(" · ");
         return (
@@ -968,6 +1156,50 @@ function PoCell({ enquiry: r, onOpen, onLost }) {
         );
     }
 
+    if (hasImprest(r)) {
+        const byLine = [r.imprest_by, formatDateTime(r.imprest_at)].filter(Boolean).join(" · ");
+        return (
+            <div
+                style={{
+                    padding: "4px 8px",
+                    border: "1px solid #fcd34d",
+                    background: "#fffbeb",
+                    borderRadius: 6,
+                    fontSize: 12,
+                    maxWidth: 230,
+                    boxSizing: "border-box",
+                }}
+            >
+                <div style={{ fontWeight: 700, color: "#92400e" }}>💰 Imprest Money</div>
+                {r.imprest_date && <div className="kenq-muted">Date: {formatDate(r.imprest_date)}</div>}
+                {r.imprest_note && (
+                    <div className="kenq-muted" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                        {r.imprest_note}
+                    </div>
+                )}
+                {r.imprest_file && (
+                    <a
+                        href={fileLink(`${API}/${r.imprest_file}`)}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ display: "block", wordBreak: "break-all" }}
+                        title={r.imprest_file_name || "Bill / receipt"}
+                    >
+                        📎 {r.imprest_file_name || "Bill / receipt"}
+                    </a>
+                )}
+                {byLine && (
+                    <div className="kenq-muted" style={{ fontSize: 11 }}>
+                        {byLine}
+                    </div>
+                )}
+                <button type="button" className="kenq-link-btn" style={{ padding: 0 }} onClick={() => onImprest(r)}>
+                    Change
+                </button>
+            </div>
+        );
+    }
+
     if (isLost(r)) {
         const byLine = [r.lost_by, formatDateTime(r.lost_at)].filter(Boolean).join(" · ");
         return (
@@ -1013,6 +1245,15 @@ function PoCell({ enquiry: r, onOpen, onLost }) {
                 title="The quotation was converted to a purchase order"
             >
                 + Add PO No.
+            </button>
+            <button
+                type="button"
+                className="kenq-link-btn"
+                style={{ padding: 0, fontWeight: 600, color: "#b45309" }}
+                onClick={() => onImprest(r)}
+                title="KSEB paid from imprest money — no PO"
+            >
+                ₹ Imprest
             </button>
             <button
                 type="button"
@@ -1361,6 +1602,7 @@ export default function KsebEnquiry() {
     const [whatsappEnquiry, setWhatsappEnquiry] = useState(null);
     const [poEnquiry, setPoEnquiry] = useState(null); // enquiry whose PO box is open
     const [lostEnquiry, setLostEnquiry] = useState(null); // enquiry whose Lost box is open
+    const [imprestEnquiry, setImprestEnquiry] = useState(null); // enquiry whose Imprest box is open
     const fileInputRef = useRef(null);
     const uploadTargetRef = useRef(null);
 
@@ -1736,6 +1978,7 @@ export default function KsebEnquiry() {
             if (statusFilter === "Pending" && quoted) return false;
             if (statusFilter === "Quoted" && !quoted) return false;
             if (statusFilter === "PO Received" && !hasPo(r)) return false;
+            if (statusFilter === "Imprest" && !hasImprest(r)) return false;
             if (statusFilter === "Lost" && !isLost(r)) return false;
             if (addedByFilter !== "All" && ((r.added_by || "").trim() || "—") !== addedByFilter) return false;
             if (!q) return true;
@@ -1748,6 +1991,7 @@ export default function KsebEnquiry() {
                 r.added_by,
                 r.po_number || "",
                 isLost(r) ? `lost ${r.lost_reason || ""} ${r.lost_note || ""}` : "",
+                hasImprest(r) ? `imprest ${r.imprest_note || ""} ${r.imprest_file_name || ""}` : "",
                 ...quotationSlots(r).map((q) => q?.name || ""),
                 ...(r.emails || []),
                 ...(r.phones || []),
@@ -1769,6 +2013,7 @@ export default function KsebEnquiry() {
     const pendingCount = myEnquiries.filter((r) => !isQuoted(r)).length;
     const poCount = myEnquiries.filter(hasPo).length;
     const lostCount = myEnquiries.filter(isLost).length;
+    const imprestCount = myEnquiries.filter(hasImprest).length;
     const showLoading = loading || !userReady;
 
     return (
@@ -1780,7 +2025,7 @@ export default function KsebEnquiry() {
                         <h2>KSEB Enquiry</h2>
                         <p className="kenq-sub">
                             {myEnquiries.length} {canSeeAll ? "enquiries" : "of your enquiries"} ·{" "}
-                            {pendingCount} waiting for quotation · {poCount} converted to PO · {lostCount} lost
+                            {pendingCount} waiting for quotation · {poCount} converted to PO · {imprestCount} imprest · {lostCount} lost
                         </p>
                         <div
                             className="kenq-muted"
@@ -1824,7 +2069,7 @@ export default function KsebEnquiry() {
                 <div className="kenq-toolbar">
                     <input
                         className="kenq-input"
-                        placeholder="Search area, tally name, item, person, phone, PO no, lost reason…"
+                        placeholder="Search area, tally name, item, person, phone, PO no, imprest, lost reason…"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                     />
@@ -1846,7 +2091,7 @@ export default function KsebEnquiry() {
                         </select>
                     )}
                     <div className="kenq-tabs">
-                        {["All", "Pending", "Quoted", "PO Received", "Lost"].map((s) => (
+                        {["All", "Pending", "Quoted", "PO Received", "Imprest", "Lost"].map((s) => (
                             <button
                                 key={s}
                                 className={statusFilter === s ? "active" : ""}
@@ -1878,7 +2123,7 @@ export default function KsebEnquiry() {
                                 <th>Added By</th>
                                 <th>Quotation</th>
                                 <th className="kenq-actions-col">Actions</th>
-                                <th>PO / Lost</th>
+                                <th>PO / Imprest / Lost</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -2007,6 +2252,16 @@ export default function KsebEnquiry() {
                                                     PO
                                                 </span>
                                             )}
+                                            {/* Paid from imprest money (no PO) */}
+                                            {hasImprest(r) && (
+                                                <span
+                                                    className="kenq-badge"
+                                                    style={{ background: "#b45309", color: "#fff" }}
+                                                    title={`Imprest${r.imprest_date ? `: ${formatDate(r.imprest_date)}` : ""}`}
+                                                >
+                                                    Imprest
+                                                </span>
+                                            )}
                                             {/* Order lost */}
                                             {isLost(r) && (
                                                 <span
@@ -2113,8 +2368,13 @@ export default function KsebEnquiry() {
                                             )}
                                         </div>
                                     </td>
-                                    <td data-label="PO / Lost">
-                                        <PoCell enquiry={r} onOpen={setPoEnquiry} onLost={setLostEnquiry} />
+                                    <td data-label="PO / Imprest / Lost">
+                                        <PoCell
+                                            enquiry={r}
+                                            onOpen={setPoEnquiry}
+                                            onLost={setLostEnquiry}
+                                            onImprest={setImprestEnquiry}
+                                        />
                                     </td>
                                 </tr>
                                 );
@@ -2135,6 +2395,18 @@ export default function KsebEnquiry() {
                     onClose={() => setPoEnquiry(null)}
                     onSaved={() => {
                         setPoEnquiry(null);
+                        loadEnquiries();
+                    }}
+                />
+            )}
+
+            {imprestEnquiry && (
+                <ImprestModal
+                    enquiry={imprestEnquiry}
+                    currentUserName={currentUser.name}
+                    onClose={() => setImprestEnquiry(null)}
+                    onSaved={() => {
+                        setImprestEnquiry(null);
                         loadEnquiries();
                     }}
                 />

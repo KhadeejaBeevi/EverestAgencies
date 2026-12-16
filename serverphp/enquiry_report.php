@@ -1191,6 +1191,27 @@ if (
 
 
 /* =========================================================
+   GET ONE  ?id=ID
+   Used by the Enquiry → Quotation page when it is opened from
+   an enquiry (customer, description and attachments).
+========================================================= */
+
+if ($method === "GET" && isset($_GET["id"])) {
+    try {
+        $record = loadEnquiryById($pdo, (int)$_GET["id"]);
+        if (!$record) {
+            http_response_code(404);
+            responseJson(false, "Enquiry not found.");
+        }
+        responseJson(true, "Enquiry loaded.", $record);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        responseJson(false, "Failed to load the enquiry.", null, ["error" => $e->getMessage()]);
+    }
+}
+
+
+/* =========================================================
    GET
 ========================================================= */
 

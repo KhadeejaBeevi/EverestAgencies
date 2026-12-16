@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { auth } from "./firebase";
 import { onAuthStateChanged } from "firebase/auth";
-import { loadAccess } from "../utils/pagePermissions";
+import { loadAccess, peekAccess } from "../utils/pagePermissions";
 
 // page:      the Page Access name the user must have ticked
 // adminOnly: also require the admin role (e.g. KSEB Incentive)
@@ -10,13 +10,29 @@ import { loadAccess } from "../utils/pagePermissions";
 // status: "loading" | "guest" (not logged in) | "allowed" | "denied"
 export default function ProtectedRoute({ page, adminOnly = false, children }) {
 
+
+    
     const location = useLocation();
-    const [status, setStatus] = useState("loading");
-    const [role, setRole] = useState("");
+
+    const decide = (access) =>
+        access.permissions[page] === true && (!adminOnly || access.isAdmin)
+            ? "allowed"
+            : "denied";
+
+    // Start from the last known Page Access (remembered from the previous
+    // visit), so the page opens at once instead of after a Firestore read.
+    // It is checked again below and corrected if anything changed.
+    const initial = () => {
+        const known = peekAccess(auth.currentUser?.uid);
+        return known ? decide(known.access) : "loading";
+    };
+
+    const [status, setStatus] = useState(initial);
+    const [role, setRole] = useState(() => peekAccess(auth.currentUser?.uid)?.access.role || "");
 
     useEffect(() => {
 
-        setStatus("loading");
+        setStatus(initial());
 
         const unsubscribe = onAuthStateChanged(auth, async (user) => {
 
@@ -26,22 +42,22 @@ export default function ProtectedRoute({ page, adminOnly = false, children }) {
                 return;
             }
 
+            // Remembered access belongs to someone else: wait for the real one.
+            if (!peekAccess(user.uid)) setStatus("loading");
+
             try {
 
                 const access = await loadAccess(user.uid);
 
                 setRole(access.role);
-
-                const allowed =
-                    access.permissions[page] === true &&
-                    (!adminOnly || access.isAdmin);
-
-                setStatus(allowed ? "allowed" : "denied");
+                setStatus(decide(access));
 
             } catch (err) {
 
                 console.log(err);
-                setStatus("denied");
+                // Keep the remembered answer if Firestore is unreachable.
+                const known = peekAccess(user.uid);
+                setStatus(known ? decide(known.access) : "denied");
 
             }
 

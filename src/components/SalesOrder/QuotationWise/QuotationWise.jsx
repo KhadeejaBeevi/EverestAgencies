@@ -6,6 +6,8 @@ import { onAuthStateChanged } from "firebase/auth";
 import { useLocation, useNavigate } from "react-router-dom";
 import "./QuotationWise.css";
 import { apiFetch } from "../../../api/apiClient";
+import { peekCache, readCache, writeCache } from "../../../utils/dataCache";
+import { QUOTATION_WISE_DATA_KEY, loadQuotationWiseRows } from "./quotationWiseData";
 import {
     downloadQuotationPdf,
     getQuotationPdfBlob,
@@ -135,10 +137,25 @@ const DEFAULT_WHATSAPP_TEMPLATES = [
 ];
 
 
+// Last loaded data, shown immediately when the page opens again; fresh data
+// then loads in the background. (See utils/dataCache.js.)
+const CACHE = {
+    data: QUOTATION_WISE_DATA_KEY,
+    followups: "quotationwise:followups",
+    longTerm: "quotationwise:longterm",
+    whatsappLog: "quotationwise:whatsapplog",
+    whatsappReplies: "quotationwise:whatsappreplies"
+};
+const cachedFollowups = () => peekCache(CACHE.followups) || {};
+
 const QuotationWise = () => {
 
-    const [data, setData] = useState([]);
+    const [data, setData] = useState(() => peekCache(CACHE.data) || []);
     const [loading, setLoading] = useState(false);
+    // Background refresh while cached data is on screen.
+    const [refreshing, setRefreshing] = useState(false);
+    // True once this visit has the server's latest quotations.
+    const [freshLoaded, setFreshLoaded] = useState(false);
     const [userRole, setUserRole] = useState("");
 
     const [savedView] = useState(loadSavedView);
@@ -164,26 +181,26 @@ const QuotationWise = () => {
     const [selectedWeekDate, setSelectedWeekDate] = useState(todayLocal());
 
     const [sortOrder, setSortOrder] = useState(savedView.sortOrder || "newest");
-    const [followupByQuotation, setFollowupByQuotation] = useState({});
+    const [followupByQuotation, setFollowupByQuotation] = useState(() => cachedFollowups().person || {});
     const [followupFilter, setFollowupFilter] = useState("all");
     const [followupLoading, setFollowupLoading] = useState(false);
     const [followupDateFilter, setFollowupDateFilter] = useState("");
-    const [followupDateByQuotation, setFollowupDateByQuotation] = useState({});
+    const [followupDateByQuotation, setFollowupDateByQuotation] = useState(() => cachedFollowups().date || {});
     const [quotationSort, setQuotationSort] = useState(savedView.quotationSort || "default");
     const [viewMode, setViewMode] = useState(savedView.viewMode || "party"); // "party" or "date"
     const [followupQuickFilter, setFollowupQuickFilter] = useState("all");
 
-    const [followupStatusByQuotation, setFollowupStatusByQuotation] = useState({});
-    const [followupRemarksByQuotation, setFollowupRemarksByQuotation] = useState({});
-    const [followupHistoryByQuotation, setFollowupHistoryByQuotation] = useState({});
+    const [followupStatusByQuotation, setFollowupStatusByQuotation] = useState(() => cachedFollowups().status || {});
+    const [followupRemarksByQuotation, setFollowupRemarksByQuotation] = useState(() => cachedFollowups().remarks || {});
+    const [followupHistoryByQuotation, setFollowupHistoryByQuotation] = useState(() => cachedFollowups().history || {});
     const [expandedFollowup, setExpandedFollowup] = useState(null);
 
-    const [lastSeenByPerson, setLastSeenByPerson] = useState({});
-    const [todayCallCountByPerson, setTodayCallCountByPerson] = useState({});
+    const [lastSeenByPerson, setLastSeenByPerson] = useState(() => cachedFollowups().lastActive || {});
+    const [todayCallCountByPerson, setTodayCallCountByPerson] = useState(() => cachedFollowups().todayCalls || {});
     const [showFollowupByDropdown, setShowFollowupByDropdown] = useState(false);
 
     // Long-Term Client flags are stored by Party/Ledger Name in MySQL.
-    const [longTermClients, setLongTermClients] = useState({});
+    const [longTermClients, setLongTermClients] = useState(() => peekCache(CACHE.longTerm) || {});
     const [longTermClientSaving, setLongTermClientSaving] = useState({});
 
     const [expandedQuotation, setExpandedQuotation] = useState(null);
@@ -250,7 +267,7 @@ const QuotationWise = () => {
 
     // WhatsApp send log (who opened which chat, to which number, when).
     // Stored in MySQL through whatsapp_send_log.php.
-    const [whatsappLog, setWhatsappLog] = useState([]);
+    const [whatsappLog, setWhatsappLog] = useState(() => peekCache(CACHE.whatsappLog) || []);
     const [whatsappLogLoading, setWhatsappLogLoading] = useState(false);
     const [showWhatsappLog, setShowWhatsappLog] = useState(false);
     // Search text the log window opens with (a quotation no. from its row).
@@ -293,6 +310,11 @@ const QuotationWise = () => {
         const wanted = focusQuotation.toLowerCase();
         const match = data.find((row) => getQuotationNo(row).toLowerCase() === wanted);
 
+        // Showing remembered data and this quotation is not in it yet (e.g.
+        // created a moment ago): wait for the fresh list instead of saying
+        // "not found".
+        if (!match && !freshLoaded) return;
+
         setSearchTerm(focusQuotation);
         setDebouncedSearch(focusQuotation);
         setStatusFilter("all");
@@ -315,7 +337,7 @@ const QuotationWise = () => {
         // Drop the ?quotation= part so a reload doesn't jump there again.
         navigate(location.pathname, { replace: true });
         setFocusQuotation("");
-    }, [focusQuotation, loading, data]);
+    }, [focusQuotation, loading, data, freshLoaded]);
 
     // Scroll the highlighted quotation into view, then fade the highlight.
     useEffect(() => {
@@ -383,7 +405,7 @@ const QuotationWise = () => {
     // Quotation No -> WhatsApp reply status from Everest Connect
     // ("replied" / "followed_up" / "no_reply"), when users have linked their
     // WhatsApp. If the same quotation went to several numbers, the best wins.
-    const [whatsappReplyByQuotation, setWhatsappReplyByQuotation] = useState({});
+    const [whatsappReplyByQuotation, setWhatsappReplyByQuotation] = useState(() => peekCache(CACHE.whatsappReplies) || {});
 
     const fetchWhatsappReplies = async () => {
         try {
@@ -402,6 +424,7 @@ const QuotationWise = () => {
                 if (!map[key] || rank[item.status] > rank[map[key].status]) map[key] = item;
             });
             setWhatsappReplyByQuotation(map);
+            writeCache(CACHE.whatsappReplies, map);
         } catch (error) {
             // Everest Connect not set up yet: the page works without it.
             console.error("WhatsApp reply status error:", error);
@@ -433,6 +456,28 @@ const QuotationWise = () => {
 
 
     useEffect(() => {
+        // After a full page refresh the memory copy is gone: take the saved
+        // copy from the browser (a few milliseconds) unless fresh data is
+        // already here.
+        if (!peekCache(CACHE.data)) {
+            Promise.all([
+                readCache(CACHE.data),
+                readCache(CACHE.followups),
+                readCache(CACHE.longTerm),
+                readCache(CACHE.whatsappLog),
+                readCache(CACHE.whatsappReplies)
+            ]).then(([savedData, savedFollowups, savedLongTerm, savedLog, savedReplies]) => {
+                if (Array.isArray(savedData) && savedData.length && dataRef.current.length === 0) {
+                    setData(savedData);
+                    setLoading(false);
+                }
+                if (savedFollowups && !followupsFreshRef.current) applyFollowups(savedFollowups);
+                if (savedLongTerm) setLongTermClients((current) => (Object.keys(current).length ? current : savedLongTerm));
+                if (Array.isArray(savedLog)) setWhatsappLog((current) => (current.length ? current : savedLog));
+                if (savedReplies) setWhatsappReplyByQuotation((current) => (Object.keys(current).length ? current : savedReplies));
+            });
+        }
+
         // Load immediately when page opens
         fetchSalesOrders();
         fetchLongTermClients();
@@ -613,6 +658,7 @@ const QuotationWise = () => {
                     }
                 });
                 setLongTermClients(map);
+                writeCache(CACHE.longTerm, map);
             }
         } catch (error) {
             console.error("Long-term client fetch error:", error);
@@ -700,43 +746,21 @@ const QuotationWise = () => {
         setPeriodType("month");
         setSelectedDay(todayLocal());
         setSelectedWeekDate(todayLocal());
-        setLoading(true);
+        // Quotations already on screen (remembered from the last visit):
+        // keep showing them and refresh quietly in the background.
+        const showingData = dataRef.current.length > 0;
+        if (showingData) setRefreshing(true);
+        else setLoading(true);
 
         try {
 
-            const response = await apiFetch(
-                `${API}/quotation_wise.php`,
-                {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({})
-                }
-            );
+            // Shared with Enquiry Capture, which may already have started it.
+            const rows = await loadQuotationWiseRows();
 
-            const result = await response.json();
-
-            console.log(
-                "Sales Order Wise API Response:",
-                result
-            );
-
-            if (Array.isArray(result)) {
-                setData(result);
-                fetchFollowupPersons(result);
-            } else if (
-                result &&
-                Array.isArray(result.data)
-            ) {
-                setData(result.data);
-                fetchFollowupPersons(result.data);
-            } else {
-                console.error(
-                    "Invalid API response:",
-                    result
-                );
-
+            if (rows) {
+                setData(rows);
+                fetchFollowupPersons(rows, { background: Object.keys(followupHistoryRef.current).length > 0 });
+            } else if (dataRef.current.length === 0) {
                 setData([]);
             }
         } catch (error) {
@@ -745,9 +769,12 @@ const QuotationWise = () => {
                 error
             );
 
-            setData([]);
+            // Keep remembered quotations on screen if the server is unreachable.
+            if (dataRef.current.length === 0) setData([]);
         } finally {
             setLoading(false);
+            setRefreshing(false);
+            setFreshLoaded(true);
         }
     };
 
@@ -783,6 +810,20 @@ const QuotationWise = () => {
             Array.from({ length: Math.min(concurrency, quotationNos.length) }, worker)
         );
         return results;
+    };
+
+    const followupsFreshRef = useRef(false);
+    const followupHistoryRef = useRef(followupHistoryByQuotation);
+    followupHistoryRef.current = followupHistoryByQuotation;
+
+    const applyFollowups = (followups) => {
+        setFollowupByQuotation(followups.person || {});
+        setFollowupDateByQuotation(followups.date || {});
+        setFollowupStatusByQuotation(followups.status || {});
+        setFollowupRemarksByQuotation(followups.remarks || {});
+        setFollowupHistoryByQuotation(followups.history || {});
+        setLastSeenByPerson(followups.lastActive || {});
+        setTodayCallCountByPerson(followups.todayCalls || {});
     };
 
     // background: a timed refresh. It does not show "Loading..." and keeps
@@ -971,13 +1012,18 @@ const QuotationWise = () => {
                 }
             );
 
-            setFollowupByQuotation(personMap);
-            setFollowupDateByQuotation(dateMap);
-            setFollowupStatusByQuotation(statusMap);
-            setFollowupRemarksByQuotation(remarksMap);
-            setFollowupHistoryByQuotation(historyMap);
-            setLastSeenByPerson(lastActiveMap);
-            setTodayCallCountByPerson(todayCallCountMap);
+            const followups = {
+                person: personMap,
+                date: dateMap,
+                status: statusMap,
+                remarks: remarksMap,
+                history: historyMap,
+                lastActive: lastActiveMap,
+                todayCalls: todayCallCountMap
+            };
+            followupsFreshRef.current = true;
+            applyFollowups(followups);
+            writeCache(CACHE.followups, followups);
 
         } catch (error) {
             // Keep the follow-ups already on screen; the next refresh retries.
@@ -2077,6 +2123,7 @@ const QuotationWise = () => {
             const result = await response.json();
             if (result?.success && Array.isArray(result.data)) {
                 setWhatsappLog(result.data);
+                writeCache(CACHE.whatsappLog, result.data);
             }
         } catch (error) {
             console.error("WhatsApp log fetch error:", error);
@@ -3267,7 +3314,7 @@ const QuotationWise = () => {
                                     "600"
                             }}
                         >
-                            {loading ? "Refreshing..." : "Refresh"}
+                            {loading || refreshing ? "Refreshing..." : "Refresh"}
                         </button>
 
 

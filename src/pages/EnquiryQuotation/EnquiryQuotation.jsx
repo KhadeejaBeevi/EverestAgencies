@@ -1,10 +1,11 @@
 import Banner from "../../components/Banner/Banner.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { auth, db } from "../../components/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import {
-    Camera, ClipboardPaste, FileCode, FileSearch, Loader2, Plus, RefreshCw, Send, Settings, Trash2, Upload, X,
+    ArrowLeft, Camera, ClipboardPaste, Paperclip, FileCode, FileSearch, Loader2, Plus, RefreshCw, Send, Settings, Trash2, Upload, X,
 } from "lucide-react";
 import { apiFetch } from "../../api/apiClient";
 import { extractDocumentText } from "./docText";
@@ -20,6 +21,14 @@ import { buildMatcher, confidenceOf, parseEnquiryLines, parseOrderInfo, phraseKe
  */
 
 const API = "/serverphp/enquiry_quotation.php";
+const ENQUIRY_API = "/serverphp/enquiry_report.php"; // Enquiry Capture
+
+// enquiry attachments this page can read (PDF / photo)
+const isReadable = (f) => /pdf|image\//i.test(f?.file_type || "") || /\.(pdf|jpe?g|png|webp)$/i.test(f?.original_name || "");
+const attachmentUrl = (f) => {
+    const stored = f?.stored_name || (f?.file_url ? decodeURIComponent(String(f.file_url).split("/").pop().split("?")[0]) : "");
+    return `${ENQUIRY_API}?download=1&stored_name=${encodeURIComponent(stored)}&filename=${encodeURIComponent(f?.original_name || stored)}`;
+};
 const SETTINGS_KEY = "enquiryQuotationSettings.v1";
 
 const DEFAULTS = {
@@ -33,7 +42,37 @@ const DEFAULTS = {
     ownStateCode: "32",
     ownGstin: "32AALFE1209Q1ZC", // Everest Agencies
     rateMode: "party", // party | price | none
+    // Extra lines below the items (handling, transport, discount…), set up in "Charges setup".
+    // sign 1 = added to the bill, -1 = less (discount). gst "" = same as the items' highest rate.
+    chargeTypes: [
+        { name: "Handling Charges", ledger: "", sign: 1, mode: "amt", gst: "" },
+        { name: "Transportation Charges", ledger: "", sign: 1, mode: "amt", gst: "" },
+        { name: "Packing & Forwarding", ledger: "", sign: 1, mode: "amt", gst: "" },
+        { name: "Discount", ledger: "", sign: -1, mode: "amt", gst: "" },
+    ],
 };
+
+// Used to suggest a Tally ledger for a charge type that has none yet
+const CHARGE_HINTS = [
+    [/handling/i, /handling/i],
+    [/transport|freight/i, /transport|freight|carriage|cartage/i],
+    [/packing|forwarding/i, /packing|forwarding/i],
+    [/loading|hamali/i, /loading|unloading|hamali/i],
+    [/discount/i, /discount/i],
+];
+let chargeSeq = 1;
+
+// GST state codes, for the place of supply (delivery state)
+const GST_STATES = [
+    ["01", "Jammu & Kashmir"], ["02", "Himachal Pradesh"], ["03", "Punjab"], ["04", "Chandigarh"], ["05", "Uttarakhand"],
+    ["06", "Haryana"], ["07", "Delhi"], ["08", "Rajasthan"], ["09", "Uttar Pradesh"], ["10", "Bihar"], ["11", "Sikkim"],
+    ["12", "Arunachal Pradesh"], ["13", "Nagaland"], ["14", "Manipur"], ["15", "Mizoram"], ["16", "Tripura"], ["17", "Meghalaya"],
+    ["18", "Assam"], ["19", "West Bengal"], ["20", "Jharkhand"], ["21", "Odisha"], ["22", "Chhattisgarh"], ["23", "Madhya Pradesh"],
+    ["24", "Gujarat"], ["26", "Dadra & Nagar Haveli and Daman & Diu"], ["27", "Maharashtra"], ["29", "Karnataka"], ["30", "Goa"],
+    ["31", "Lakshadweep"], ["32", "Kerala"], ["33", "Tamil Nadu"], ["34", "Puducherry"], ["35", "Andaman & Nicobar Islands"],
+    ["36", "Telangana"], ["37", "Andhra Pradesh"], ["38", "Ladakh"], ["97", "Other Territory"],
+];
+const stateName = (code) => GST_STATES.find(([c]) => c === code)?.[1] || code;
 
 const loadSettings = () => {
     try {
@@ -67,6 +106,11 @@ const fmtDate = (v) => {
     return isNaN(d) ? v : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 };
 let rowSeq = 1;
+const chargeAmount = (c, itemsSub) => {
+    const v = num(c.value);
+    const amt = c.mode === "pct" ? round2((itemsSub * v) / 100) : round2(v);
+    return c.sign < 0 ? -amt : amt;
+};
 
 const saveBlob = async (blob, fileName) => {
     const touch = window.matchMedia?.("(pointer: coarse)").matches;
@@ -191,6 +235,9 @@ export default function EnquiryQuotation() {
     const [reference, setReference] = useState("");
     const [narration, setNarration] = useState("");
     const [taxMode, setTaxMode] = useState("auto"); // auto | intra | inter | none
+    const [charges, setCharges] = useState([]); // {id, name, ledger, sign, mode: amt|pct, value, gst}
+    const [showChargeSetup, setShowChargeSetup] = useState(false);
+    const [deliveryState, setDeliveryState] = useState(""); // GST state code of the delivery address; "" = party's state
 
     const [recordId, setRecordId] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -198,6 +245,14 @@ export default function EnquiryQuotation() {
     const [history, setHistory] = useState([]);
     const [masters, setMasters] = useState({ ledgers: [], godowns: [] });
     const [mastersState, setMastersState] = useState(""); // "", "loading", "ok", error text
+
+    // opened from Enquiry Capture: /enquiryquotation?enquiry=<id>
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [linked, setLinked] = useState(null); // the enquiry_report row
+    const [linkedState, setLinkedState] = useState(""); // "", "loading", "ready", "done", error text
+    const linkedRef = useRef(null);
+    linkedRef.current = linked;
+    const enquiryNarration = () => (linkedRef.current?.enquiry_no ? `Enquiry ${linkedRef.current.enquiry_no}` : "");
 
     const fileInput = useRef(null);
     const cameraInput = useRef(null);
@@ -389,7 +444,8 @@ export default function EnquiryQuotation() {
                 info.project ? `Project: ${info.project}` : "",
                 info.place && info.place !== info.project ? `Delivery: ${info.place}` : "",
             ].filter(Boolean);
-            setNarration((n) => n || parts.join(", "));
+            const base = enquiryNarration();
+            setNarration((n) => (!n || n === base ? [base, ...parts].filter(Boolean).join(", ") : n));
         }
 
         // party from a GSTIN printed on the enquiry
@@ -404,6 +460,7 @@ export default function EnquiryQuotation() {
                 ? `${isPo && info.number ? `Purchase order ${info.number}: ` : ""}${newRows.length} item lines found, ${found} matched to stock items. Check the yellow and red ones.`
                 : "No item lines were found in this enquiry. Try a clearer photo, or paste the text.",
         });
+        return { rows: newRows.length, gstinFound: gstins.length > 0 };
     };
 
     const readFile = async (f) => {
@@ -413,24 +470,28 @@ export default function EnquiryQuotation() {
         setRecordId(null);
         setMessage(null);
         setReference("");
-        setNarration("");
+        setNarration(enquiryNarration());
         setParty(null);
         setPartyQuery("");
         setPartyRates({});
+        setCharges([]);
+        setDeliveryState("");
         setReading(true);
+        let result = null;
         try {
             const r = await extractDocumentText(f, {
                 onProgress: ({ page, total, stage }) =>
                     setProgress(stage === "ocr" ? `Reading ${total > 1 ? `page ${page} of ${total} ` : ""}with OCR… (photos take a few seconds)` : `Reading page ${page} of ${total}…`),
                 askPassword: (wrong) => window.prompt(wrong ? "Wrong password. Enter the PDF password:" : "This PDF is protected. Enter its password:"),
             });
-            processText(r.text);
+            result = processText(r.text);
         } catch (err) {
             setMessage({ type: "error", text: err.message || "Could not read this file." });
         } finally {
             setReading(false);
             setProgress("");
         }
+        return result;
     };
 
     const onPick = (e) => {
@@ -475,6 +536,7 @@ export default function EnquiryQuotation() {
     const chooseParty = async (p) => {
         setParty(p);
         setPartyQuery(p.name);
+        setDeliveryState(""); // follows the new party until changed
         setPartyResults([]);
         let rates = {};
         try {
@@ -487,6 +549,84 @@ export default function EnquiryQuotation() {
         setRows((rs) => rs.map((r) => (r.item ? rowFromItem(r, r.item, rates) : r)));
     };
 
+    // the enquiry's customer name: choose it when only one ledger matches, else show the matches
+    const findPartyByName = async (name) => {
+        const q = String(name || "").trim();
+        if (q.length < 2) return;
+        try {
+            const res = await apiFetch(`${API}?action=parties&q=${encodeURIComponent(q)}`);
+            const list = (await res.json()).data || [];
+            const exact = list.filter((p) => p.name.trim().toLowerCase() === q.toLowerCase());
+            if (list.length === 1 || exact.length === 1) chooseParty(exact[0] || list[0]);
+            else setPartyQuery(q);
+        } catch (err) {
+            console.error(err);
+            setPartyQuery(q);
+        }
+    };
+
+    /* ---------- opened from Enquiry Capture ---------- */
+    const enquiryId = searchParams.get("enquiry");
+    useEffect(() => {
+        if (!enquiryId) {
+            setLinked(null);
+            setLinkedState("");
+            return;
+        }
+        let gone = false;
+        setLinkedState("loading");
+        (async () => {
+            try {
+                const res = await apiFetch(`${ENQUIRY_API}?id=${encodeURIComponent(enquiryId)}`);
+                const json = await res.json();
+                if (!json.data) throw new Error(json.message || "Enquiry not found");
+                if (!gone) {
+                    setLinked(json.data);
+                    setLinkedState("ready");
+                }
+            } catch (err) {
+                if (!gone) setLinkedState(`Could not open the enquiry: ${err.message}`);
+            }
+        })();
+        return () => {
+            gone = true;
+        };
+    }, [enquiryId]);
+
+    const readAttachment = async (f) => {
+        setReading(true);
+        setProgress(`Opening ${f.original_name || "attachment"}…`);
+        try {
+            const res = await apiFetch(attachmentUrl(f));
+            const blob = await res.blob();
+            const name = f.original_name || "enquiry";
+            return await readFile(new File([blob], name, { type: blob.type || f.file_type || "" }));
+        } catch (err) {
+            setReading(false);
+            setProgress("");
+            setMessage({ type: "error", text: `Could not open ${f.original_name || "the attachment"}: ${err.message}` });
+            return null;
+        }
+    };
+
+    // once the enquiry and the stock items are both loaded: read it and fill the form
+    useEffect(() => {
+        if (linkedState !== "ready" || !linked || !matcher) return;
+        setLinkedState("done");
+        (async () => {
+            setReference("");
+            setNarration(enquiryNarration());
+            const files = (Array.isArray(linked.attachments) ? linked.attachments : []).filter(isReadable);
+            let result = files.length ? await readAttachment(files[0]) : null;
+            // nothing usable in the attachment: use the enquiry's description
+            if ((!result || !result.rows) && String(linked.description || "").trim()) {
+                result = processText(linked.description);
+            }
+            if (!result?.gstinFound) findPartyByName(linked.customer_name);
+        })();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linkedState, linked, matcher]);
+
     /* ---------- rows ---------- */
     const updateRow = (id, patch) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
     const pickItem = (id, item) =>
@@ -498,24 +638,81 @@ export default function EnquiryQuotation() {
             { id: rowSeq++, raw: "", description: "", qty: 1, enquiryUnit: "", candidates: [], confidence: "none", discount: 0, rate: "", unit: "Nos", gst: 18, item: null },
         ]);
 
+    /* ---------- other charges / discount ---------- */
+    const chargeTypes = settings.chargeTypes || [];
+    const guessLedger = (name) => {
+        if (!name) return "";
+        const exact = masters.ledgers.find((l) => l.name.toLowerCase() === name.toLowerCase());
+        if (exact) return exact.name;
+        const hint = CHARGE_HINTS.find(([nameRe]) => nameRe.test(name));
+        const hit = hint && masters.ledgers.find((l) => hint[1].test(l.name));
+        return hit ? hit.name : "";
+    };
+    const setChargeTypes = (list) => updateSettings({ chargeTypes: list });
+    const updateChargeType = (i, patch) => setChargeTypes(chargeTypes.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+    const openChargeSetup = () => {
+        setShowChargeSetup(true);
+        if (!masters.ledgers.length && mastersState !== "loading") loadMasters({ fillEmpty: false });
+    };
+    // fill in ledgers for charge types that have none, once the names come from Tally
+    useEffect(() => {
+        if (!masters.ledgers.length) return;
+        const list = settings.chargeTypes || [];
+        if (!list.some((t) => !t.ledger && guessLedger(t.name))) return;
+        updateSettings({ chargeTypes: list.map((t) => (t.ledger ? t : { ...t, ledger: guessLedger(t.name) })) });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [masters]);
+
+    const addCharge = (type) => {
+        if (!masters.ledgers.length && mastersState !== "loading") loadMasters({ fillEmpty: false });
+        const itemGst = Math.max(0, ...rows.map((r) => num(r.gst))) || 18;
+        setCharges((cs) => [
+            ...cs,
+            {
+                id: chargeSeq++,
+                name: type.name,
+                ledger: type.ledger || guessLedger(type.name),
+                sign: type.sign < 0 ? -1 : 1,
+                mode: type.mode === "pct" ? "pct" : "amt",
+                value: "",
+                gst: String(type.gst ?? "").trim() === "" ? itemGst : num(type.gst),
+            },
+        ]);
+    };
+    const updateCharge = (id, patch) => setCharges((cs) => cs.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+    const removeCharge = (id) => setCharges((cs) => cs.filter((c) => c.id !== id));
+
     /* ---------- totals ---------- */
+    // Place of supply = the state goods are delivered to. Same state as ours: CGST + SGST, else IGST.
     const partyState = (party?.gstin || "").slice(0, 2);
-    const tax = taxMode !== "auto" ? taxMode : partyState && partyState !== settings.ownStateCode ? "inter" : "intra";
+    const supplyState = deliveryState || partyState || settings.ownStateCode;
+    const tax = taxMode !== "auto" ? taxMode : supplyState !== settings.ownStateCode ? "inter" : "intra";
     const totals = useMemo(() => {
-        let sub = 0;
+        let itemsSub = 0;
         let rawTax = 0;
         rows.forEach((r) => {
             const amt = round2(num(r.qty) * num(r.rate) * (1 - num(r.discount) / 100));
-            sub += amt;
+            itemsSub += amt;
             if (tax !== "none") rawTax += (amt * num(r.gst)) / 100;
         });
-        sub = round2(sub);
+        itemsSub = round2(itemsSub);
+        // charges are part of the taxable value (GST on handling / transport; a discount lowers it)
+        const chargeAmts = charges.map((c) => chargeAmount(c, itemsSub));
+        charges.forEach((c, i) => {
+            if (tax !== "none") rawTax += (chargeAmts[i] * num(c.gst)) / 100;
+        });
+        const sub = round2(itemsSub + chargeAmts.reduce((a, b) => a + b, 0));
         // same rounding as the server / Tally: CGST and SGST each rounded
         const taxAmt = tax === "intra" ? round2(round2(rawTax / 2) * 2) : round2(rawTax);
         const before = round2(sub + taxAmt);
         const total = settings.roundOffLedger ? Math.round(before) : before;
-        return { sub, tax: taxAmt, round: round2(total - before), total };
-    }, [rows, tax, settings.roundOffLedger]);
+        return { itemsSub, chargeAmts, sub, tax: taxAmt, round: round2(total - before), total };
+    }, [rows, charges, tax, settings.roundOffLedger]);
+
+    const chargesPayload = () =>
+        charges
+            .map((c, i) => ({ name: c.name, ledger: c.ledger, amount: totals.chargeAmts[i], gst: num(c.gst) }))
+            .filter((c) => c.amount !== 0);
 
     /* ---------- save / learn / Tally ---------- */
     const linesPayload = () =>
@@ -542,6 +739,10 @@ export default function EnquiryQuotation() {
             if (!r.item) p.push(`Line ${i + 1}: choose a stock item`);
             else if (!num(r.qty)) p.push(`Line ${i + 1}: quantity`);
             else if (!num(r.rate)) p.push(`Line ${i + 1}: rate`);
+        });
+        charges.forEach((c, i) => {
+            if (!totals.chargeAmts[i]) return; // empty charge lines are ignored
+            if (!c.ledger.trim()) p.push(`${c.name || "Charge"}: choose the Tally ledger`);
         });
         return p;
     };
@@ -572,8 +773,10 @@ export default function EnquiryQuotation() {
             fd.append("file_name", file.name);
         }
         fd.append("party", party?.name || "");
+        if (linked?.id) fd.append("enquiry_id", String(linked.id));
         fd.append("reference", reference);
         fd.append("items", JSON.stringify(linesPayload()));
+        fd.append("charges", JSON.stringify(chargesPayload()));
         fd.append("text", enquiryText);
         fd.append("total", String(totals.total));
         fd.append("created_by", user.name);
@@ -594,11 +797,16 @@ export default function EnquiryQuotation() {
         sales_ledger: settings.salesLedger,
         godown: settings.godown,
         tax,
+        place_of_supply: stateName(supplyState),
+        place_of_supply_code: supplyState,
         cgst_ledger: settings.cgstLedger,
         sgst_ledger: settings.sgstLedger,
         igst_ledger: settings.igstLedger,
         round_off_ledger: settings.roundOffLedger,
         lines: linesPayload(),
+        // [{name, ledger, amount (negative = discount), gst}]; taxable, added after the items
+        charges: chargesPayload(),
+        total: totals.total,
     });
 
     const sendToTally = async (mode = "push", force = false) => {
@@ -611,7 +819,7 @@ export default function EnquiryQuotation() {
             }
             return;
         }
-        if (mode === "push" && !force && !window.confirm(`Create a ${settings.voucherType} in Tally for ${party.name}, ${rows.length} items, ₹${money(totals.total)}?`)) return;
+        if (mode === "push" && !force && !window.confirm(`Create a ${settings.voucherType} in Tally for ${party.name}, ${rows.length} items${charges.some((c, i) => totals.chargeAmts[i]) ? " + charges" : ""}, ₹${money(totals.total)}?`)) return;
 
         setBusy(true);
         setMessage(null);
@@ -620,7 +828,7 @@ export default function EnquiryQuotation() {
             const id = mode === "push" ? await saveRecord() : recordId;
             let res;
             try {
-                res = await apiFetch(API, { method: "POST", body: JSON.stringify({ action: "tally", mode, id, force, order: orderPayload() }) });
+                res = await apiFetch(API, { method: "POST", body: JSON.stringify({ action: "tally", mode, id, force, enquiry_id: linked?.id || null, order: orderPayload() }) });
             } catch (err) {
                 if (/already sent to Tally/i.test(err.message) && window.confirm(`${err.message}\n\nSend it again?`)) {
                     setBusy(false);
@@ -633,7 +841,15 @@ export default function EnquiryQuotation() {
                 await saveBlob(new Blob([json.xml], { type: "application/xml" }), `SalesOrder_${(party?.name || "enquiry").replace(/[^\w]+/g, "_")}.xml`);
                 setMessage({ type: "ok", text: "Tally XML downloaded. In Tally: Import > Transactions, and choose this file." });
             } else {
-                setMessage({ type: "ok", text: `${json.message}${json.order_no ? ` (${json.order_no})` : ""}: ₹${money(json.total)}. It will appear in Quotation Wise after the next Tally sync.` });
+                const toEnquiry = linked
+                    ? json.enquiry_linked
+                        ? ` Added to enquiry ${linked.enquiry_no}.`
+                        : ` Could not read the quotation number back from Tally; enter it on enquiry ${linked.enquiry_no} in Enquiry Capture.`
+                    : "";
+                setMessage({ type: "ok", text: `${json.message}${json.order_no ? ` (${json.order_no})` : ""}: ₹${money(json.total)}.${toEnquiry} It will appear in Quotation Wise after the next Tally sync.` });
+                if (linked && json.enquiry_linked && json.order_no) {
+                    setLinked((l) => (l ? { ...l, sales_order_no: [l.sales_order_no, json.order_no].filter(Boolean).join(", ") } : l));
+                }
             }
         } catch (err) {
             setMessage({ type: "error", text: err.message });
@@ -653,8 +869,11 @@ export default function EnquiryQuotation() {
         setOrderNo("");
         setReference("");
         setNarration("");
+        setCharges([]);
+        setDeliveryState("");
         setRecordId(null);
         setMessage(null);
+        if (enquiryId) setSearchParams({}, { replace: true });
     };
 
     const matched = rows.filter((r) => r.item).length;
@@ -686,6 +905,55 @@ export default function EnquiryQuotation() {
                 </div>
                 {itemsError && <div className="mb-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-2">Could not load stock items: {itemsError}</div>}
 
+                {/* ---------- the enquiry from Enquiry Capture ---------- */}
+                {enquiryId && (
+                    <div className="mb-4 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm">
+                        {linkedState === "loading" && (
+                            <span className="inline-flex items-center gap-2 text-indigo-800"><Loader2 size={16} className="animate-spin" /> Opening the enquiry…</span>
+                        )}
+                        {linked && (
+                            <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+                                <div className="min-w-0">
+                                    <div className="font-semibold text-indigo-900">
+                                        Enquiry {linked.enquiry_no} · {linked.customer_name || "—"}
+                                    </div>
+                                    <div className="text-xs text-indigo-800/80">
+                                        {[fmtDate(linked.enquiry_date), linked.phone_number, linked.brought_by && `brought by ${linked.brought_by}`].filter(Boolean).join(" · ")}
+                                    </div>
+                                    {linked.description && <div className="mt-1 text-xs text-gray-700 line-clamp-2 whitespace-pre-line">{linked.description}</div>}
+                                    {linked.sales_order_no && (
+                                        <div className="mt-1 text-xs font-semibold text-amber-800">Quotation already on this enquiry: {linked.sales_order_no}</div>
+                                    )}
+                                </div>
+                                {(linked.attachments || []).filter(isReadable).length > 0 && (
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {(linked.attachments || []).filter(isReadable).map((f, i) => (
+                                            <button
+                                                key={f.id || f.stored_name || i}
+                                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${file?.name === f.original_name ? "border-indigo-400 bg-white font-semibold" : "border-indigo-200 bg-white/60 hover:bg-white"}`}
+                                                title="Read this file"
+                                                disabled={reading || !matcher}
+                                                onClick={() => readAttachment(f)}
+                                            >
+                                                <Paperclip size={12} /> {f.original_name || "Attachment"}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                <Link to="/enquiryreport" className="ml-auto inline-flex items-center gap-1 text-xs text-indigo-700 underline">
+                                    <ArrowLeft size={14} /> Enquiry Capture
+                                </Link>
+                            </div>
+                        )}
+                        {linkedState && !["loading", "ready", "done"].includes(linkedState) && <span className="text-red-700">{linkedState}</span>}
+                    </div>
+                )}
+
+                <datalist id="eq-sales-ledgers">{(salesLedgers.length ? salesLedgers : masters.ledgers).map((l) => <option key={l.name} value={l.name}>{l.group}</option>)}</datalist>
+                <datalist id="eq-tax-ledgers">{(taxLedgers.length ? taxLedgers : masters.ledgers).map((l) => <option key={l.name} value={l.name}>{l.group}</option>)}</datalist>
+                <datalist id="eq-all-ledgers">{masters.ledgers.map((l) => <option key={l.name} value={l.name}>{l.group}</option>)}</datalist>
+                <datalist id="eq-godowns">{masters.godowns.map((g) => <option key={g.name} value={g.name} />)}</datalist>
+
                 {/* ---------- settings ---------- */}
                 {showSettings && (
                     <div className="mb-4 bg-white border border-gray-200 rounded-2xl p-4 shadow-sm">
@@ -700,10 +968,6 @@ export default function EnquiryQuotation() {
                         {mastersState && !["loading", "ok"].includes(mastersState) && (
                             <p className="mb-2 text-xs text-amber-700">Could not load names from Tally: {mastersState}. You can type them.</p>
                         )}
-                        <datalist id="eq-sales-ledgers">{(salesLedgers.length ? salesLedgers : masters.ledgers).map((l) => <option key={l.name} value={l.name}>{l.group}</option>)}</datalist>
-                        <datalist id="eq-tax-ledgers">{(taxLedgers.length ? taxLedgers : masters.ledgers).map((l) => <option key={l.name} value={l.name}>{l.group}</option>)}</datalist>
-                        <datalist id="eq-all-ledgers">{masters.ledgers.map((l) => <option key={l.name} value={l.name}>{l.group}</option>)}</datalist>
-                        <datalist id="eq-godowns">{masters.godowns.map((g) => <option key={g.name} value={g.name} />)}</datalist>
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                             <Labeled label="Voucher type"><input className={input} value={settings.voucherType} onChange={(e) => updateSettings({ voucherType: e.target.value })} /></Labeled>
                             <Labeled label="Sales ledger"><input className={input} list="eq-sales-ledgers" value={settings.salesLedger} onChange={(e) => updateSettings({ salesLedger: e.target.value })} placeholder="e.g. Sales GST" /></Labeled>
@@ -815,6 +1079,21 @@ export default function EnquiryQuotation() {
                             <Labeled label="Order no (empty = Tally numbers it)"><input className={input} value={orderNo} onChange={(e) => setOrderNo(e.target.value)} /></Labeled>
                             <Labeled label="Customer ref / enquiry no"><input className={input} value={reference} onChange={(e) => setReference(e.target.value)} /></Labeled>
                             <Labeled label="Narration" className="sm:col-span-2 lg:col-span-3"><input className={input} value={narration} onChange={(e) => setNarration(e.target.value)} /></Labeled>
+                            <Labeled label="Delivery state (place of supply)">
+                                <select
+                                    className={`${input} ${supplyState !== settings.ownStateCode ? "border-amber-400" : ""}`}
+                                    value={supplyState}
+                                    onChange={(e) => setDeliveryState(e.target.value === partyState ? "" : e.target.value)}
+                                >
+                                    {GST_STATES.map(([c, n]) => (
+                                        <option key={c} value={c}>{c} · {n}{c === partyState ? " (party)" : ""}</option>
+                                    ))}
+                                </select>
+                                <span className="text-[11px] text-gray-500">
+                                    {supplyState === settings.ownStateCode ? "Same state: CGST + SGST" : "Other state: IGST"}
+                                    {deliveryState && deliveryState !== partyState ? " · changed from party's state" : ""}
+                                </span>
+                            </Labeled>
                             <Labeled label="GST">
                                 <select className={input} value={taxMode} onChange={(e) => setTaxMode(e.target.value)}>
                                     <option value="auto">Auto ({tax === "inter" ? "IGST" : "CGST + SGST"})</option>
@@ -892,8 +1171,72 @@ export default function EnquiryQuotation() {
                             })}
                         </div>
 
+                        {/* ---------- other charges / discount (optional) ---------- */}
+                        <div className="mt-4 border-t pt-3">
+                            <div className="flex flex-wrap items-center gap-2 mb-2">
+                                <h4 className="font-semibold text-gray-700 text-sm mr-1">Other charges / discount <span className="font-normal text-gray-400">(only if needed)</span></h4>
+                                {chargeTypes.map((t, i) => (
+                                    <button key={`${t.name}-${i}`} className={`text-xs rounded-full px-3 py-1 border ${t.sign < 0 ? "border-rose-200 text-rose-700 hover:bg-rose-50" : "border-gray-200 text-gray-700 hover:bg-gray-50"}`} onClick={() => addCharge(t)}>
+                                        <Plus size={12} className="inline -mt-0.5" /> {t.name || "Charge"}
+                                    </button>
+                                ))}
+                                <button className="text-xs rounded-full px-3 py-1 border border-dashed border-gray-300 text-gray-600 hover:bg-gray-50" onClick={() => addCharge({ name: "", sign: 1, mode: "amt", gst: "" })}>
+                                    <Plus size={12} className="inline -mt-0.5" /> Other
+                                </button>
+                                <button className="ml-auto text-xs text-blue-700 inline-flex items-center gap-1" onClick={openChargeSetup}>
+                                    <Settings size={14} /> Charges setup
+                                </button>
+                            </div>
+                            {charges.length > 0 && (
+                                <div className="space-y-2">
+                                    <div className="hidden lg:grid grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_90px_110px_70px_110px_36px] gap-2 text-[11px] font-semibold text-gray-500 px-1">
+                                        <div>Charge</div><div>Tally ledger</div><div>Type</div><div>Value</div><div>GST %</div><div className="text-right">Amount</div><div />
+                                    </div>
+                                    {charges.map((c, i) => (
+                                        <div key={c.id} className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1.6fr)_90px_110px_70px_110px_36px] gap-2 items-start px-1">
+                                            <div className="col-span-3 sm:col-span-3 lg:col-span-1 flex items-center gap-2">
+                                                <select className={`${input} w-14 shrink-0 px-1`} value={c.sign} title="Add to the total, or less (discount)" onChange={(e) => updateCharge(c.id, { sign: Number(e.target.value) })}>
+                                                    <option value={1}>+</option>
+                                                    <option value={-1}>−</option>
+                                                </select>
+                                                <input className={input} value={c.name} placeholder="e.g. Handling Charges" onChange={(e) => updateCharge(c.id, { name: e.target.value })} />
+                                                <button className="lg:hidden p-1 rounded hover:bg-red-50 text-red-500" title="Remove" onClick={() => removeCharge(c.id)}><Trash2 size={16} /></button>
+                                            </div>
+                                            <Labeled label="Tally ledger" className="col-span-3 sm:col-span-3 lg:col-span-1 lg:[&>span]:hidden">
+                                                <input className={`${input} ${c.ledger.trim() || !totals.chargeAmts[i] ? "" : "border-red-400"}`} list="eq-all-ledgers" value={c.ledger} placeholder="Ledger name as in Tally" onChange={(e) => updateCharge(c.id, { ledger: e.target.value })} />
+                                            </Labeled>
+                                            <Labeled label="Type" className="lg:[&>span]:hidden">
+                                                <select className={input} value={c.mode} onChange={(e) => updateCharge(c.id, { mode: e.target.value })}>
+                                                    <option value="amt">₹ amount</option>
+                                                    <option value="pct">% of items</option>
+                                                </select>
+                                            </Labeled>
+                                            <Labeled label={c.mode === "pct" ? "Percent" : "Amount"} className="lg:[&>span]:hidden">
+                                                <input inputMode="decimal" className={input} value={c.value} placeholder={c.mode === "pct" ? "%" : "₹"} onChange={(e) => updateCharge(c.id, { value: e.target.value })} />
+                                            </Labeled>
+                                            <Labeled label="GST %" className="lg:[&>span]:hidden">
+                                                <input inputMode="decimal" className={input} value={c.gst} onChange={(e) => updateCharge(c.id, { gst: e.target.value })} />
+                                            </Labeled>
+                                            <div className={`text-right font-mono text-sm pt-5 lg:pt-1.5 ${totals.chargeAmts[i] < 0 ? "text-rose-700" : ""}`}>{money(totals.chargeAmts[i])}</div>
+                                            <button className="hidden lg:block p-1.5 rounded hover:bg-red-50 text-red-500 justify-self-end" title="Remove" onClick={() => removeCharge(c.id)}><Trash2 size={16} /></button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
                         {/* totals */}
                         <div className="mt-4 flex flex-col items-end gap-1 text-sm">
+                            {charges.some((c, i) => totals.chargeAmts[i]) && (
+                                <>
+                                    <div className="flex gap-6"><span className="text-gray-500">Items</span><span className="font-mono w-32 text-right">{money(totals.itemsSub)}</span></div>
+                                    {charges.map((c, i) =>
+                                        totals.chargeAmts[i] ? (
+                                            <div key={c.id} className="flex gap-6"><span className="text-gray-500">{c.name || "Charge"}</span><span className="font-mono w-32 text-right">{money(totals.chargeAmts[i])}</span></div>
+                                        ) : null
+                                    )}
+                                </>
+                            )}
                             <div className="flex gap-6"><span className="text-gray-500">Taxable</span><span className="font-mono w-32 text-right">{money(totals.sub)}</span></div>
                             {tax === "intra" && <div className="flex gap-6"><span className="text-gray-500">CGST + SGST</span><span className="font-mono w-32 text-right">{money(totals.tax)}</span></div>}
                             {tax === "inter" && <div className="flex gap-6"><span className="text-gray-500">IGST</span><span className="font-mono w-32 text-right">{money(totals.tax)}</span></div>}
@@ -908,6 +1251,54 @@ export default function EnquiryQuotation() {
                             <button className={`${btn} bg-emerald-600 text-white`} onClick={() => sendToTally("push")} disabled={busy || !rows.length}>
                                 {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} Create Sales Order in Tally
                             </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* ---------- charges setup window ---------- */}
+                {showChargeSetup && (
+                    <div className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && setShowChargeSetup(false)}>
+                        <div className="bg-white w-full sm:max-w-3xl max-h-[90vh] overflow-auto rounded-t-2xl sm:rounded-2xl shadow-xl p-4">
+                            <div className="flex items-center gap-2 mb-1">
+                                <h3 className="font-bold text-gray-800">Charges setup</h3>
+                                <button className="ml-auto text-xs text-blue-700 inline-flex items-center gap-1" onClick={() => loadMasters({ fillEmpty: false })} disabled={mastersState === "loading"}>
+                                    {mastersState === "loading" ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                                    {masters.ledgers.length ? `${masters.ledgers.length} ledgers from Tally` : "Load ledgers from Tally"}
+                                </button>
+                                <button onClick={() => setShowChargeSetup(false)} className="p-1 rounded hover:bg-gray-100"><X size={16} /></button>
+                            </div>
+                            <p className="text-xs text-gray-500 mb-3">
+                                The charges you use on quotations. Each one shows as a button under the items; add it only when a quotation needs it.
+                                Saved on this device. GST % empty = same as the items.
+                            </p>
+                            <div className="hidden sm:grid grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_90px_110px_70px_36px] gap-2 text-[11px] font-semibold text-gray-500 px-1 mb-1">
+                                <div>Name on quotation</div><div>Tally ledger</div><div>Add / less</div><div>Entered as</div><div>GST %</div><div />
+                            </div>
+                            <div className="space-y-2">
+                                {chargeTypes.map((t, i) => (
+                                    <div key={i} className="grid grid-cols-2 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_90px_110px_70px_36px] gap-2 items-center border sm:border-0 rounded-lg p-2 sm:p-0">
+                                        <input className={`${input} col-span-2 sm:col-span-1`} value={t.name} placeholder="e.g. Handling Charges" onChange={(e) => updateChargeType(i, { name: e.target.value })} />
+                                        <input className={`${input} col-span-2 sm:col-span-1 ${t.ledger ? "" : "border-amber-400"}`} list="eq-all-ledgers" value={t.ledger} placeholder="Ledger name as in Tally" onChange={(e) => updateChargeType(i, { ledger: e.target.value })} />
+                                        <select className={input} value={t.sign < 0 ? -1 : 1} onChange={(e) => updateChargeType(i, { sign: Number(e.target.value) })}>
+                                            <option value={1}>+ Add</option>
+                                            <option value={-1}>− Less</option>
+                                        </select>
+                                        <select className={input} value={t.mode === "pct" ? "pct" : "amt"} onChange={(e) => updateChargeType(i, { mode: e.target.value })}>
+                                            <option value="amt">₹ amount</option>
+                                            <option value="pct">% of items</option>
+                                        </select>
+                                        <input inputMode="decimal" className={input} value={t.gst ?? ""} placeholder="auto" onChange={(e) => updateChargeType(i, { gst: e.target.value.replace(/[^\d.]/g, "") })} />
+                                        <button className="p-1.5 rounded hover:bg-red-50 text-red-500 justify-self-end" title="Remove" onClick={() => setChargeTypes(chargeTypes.filter((_, j) => j !== i))}><Trash2 size={16} /></button>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                <button className={`${btn} bg-gray-100 text-gray-700 px-3 py-1.5`} onClick={() => setChargeTypes([...chargeTypes, { name: "", ledger: "", sign: 1, mode: "amt", gst: "" }])}>
+                                    <Plus size={16} /> Add charge type
+                                </button>
+                                <button className="text-xs text-gray-500 underline" onClick={() => window.confirm("Put back the default charge list?") && setChargeTypes(DEFAULTS.chargeTypes)}>Reset to defaults</button>
+                                <button className={`${btn} bg-blue-600 text-white ml-auto`} onClick={() => setShowChargeSetup(false)}>Done</button>
+                            </div>
                         </div>
                     </div>
                 )}

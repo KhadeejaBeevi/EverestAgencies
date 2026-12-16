@@ -1,93 +1,94 @@
-import React, { lazy, Suspense } from "react";
+import React, { Suspense, useEffect } from "react";
+import { lazyPage, prefetchAllPages } from "./utils/lazyPage";
 import './index.css';
 import { ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import UserDashboard from './components/UserDashboard/UserDashboard';
+const UserDashboard = lazyPage(() => import("./components/UserDashboard/UserDashboard"));
 import Home from './components/Home/Home';
 import UserLogin from './components/UserLogin/UserLogin';
-import DashboardLayout from './pages/components/DashboardLayout';
-import Datapage from './pages/components/Datapage';
-import Sales from './pages/components/Salesimage';
-import AdminDashboard from './components/AdminDashboard/AdminDashboard';
-import CreateUser from './components/CreateUser/CreateUser';
-import Sidebarbanner from './pages/Checkstockcomp/Sidebar';
-import ProductList from './pages/Checkstockcomp/ProductListGodown';
-import Salescrm from './pages/CRM/Salescrm';
-import NewParty from './pages/newpartydetails/partydetailpage';
-import CRMstock from './pages/CRMstockitem/maincrmpg';
-import KsebUserDashboard from './components/KsebUserDashboard/KsebUserDashboard';
-import PostDatedCheques from './components/postdatedCheques/postdatedCheques';
-import CreateKsebUser from './components/CreateKsebUser/CreateKsebUser';
-import KsebDirectory from './pages/kseb/KsebDirectory';
-import CallHistory from './pages/kseb/CallHistory';
-import CallEntry from './pages/kseb/CallEntry';
-import Attendance from './pages/kseb/Attendance';
-import ViewAttendance from "./components/ViewAttendance/ViewAttendance";
-import NewKsebLead from './pages/kseb/NewKsebLead';
-import ExcelSplit from './pages/kseb/SplitExcel';
-import CreateSalesUser from './components/CreateSalesUser/CreateSalesUser';
-import SalesUserDashboard from './components/SalesUserDashboard/SalesUserDashboard';
-import SalesOrders from './pages/Sales/SalesOrders';
-import SiteVisit from './pages/kseb/SiteVisit';
-import LRPage from './pages/Sales/LorryReceipt';
-import KsebDirectoryTable from './pages/kseb/KsebDirectoryTable';
-import TravelPlanWidget from './pages/kseb/TravelPlanWidget';
-import SolarNewLeads from './pages/Solar/SolarNewLeads';
-import AIChatbot from './AIChatbot';
-import TenderDetails from "./pages/kseb/TenderDetails";
+const DashboardLayout = lazyPage(() => import("./pages/components/DashboardLayout"));
+const Datapage = lazyPage(() => import("./pages/components/Datapage"));
+const Sales = lazyPage(() => import("./pages/components/Salesimage"));
+const AdminDashboard = lazyPage(() => import("./components/AdminDashboard/AdminDashboard"));
+const CreateUser = lazyPage(() => import("./components/CreateUser/CreateUser"));
+const Sidebarbanner = lazyPage(() => import("./pages/Checkstockcomp/Sidebar"));
+const ProductList = lazyPage(() => import("./pages/Checkstockcomp/ProductListGodown"));
+const Salescrm = lazyPage(() => import("./pages/CRM/Salescrm"));
+const NewParty = lazyPage(() => import("./pages/newpartydetails/partydetailpage"));
+const CRMstock = lazyPage(() => import("./pages/CRMstockitem/maincrmpg"));
+const KsebUserDashboard = lazyPage(() => import("./components/KsebUserDashboard/KsebUserDashboard"));
+const PostDatedCheques = lazyPage(() => import("./components/postdatedCheques/postdatedCheques"));
+const CreateKsebUser = lazyPage(() => import("./components/CreateKsebUser/CreateKsebUser"));
+const KsebDirectory = lazyPage(() => import("./pages/kseb/KsebDirectory"));
+const CallHistory = lazyPage(() => import("./pages/kseb/CallHistory"));
+const CallEntry = lazyPage(() => import("./pages/kseb/CallEntry"));
+const Attendance = lazyPage(() => import("./pages/kseb/Attendance"));
+const ViewAttendance = lazyPage(() => import("./components/ViewAttendance/ViewAttendance"));
+const NewKsebLead = lazyPage(() => import("./pages/kseb/NewKsebLead"));
+const ExcelSplit = lazyPage(() => import("./pages/kseb/SplitExcel"));
+const CreateSalesUser = lazyPage(() => import("./components/CreateSalesUser/CreateSalesUser"));
+const SalesUserDashboard = lazyPage(() => import("./components/SalesUserDashboard/SalesUserDashboard"));
+const SalesOrders = lazyPage(() => import("./pages/Sales/SalesOrders"));
+const SiteVisit = lazyPage(() => import("./pages/kseb/SiteVisit"));
+const LRPage = lazyPage(() => import("./pages/Sales/LorryReceipt"));
+const KsebDirectoryTable = lazyPage(() => import("./pages/kseb/KsebDirectoryTable"));
+const TravelPlanWidget = lazyPage(() => import("./pages/kseb/TravelPlanWidget"));
+const SolarNewLeads = lazyPage(() => import("./pages/Solar/SolarNewLeads"));
+const AIChatbot = lazyPage(() => import("./AIChatbot"));
+const TenderDetails = lazyPage(() => import("./pages/kseb/TenderDetails"));
 import Unauthorized from "./Unauthorized";
-import QuotationEntry from "./pages/Quotation/QuotationEntry";
-import TenderExecutive from "./pages/kseb/TenderExecutive";
-import SampleMonitoring from "./pages/kseb/SampleMonitoring";
-import ManageUsers from "./components/ManageUsers/ManageUsers";
-import MyProfile from "./components/MyProfile/MyProfile";
-import TableCompare from "./components/TableCompare/TableCompare";
+const QuotationEntry = lazyPage(() => import("./pages/Quotation/QuotationEntry"));
+const TenderExecutive = lazyPage(() => import("./pages/kseb/TenderExecutive"));
+const SampleMonitoring = lazyPage(() => import("./pages/kseb/SampleMonitoring"));
+const ManageUsers = lazyPage(() => import("./components/ManageUsers/ManageUsers"));
+const MyProfile = lazyPage(() => import("./components/MyProfile/MyProfile"));
+const TableCompare = lazyPage(() => import("./components/TableCompare/TableCompare"));
 import UserSessionManager from "./components/UserSessionManager";
-import UserActivityReport from "./components/UserActivityReport/UserActivityReport";
-import PageAccess from "./components/PageAccess/PageAccess";
+const UserActivityReport = lazyPage(() => import("./components/UserActivityReport/UserActivityReport"));
+const PageAccess = lazyPage(() => import("./components/PageAccess/PageAccess"));
 import ProtectedRoute from "./components/ProtectedRoute";
-import PrivacyPolicy from "./pages/PrivacyPolicy";
-import DeleteAccount from "./DeleteAccount";
-import POEntry from "./pages/kseb/PODetails/POEntry"
-import KsebEnquiry from "./pages/kseb/KsebEnquiry";
+const PrivacyPolicy = lazyPage(() => import("./pages/PrivacyPolicy"));
+const DeleteAccount = lazyPage(() => import("./DeleteAccount"));
+const POEntry = lazyPage(() => import("./pages/kseb/PODetails/POEntry"));
+const KsebEnquiry = lazyPage(() => import("./pages/kseb/KsebEnquiry"));
 // Lazy: pdf.js + OCR only load when this page is opened
-const EnquiryQuotation = lazy(() => import("./pages/EnquiryQuotation/EnquiryQuotation"));
+const EnquiryQuotation = lazyPage(() => import("./pages/EnquiryQuotation/EnquiryQuotation"));
 // WhatsApp Sales Desk and its public "Is this really us?" page
-const WhatsAppDesk = lazy(() => import("./pages/WhatsAppDesk/WhatsAppDesk"));
-const VerifyNumber = lazy(() => import("./pages/WhatsAppDesk/VerifyNumber"));
-import JobApplication from "./components/JobApplication/JobApplication";
-import JobApplicationResponse from "./components/JobApplication/JobApplicationResponse";
-import QuotationFollowup from "./pages/QuotationFollowup/QuotationFollowup";
-import EnquiryReport from "./components/SalesOrder/EnquiryReport/EnquiryReport";
-import QuotationWise from "./components/SalesOrder/QuotationWise/QuotationWise";
+const WhatsAppDesk = lazyPage(() => import("./pages/WhatsAppDesk/WhatsAppDesk"));
+const VerifyNumber = lazyPage(() => import("./pages/WhatsAppDesk/VerifyNumber"));
+const JobApplication = lazyPage(() => import("./components/JobApplication/JobApplication"));
+const JobApplicationResponse = lazyPage(() => import("./components/JobApplication/JobApplicationResponse"));
+const QuotationFollowup = lazyPage(() => import("./pages/QuotationFollowup/QuotationFollowup"));
+const EnquiryReport = lazyPage(() => import("./components/SalesOrder/EnquiryReport/EnquiryReport"));
+const QuotationWise = lazyPage(() => import("./components/SalesOrder/QuotationWise/QuotationWise"));
 import GlobalAlterationAlert from "./components/GlobalAlterationAlert";
 import QuotationReadyAlert from "./components/QuotationReadyAlert";
 import PoSupplyAlert from "./components/PoSupplyAlert";
 import KsebEnquiryAlert from "./components/KsebEnquiryAlert";
-import TelecallerReport from "./components/SalesOrder/TelecallerReport/TelecallerReport";
-import WhatsAppCenter from "./pages/WhatsAppCenter/WhatsAppCenter";
-import CustomerPO from "./components/SalesOrder/OrderDespatch/CustomerPO";
-import OrderToDespatch from "./components/SalesOrder/OrderDespatch/OrderToDespatch";
-import OrderToDelivery from "./components/SalesOrder/OrderToDelivery/OrderToDelivery";
-import KSEBInvoices from "./pages/kseb/KSEBInvoices";
-import KSEBOutstanding from "./pages/kseb/KSEBOutstanding";
-import KsebOverallSales from "./pages/kseb/KSEBOverallSales";
-import KsebLocationReport from "./pages/kseb/KsebLocationReport";
-import KsebDetailReport from "./pages/kseb/KsebDetailReport";
-import KsebDashboard from "./pages/kseb/KsebDashboard";
-import KsebIncentive from "./pages/kseb/KsebIncentive";
-import SolarCustomers from "./pages/Solar/SolarCustomers";
-import LeadContributionReport from "./pages/newpartydetails/LeadContributionReport";
-import LeadCallReport from "./pages/newpartydetails/LeadCallReport";
+const TelecallerReport = lazyPage(() => import("./components/SalesOrder/TelecallerReport/TelecallerReport"));
+const WhatsAppCenter = lazyPage(() => import("./pages/WhatsAppCenter/WhatsAppCenter"));
+const CustomerPO = lazyPage(() => import("./components/SalesOrder/OrderDespatch/CustomerPO"));
+const OrderToDespatch = lazyPage(() => import("./components/SalesOrder/OrderDespatch/OrderToDespatch"));
+const OrderToDelivery = lazyPage(() => import("./components/SalesOrder/OrderToDelivery/OrderToDelivery"));
+const KSEBInvoices = lazyPage(() => import("./pages/kseb/KSEBInvoices"));
+const KSEBOutstanding = lazyPage(() => import("./pages/kseb/KSEBOutstanding"));
+const KsebOverallSales = lazyPage(() => import("./pages/kseb/KSEBOverallSales"));
+const KsebLocationReport = lazyPage(() => import("./pages/kseb/KsebLocationReport"));
+const KsebDetailReport = lazyPage(() => import("./pages/kseb/KsebDetailReport"));
+const KsebDashboard = lazyPage(() => import("./pages/kseb/KsebDashboard"));
+const KsebIncentive = lazyPage(() => import("./pages/kseb/KsebIncentive"));
+const SolarCustomers = lazyPage(() => import("./pages/Solar/SolarCustomers"));
+const LeadContributionReport = lazyPage(() => import("./pages/newpartydetails/LeadContributionReport"));
+const LeadCallReport = lazyPage(() => import("./pages/newpartydetails/LeadCallReport"));
 import { SignedInOnly } from "./pages/newpartydetails/LeadGenReportGuard";
-import LedgerChanges from "./pages/LedgerChanges/LedgerChanges";
-import SalesSiteVisit from "./pages/Sales/SalesSiteVisit";
-import VrlBranchSearch from "./pages/Sales/VrlBranchSearch";
+const LedgerChanges = lazyPage(() => import("./pages/LedgerChanges/LedgerChanges"));
+const SalesSiteVisit = lazyPage(() => import("./pages/Sales/SalesSiteVisit"));
+const VrlBranchSearch = lazyPage(() => import("./pages/Sales/VrlBranchSearch"));
 import NotFound from "./NotFound";
-import GuestCatalog from "./pages/GuestCatalog/GuestCatalog";
-import GuestCatalogManage from "./pages/GuestCatalog/GuestCatalogManage";
-import Chat from "./pages/Chat/Chat";
+const GuestCatalog = lazyPage(() => import("./pages/GuestCatalog/GuestCatalog"));
+const GuestCatalogManage = lazyPage(() => import("./pages/GuestCatalog/GuestCatalogManage"));
+const Chat = lazyPage(() => import("./pages/Chat/Chat"));
 import ChatMessageAlert from "./pages/Chat/ChatMessageAlert";
 
 // Staff pop-up alerts. Hidden on the public guest page, so they never
@@ -107,7 +108,18 @@ function StaffAlerts() {
 }
 
 
+// Shown only for the very first moment a page file is still downloading.
+const PageFallback = () => (
+  <div className="min-h-screen flex items-center justify-center bg-gray-100">
+    <div className="h-10 w-10 rounded-full border-4 border-blue-200 border-t-blue-600 animate-spin" />
+  </div>
+);
+
 function App() {
+  // Once the first page is showing, fetch the other pages in the background
+  // so later page changes open instantly.
+  useEffect(() => { prefetchAllPages(); }, []);
+
   return (
     <Router>
       <UserSessionManager />
@@ -115,6 +127,7 @@ function App() {
       
 
       <StaffAlerts />
+      <Suspense fallback={<PageFallback />}>
       <Routes>
          <Route path="/" element={<Home />} /> {/* ✅ Home is now the first page */}
 
@@ -521,6 +534,7 @@ function App() {
 
 
       </Routes>
+      </Suspense>
 
       <ToastContainer />
 

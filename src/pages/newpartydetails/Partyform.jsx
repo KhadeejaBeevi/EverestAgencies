@@ -1750,59 +1750,63 @@ export default function PartyTable() {
           TABLE
       ====================================================== */}
 
-      <div className="w-full overflow-x-auto rounded-lg shadow border border-gray-300 bg-white">
+      <div className="w-full overflow-auto max-h-[calc(100vh-140px)] rounded-lg shadow border border-gray-300 bg-white">
 
-        <table className="w-full table-auto border-collapse text-xs sm:text-sm min-w-[800px]">
+        <table className="w-full table-auto border-separate border-spacing-0 text-xs sm:text-sm min-w-[800px]">
 
-          <thead className="bg-gradient-to-r from-blue-50 to-blue-100 text-gray-800">
+          <thead className="sticky top-0 z-30">
 
             <tr>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 S.No.
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold w-[200px] sm:w-[240px]">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold w-[200px] sm:w-[240px]">
                 Company Name
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-center font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-center font-semibold">
                 Rating
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 Group
               </th>
 
               {/* GST columns hidden for now
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 GST Type
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 GSTIN
               </th>
               */}
 
               {/* Next Follow Up column hidden
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 Next Follow Up
               </th>
               */}
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 Field Executive
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-left font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-left font-semibold">
                 Added By
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-center font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-center font-semibold">
                 Notes
               </th>
 
-              <th className="border border-gray-400 p-2 sm:p-3 text-center font-semibold">
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-center font-semibold">
+                Edit
+              </th>
+
+              <th className="sticky top-0 z-30 bg-blue-900 text-white border border-gray-400 p-2 sm:p-3 text-center font-semibold">
                 Delete
               </th>
 
@@ -1995,6 +1999,8 @@ export default function PartyTable() {
 
                       <td className="border border-gray-300 p-2 text-center">
 
+                        {/* Show "View Notes" only when this party has at least one note */}
+                        {(callsByParty[row.party_ledger_name] || []).length > 0 && (
                         <button
                           className="text-blue-600 hover:underline text-xs sm:text-sm whitespace-nowrap"
                           onClick={() =>
@@ -2011,7 +2017,22 @@ export default function PartyTable() {
                         >
                           📝 View Notes
                         </button>
+                        )}
 
+                      </td>
+
+                      {/* EDIT */}
+
+                      <td className="border border-gray-300 p-2 text-center">
+                        <button
+                          onClick={() =>
+                            setEditingParty(row)
+                          }
+                          className="bg-yellow-100 text-yellow-700 px-2 py-1 rounded hover:bg-yellow-500 hover:text-white text-sm transition-colors whitespace-nowrap"
+                          title="Edit category and details"
+                        >
+                          ✏️ Edit
+                        </button>
                       </td>
 
                       {/* DELETE */}
@@ -2134,7 +2155,7 @@ export default function PartyTable() {
       {/* Same z-50 as the notes popup, which is rendered after this one,
           so "Add Note" opens on top of the reminder. */}
       {showFollowUpPopup && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/50 z-[100000] flex items-center justify-center p-4">
           <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl flex flex-col max-h-[90vh]">
             <div className="flex-shrink-0 p-4 border-b flex justify-between items-center gap-2">
               <h2 className="text-lg sm:text-xl font-semibold text-teal-700">

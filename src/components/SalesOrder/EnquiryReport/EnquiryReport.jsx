@@ -7,6 +7,12 @@ import { doc, getDoc } from "firebase/firestore";
 import { onAuthStateChanged } from "firebase/auth";
 import "./EnquiryReport.css";
 import { apiFetch } from "../../../api/apiClient";
+import { peekCache, readCache, writeCache } from "../../../utils/dataCache";
+import { prefetchQuotationWise } from "../QuotationWise/quotationWiseData";
+import { loadAccess } from "../../../utils/pagePermissions";
+
+// Last loaded enquiries, shown at once when the page opens again.
+const ENQUIRY_CACHE_KEY = "enquiryreport:data";
 
 const API_BASE = "/serverphp";
 
@@ -475,7 +481,7 @@ function getTimerTitle(state, quotationMade) {
    rows whose data or timer label actually changed.
 ========================================================= */
 
-const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel, onEdit }) {
+const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel, onEdit, canQuote }) {
     const timer = { state: timerState, label: timerLabel };
 
     const quotationMade =
@@ -649,6 +655,8 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
                                     className="sales-order-badge quotation-link"
                                     title={`Open ${number} in Quotation Wise`}
                                     onDoubleClick={event => event.stopPropagation()}
+                                    onMouseEnter={prefetchQuotationWise}
+                                    onTouchStart={prefetchQuotationWise}
                                 >
                                     {number}
                                 </Link>
@@ -661,13 +669,29 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
 
             {/* ACTION (sticky right) */}
             <td style={rowCellStyle} className="sticky-action">
-                <button
-                    type="button"
-                    className="edit-btn"
-                    onClick={() => onEdit(item)}
-                >
-                    ✏️ Edit
-                </button>
+                <div className="enquiry-actions">
+                    <button
+                        type="button"
+                        className="edit-btn"
+                        onClick={() => onEdit(item)}
+                    >
+                        ✏️ Edit
+                    </button>
+
+                    {/* Opens Enquiry → Quotation with this enquiry. The Sales Order
+                        goes to Tally and its number comes back to this enquiry.
+                        Hidden once the enquiry has a quotation number. */}
+                    {canQuote && !quotationMade && (
+                        <Link
+                            to={`/enquiryquotation?enquiry=${encodeURIComponent(item.id)}`}
+                            className="quote-btn"
+                            title="Make the quotation: create the Sales Order in Tally from this enquiry"
+                            onDoubleClick={event => event.stopPropagation()}
+                        >
+                            🧾 Quotation
+                        </Link>
+                    )}
+                </div>
             </td>
 
         </tr>
@@ -677,7 +701,7 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
 export default function EnquiryReport() {
 
     /* DATA STATES */
-    const [enquiries, setEnquiries] = useState([]);
+    const [enquiries, setEnquiries] = useState(() => peekCache(ENQUIRY_CACHE_KEY)?.rows || []);
     const enquiriesById = useMemo(
         () => new Map(enquiries.map(row => [String(row.id), row])),
         [enquiries]
@@ -866,6 +890,32 @@ export default function EnquiryReport() {
     }, [timerNow, timerQueue, enquiriesById]);
 
     /* =====================================================
+       QUOTATION BUTTON
+       Only for people who can open Enquiry → Quotation.
+    ===================================================== */
+
+    const [canQuote, setCanQuote] = useState(false);
+
+    useEffect(() => {
+        const unsubscribe = onAuthStateChanged(auth, async user => {
+            if (!user) {
+                setCanQuote(false);
+                return;
+            }
+
+            try {
+                const access = await loadAccess(user.uid);
+                setCanQuote(access?.permissions?.["Enquiry To Quotation"] === true);
+            } catch (error) {
+                console.error("PAGE ACCESS ERROR:", error);
+                setCanQuote(false);
+            }
+        });
+
+        return () => unsubscribe();
+    }, []);
+
+    /* =====================================================
        LOGGED-IN USER NAME + ROLE
     ===================================================== */
 
@@ -931,14 +981,36 @@ export default function EnquiryReport() {
     ===================================================== */
 
     useEffect(() => {
-        loadEnquiries();
+        // After a full refresh, show the copy saved in the browser while the
+        // server answers (a few milliseconds instead of waiting).
+        const hadCopy = !!peekCache(ENQUIRY_CACHE_KEY);
+        if (hadCopy) {
+            setNextEnquiryNo(peekCache(ENQUIRY_CACHE_KEY).nextEnquiryNo || "");
+        } else {
+            readCache(ENQUIRY_CACHE_KEY).then((saved) => {
+                if (saved?.rows && !freshEnquiriesRef.current) {
+                    setEnquiries(saved.rows);
+                    setNextEnquiryNo(saved.nextEnquiryNo || "");
+                    setLoading(false);
+                }
+            });
+        }
+        loadEnquiries(hadCopy);
+
+        // Get Quotation Wise ready, so a click on a Quotation No. opens it at once.
+        const warmUp = setTimeout(prefetchQuotationWise, 1500);
 
         const refreshInterval = setInterval(() => {
             loadEnquiries(true);
         }, 60 * 1000);
 
-        return () => clearInterval(refreshInterval);
+        return () => {
+            clearInterval(refreshInterval);
+            clearTimeout(warmUp);
+        };
     }, []);
+
+    const freshEnquiriesRef = useRef(false);
 
     async function loadEnquiries(silent = false) {
         try {
@@ -965,9 +1037,11 @@ export default function EnquiryReport() {
                 return (Number(b.id) || 0) - (Number(a.id) || 0);
             });
 
+            freshEnquiriesRef.current = true;
             setEnquiries(prev => (JSON.stringify(prev) === JSON.stringify(enquiryData) ? prev : enquiryData));
             setLastRefreshed(new Date());
             setNextEnquiryNo(result.next_enquiry_no || "");
+            writeCache(ENQUIRY_CACHE_KEY, { rows: enquiryData, nextEnquiryNo: result.next_enquiry_no || "" });
         } catch (error) {
             console.error("LOAD ENQUIRIES ERROR:", error);
             setErrorMessage(error.message || "Failed to load enquiries");
@@ -1672,6 +1746,7 @@ export default function EnquiryReport() {
                                             timerState={timer.state}
                                             timerLabel={timer.label}
                                             onEdit={editEnquiry}
+                                            canQuote={canQuote}
                                         />
                                     );
                                 })}

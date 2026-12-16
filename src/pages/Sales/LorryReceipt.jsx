@@ -16,10 +16,16 @@ import {
     Upload,
     Camera,
     RefreshCcw,
+    Truck,
+    Loader2,
+    Pencil,
+    ScanText,
+    Search,
 } from "lucide-react";
 
 import "./LorryReceipt.css";
 import { apiFetch } from "../../api/apiClient";
+import { findTrackingLink, openTracking } from "./trackingLinks";
 
 const LRPage = () => {
 
@@ -39,9 +45,17 @@ const LRPage = () => {
     const [facingMode, setFacingMode] =
         useState("environment");
 
+    // LR number read from the LR image (OCR)
+    const [lrReading, setLrReading] = useState(false);
+    const [lrReadMessage, setLrReadMessage] = useState("");
+    // True while the LR number field still holds what OCR filled in,
+    // so a new image can replace it but a typed number is kept.
+    const lrNumberAutoFilled = useRef(false);
+
     const [formData, setFormData] = useState({
         date: "",
         transporterName: "",
+        lrNumber: "",
         lrType: "",
         lrdate: "",
         partyName: "",
@@ -81,12 +95,91 @@ const LRPage = () => {
 
         const { name, value } = e.target;
 
+        if (name === "lrNumber") {
+            lrNumberAutoFilled.current = false;
+        }
+
         setFormData({
             ...formData,
             [name]: value,
         });
     };
     const BASE_URL = "/serverphp/";
+
+    // Send the LR image to the server, which reads it with OCR and
+    // returns the LR number. The number stays editable in the form.
+    const readLrNumber = async (file, transporterName) => {
+
+        if (!file) return;
+
+        setLrReading(true);
+        setLrReadMessage("");
+
+        try {
+
+            const data = new FormData();
+            data.append("lrImage", file);
+            data.append("transporterName", transporterName || "");
+
+            const res = await apiFetch(
+                "/serverphp/read_lr.php",
+                {
+                    method: "POST",
+                    body: data,
+                }
+            );
+
+            const result = await res.json();
+
+            if (result.status !== "success") {
+                setLrReadMessage(
+                    result.message || "Could not read the LR image. Type the LR number."
+                );
+                return;
+            }
+
+            if (!result.lr_number) {
+                setLrReadMessage(
+                    "LR number not found in the image. Type it, or retake a clearer photo."
+                );
+            } else {
+                setLrReadMessage(
+                    "LR number read from the image. Please check it."
+                );
+            }
+
+            setFormData((prev) => {
+
+                const next = { ...prev };
+
+                if (
+                    result.lr_number &&
+                    (!prev.lrNumber || lrNumberAutoFilled.current)
+                ) {
+                    next.lrNumber = result.lr_number;
+                    lrNumberAutoFilled.current = true;
+                }
+
+                if (!prev.transporterName && result.transporter_name) {
+                    next.transporterName = result.transporter_name;
+                }
+
+                return next;
+            });
+
+        } catch (err) {
+
+            console.log(err);
+
+            setLrReadMessage(
+                "Could not read the LR image. Type the LR number."
+            );
+
+        } finally {
+
+            setLrReading(false);
+        }
+    };
 
     const handleImage = (e) => {
 
@@ -98,6 +191,58 @@ const LRPage = () => {
             ...prev,
             lrImage: file,
         }));
+
+        readLrNumber(file, formData.transporterName);
+    };
+
+    const handleTrack = async (item) => {
+
+        const message = await openTracking(
+            item.transporter_name,
+            item.lr_number
+        );
+
+        if (message) {
+            alert(message);
+        }
+    };
+
+    const editLrNumber = async (item) => {
+
+        const value = window.prompt(
+            "LR Number",
+            item.lr_number || ""
+        );
+
+        if (value === null) return;
+
+        try {
+
+            const res = await apiFetch(
+                "/serverphp/update_lr_number.php",
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        id: item.id,
+                        lrNumber: value.trim(),
+                    }),
+                }
+            );
+
+            const result = await res.json();
+
+            if (result.status === "success") {
+                fetchLR();
+            } else {
+                alert(result.message || "Could not save LR number");
+            }
+
+        } catch (err) {
+
+            console.log(err);
+
+            alert("Could not save LR number");
+        }
     };
     const handleBillImage = (e) => {
 
@@ -355,6 +500,8 @@ console.log("LR DATA:", data);
                     ...prev,
                     lrImage: file,
                 }));
+
+                readLrNumber(file, formData.transporterName);
             }
 
         });
@@ -403,6 +550,11 @@ console.log("LR DATA:", data);
             data.append(
                 "transporterName",
                 formData.transporterName
+            );
+
+            data.append(
+                "lrNumber",
+                formData.lrNumber
             );
 
             data.append(
@@ -471,9 +623,13 @@ console.log("LR DATA:", data);
 
                 const formattedDate = today.toISOString().split("T")[0];
 
+                lrNumberAutoFilled.current = false;
+                setLrReadMessage("");
+
                 setFormData({
                     date: formattedDate,
                     transporterName: "",
+                    lrNumber: "",
                     lrType: "",
                     lrdate: "",
                     partyName: "",
@@ -537,7 +693,22 @@ console.log("LR DATA:", data);
         }
     };
     const [filterDate, setFilterDate] = useState("");
+    const [searchText, setSearchText] = useState("");
     const filteredLRData = lrData.filter((item) => {
+
+        // SEARCH (LR number, party, transporter, destination, driver)
+        const q = searchText.trim().toLowerCase();
+        const matchesSearch =
+            !q ||
+            [
+                item.lr_number,
+                item.party_name,
+                item.transporter_name,
+                item.destination,
+                item.driver_name,
+            ].some((v) =>
+                String(v || "").toLowerCase().includes(q)
+            );
 
         // DATE FILTER
         const matchesDate =
@@ -549,7 +720,7 @@ console.log("LR DATA:", data);
                 ? true
                 : item.lr_type === lrTypeFilter;
 
-        return matchesDate && matchesType;
+        return matchesSearch && matchesDate && matchesType;
     });
     return (
         <div className="min-h-screen bg-gray-100 p-3 sm:p-5 overflow-x-hidden">
@@ -577,6 +748,38 @@ console.log("LR DATA:", data);
             </div>
           
            <div className="bg-white rounded-3xl shadow-md p-4 mb-5 flex flex-col lg:flex-row gap-4 lg:items-end">
+
+                <div className="w-full lg:w-80">
+                    <label className="text-sm font-semibold text-gray-700">
+                        Search LR
+                    </label>
+
+                    <div className="relative mt-1">
+                        <Search
+                            size={18}
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+                        />
+
+                        <input
+                            type="text"
+                            value={searchText}
+                            onChange={(e) => setSearchText(e.target.value)}
+                            placeholder="LR No, Party, Transporter, Destination"
+                            className="w-full border rounded-xl p-3 pl-10 pr-10 outline-none focus:ring-2 focus:ring-green-500"
+                        />
+
+                        {searchText && (
+                            <button
+                                type="button"
+                                onClick={() => setSearchText("")}
+                                title="Clear search"
+                                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-gray-500 hover:bg-gray-100"
+                            >
+                                <X size={16} />
+                            </button>
+                        )}
+                    </div>
+                </div>
 
                 <div>
                     <label className="text-sm font-semibold text-gray-700">
@@ -650,6 +853,7 @@ console.log("LR DATA:", data);
                             <tr>
                                 <th className="p-4 text-left">Date</th>
                                 <th className="p-4 text-left">Transporter</th>
+                                <th className="p-4 text-left">LR No / Track</th>
                                 <th className="p-4 text-left">LR Type</th>
                                 <th className="p-4 text-left">LR Date</th>
                                 <th className="p-4 text-left">Party Name</th>
@@ -672,6 +876,17 @@ console.log("LR DATA:", data);
                         </thead>
                         <tbody>
 
+                            {filteredLRData.length === 0 && (
+                                <tr>
+                                    <td
+                                        colSpan={14}
+                                        className="p-10 text-center text-gray-500"
+                                    >
+                                        No LR found
+                                    </td>
+                                </tr>
+                            )}
+
                             {filteredLRData.map((item) => (
 
                                 <tr
@@ -685,6 +900,50 @@ console.log("LR DATA:", data);
 
                                     <td className="p-4">
                                         {item.transporter_name}
+                                    </td>
+
+                                    <td className="p-4">
+
+                                        <div className="flex items-center gap-2 whitespace-nowrap">
+
+                                            {item.lr_number ? (
+                                                <span className="font-mono font-semibold">
+                                                    {item.lr_number}
+                                                </span>
+                                            ) : (
+                                                <span className="text-gray-400">
+                                                    No LR No
+                                                </span>
+                                            )}
+
+                                            <button
+                                                type="button"
+                                                onClick={() => editLrNumber(item)}
+                                                title={item.lr_number ? "Edit LR number" : "Add LR number"}
+                                                className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600"
+                                            >
+                                                <Pencil size={14} />
+                                            </button>
+
+                                        </div>
+
+                                        {item.lr_number && (
+
+                                            <button
+                                                type="button"
+                                                onClick={() => handleTrack(item)}
+                                                title={
+                                                    findTrackingLink(item.transporter_name)
+                                                        ? `Track on ${findTrackingLink(item.transporter_name).name} site`
+                                                        : "No tracking site set up for this transporter"
+                                                }
+                                                className="mt-2 inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-xl text-sm font-semibold"
+                                            >
+                                                <Truck size={15} />
+                                                Track
+                                            </button>
+                                        )}
+
                                     </td>
 
                                     <td className="p-4">
@@ -1322,9 +1581,67 @@ console.log("LR DATA:", data);
 
                             </div>
 
+                            <div>
+
+                                <label className="font-semibold text-gray-700">
+                                    LR Number
+                                </label>
+
+                                <div className="flex gap-2 mt-2">
+
+                                    <input
+                                        type="text"
+                                        name="lrNumber"
+                                        value={formData.lrNumber}
+                                        onChange={handleChange}
+                                        placeholder={
+                                            lrReading
+                                                ? "Reading LR image..."
+                                                : "Read from LR image, or type it"
+                                        }
+                                        className="flex-1 min-w-0 border rounded-xl p-3 font-mono uppercase outline-none focus:ring-2 focus:ring-green-500"
+                                    />
+
+                                    {formData.lrImage && (
+
+                                        <button
+                                            type="button"
+                                            disabled={lrReading}
+                                            onClick={() => {
+                                                lrNumberAutoFilled.current = true;
+                                                readLrNumber(
+                                                    formData.lrImage,
+                                                    formData.transporterName
+                                                );
+                                            }}
+                                            className="flex items-center gap-2 bg-gray-100 hover:bg-gray-200 disabled:opacity-60 text-gray-700 px-4 rounded-xl font-semibold"
+                                        >
+                                            {lrReading ? (
+                                                <Loader2 size={18} className="animate-spin" />
+                                            ) : (
+                                                <ScanText size={18} />
+                                            )}
+                                            Read
+                                        </button>
+                                    )}
+
+                                </div>
+
+                                {(lrReading || lrReadMessage) && (
+
+                                    <p className="text-sm text-gray-600 mt-2">
+                                        {lrReading
+                                            ? "Reading LR number from the image..."
+                                            : lrReadMessage}
+                                    </p>
+                                )}
+
+                            </div>
+
                             <button
                                 type="submit"
-                                className="w-full bg-green-600 hover:bg-green-700 text-white py-3 rounded-2xl font-semibold"
+                                disabled={lrReading}
+                                className="w-full disabled:opacity-60 bg-green-600 hover:bg-green-700 text-white py-3 rounded-2xl font-semibold"
                             >
                                 Save LR
                             </button>

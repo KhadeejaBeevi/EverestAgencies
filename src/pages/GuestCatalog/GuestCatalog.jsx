@@ -503,7 +503,7 @@ function ConfirmModal({ items, onRemove, onClose, onDone }) {
     };
 
     return (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center sm:p-4">
+        <div className="fixed inset-0 z-[100000] bg-black/60 flex items-end sm:items-center justify-center sm:p-4">
             <div className="bg-white w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl shadow-2xl">
                 <div className="sticky top-0 bg-white px-5 pt-5 pb-3 border-b border-stone-100 flex items-start justify-between gap-3">
                     <div>
@@ -598,7 +598,7 @@ function ConfirmModal({ items, onRemove, onClose, onDone }) {
 
 function ThankYou({ onClose }) {
     return (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[100000] bg-black/60 flex items-center justify-center p-4">
             <div className="bg-white max-w-sm w-full rounded-3xl p-8 text-center shadow-2xl">
                 <div className="w-16 h-16 mx-auto rounded-full bg-green-100 text-green-600 flex items-center justify-center mb-4">
                     <CheckCircle2 size={34} />

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../../api/apiClient";
+import { LEAD_GROUPS } from "./leadGroups";
 import { auth, db } from "../../components/firebase";
 import { doc, getDoc } from "firebase/firestore";
 
@@ -74,19 +75,7 @@ export default function CreatePartyModal({ onClose, onPartyCreated, initialData 
     return unsubscribe;
   }, []);
 
-  const groupList = [
-    "ARCHITECT AND INTERIAL DESIGNERS",
-    "BUILDERS",
-    "CONTRACTORS",
-    "ELECTRICIANS",
-    "KSEB",
-    "LOCAL ELECTRICAL SHOP",
-    "MEDICAL COLLAGES HOSPITALS AND INDUSTRIES",
-    "PERSONAL",
-    "SOLAR",
-    "SUPPLIER",
-    "EXPO"
-  ];
+  const groupList = LEAD_GROUPS;
 
   // These are ALL phone/number fields in this form.
   // A number is considered duplicate even if it exists under a
@@ -349,7 +338,7 @@ export default function CreatePartyModal({ onClose, onPartyCreated, initialData 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50">
+    <div className="fixed inset-0 z-[100000] flex items-end sm:items-center justify-center bg-black/50">
       <div className="bg-white w-full sm:w-[95%] sm:max-w-4xl sm:rounded-lg rounded-t-2xl shadow-lg overflow-hidden flex flex-col max-h-[95vh] sm:max-h-[90vh]">
         {/* Sticky Header */}
         <div className="sticky top-0 bg-white border-b px-4 sm:px-6 py-4 shadow-sm z-10">

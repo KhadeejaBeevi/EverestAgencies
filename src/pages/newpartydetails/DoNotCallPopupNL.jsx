@@ -39,7 +39,7 @@ export default function HiddenPartyPopup({ show, setShow, onUnhide }) {
   if (!show) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-50">
+    <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-[100000]">
       <div className="relative bg-white p-5 rounded-lg shadow-lg w-[90%] sm:w-[600px] max-h-[85vh] overflow-y-auto">
 
         {/* ❌ Close Button (top-right corner) */}

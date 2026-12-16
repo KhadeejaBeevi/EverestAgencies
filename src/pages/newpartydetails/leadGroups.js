@@ -1,0 +1,14 @@
+// Lead categories used by the New Lead GEN page (create + edit).
+export const LEAD_GROUPS = [
+  "ARCHITECT AND INTERIAL DESIGNERS",
+  "BUILDERS",
+  "CONTRACTORS",
+  "ELECTRICIANS",
+  "KSEB",
+  "LOCAL ELECTRICAL SHOP",
+  "MEDICAL COLLAGES HOSPITALS AND INDUSTRIES",
+  "PERSONAL",
+  "SOLAR",
+  "SUPPLIER",
+  "EXPO",
+];

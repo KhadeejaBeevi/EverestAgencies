@@ -6,6 +6,8 @@ import { auth, db } from "../../components/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { apiFetch } from "../../api/apiClient";
+import SampleLetterModal from "./SampleLetterModal";
+import { findTrackingLink, openTracking } from "../Sales/trackingLinks";
 import "./SampleMonitoring.css";
 import "./SampleMonitoringTally.css";
 import "./SampleMonitoringDispatch.css";
@@ -250,6 +252,7 @@ export default function SampleMonitoring() {
     const [dispatchForm, setDispatchForm] = useState(emptyDispatch);
     const [dispatchSaving, setDispatchSaving] = useState(false);
     const [dispatchError, setDispatchError] = useState("");
+    const [letterSample, setLetterSample] = useState(null);
 
     // =========================================================
     // FETCH
@@ -632,6 +635,12 @@ export default function SampleMonitoring() {
         }
     };
 
+    // Opens the courier's tracking site for this docket number
+    const trackCourier = async (d) => {
+        const message = await openTracking(d.courier_name, d.docket_no, "docket number");
+        if (message) alert(message);
+    };
+
     const dispatchCard = (d) => {
         const hasLetter = d.letter_no || d.letter_file;
         const hasCourier = d.courier_name || d.docket_no;
@@ -679,6 +688,21 @@ export default function SampleMonitoring() {
                         )}
                         <strong>{d.courier_name}</strong>
                         {d.docket_no && <span>Docket: {d.docket_no}</span>}
+                        {d.docket_no && (
+                            <button
+                                type="button"
+                                className="sm-tally-link-btn"
+                                style={{ marginTop: 4, alignSelf: "flex-start" }}
+                                onClick={() => trackCourier(d)}
+                                title={
+                                    findTrackingLink(d.courier_name)
+                                        ? `Track on ${findTrackingLink(d.courier_name).name} site`
+                                        : "No tracking site set up for this courier"
+                                }
+                            >
+                                <Truck size={14} /> Track
+                            </button>
+                        )}
                         {d.courier_date && <span>{formatDate(d.courier_date)}</span>}
                         {d.courier_to && <small>To: {d.courier_to}</small>}
                     </div>
@@ -797,6 +821,9 @@ export default function SampleMonitoring() {
                     </button>
                     <button type="button" className="sm-tally-link-btn sm-letter-btn" onClick={() => openDispatchModal(s)}>
                         <Mail size={14} /> Letter / Courier
+                    </button>
+                    <button type="button" className="sm-tally-link-btn sm-letter-btn" onClick={() => setLetterSample(s)}>
+                        <FileText size={14} /> Make Letter
                     </button>
                 </div>
             </div>
@@ -1048,6 +1075,15 @@ export default function SampleMonitoring() {
                         ))}
                     </div>
                 </>
+            )}
+
+            {/* AUTOMATIC SAMPLE LETTER */}
+            {letterSample && (
+                <SampleLetterModal
+                    sample={letterSample}
+                    ledgerName={tallyNameOf(letterSample)}
+                    onClose={() => setLetterSample(null)}
+                />
             )}
 
             {/* SAMPLE LETTER / COURIER MODAL */}

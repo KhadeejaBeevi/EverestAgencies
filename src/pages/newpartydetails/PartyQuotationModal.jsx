@@ -278,7 +278,7 @@ export default function PartyQuotationModal({ party, onClose, onSaved, onSent })
   const dirty = quotationNo.trim() !== savedNo;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-2">
+    <div className="fixed inset-0 z-[100000] flex items-center justify-center bg-black/40 p-2">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[92vh] overflow-y-auto">
         {/* HEADER */}
         <div className="flex items-center justify-between px-4 py-3 border-b bg-green-50 sticky top-0">

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { apiFetch } from "../../api/apiClient";
+import { LEAD_GROUPS } from "./leadGroups";
 
 export default function EditPartyModal({ party, onClose, onSave }) {
   const [formData, setFormData] = useState({
@@ -26,20 +27,19 @@ export default function EditPartyModal({ party, onClose, onSave }) {
     designator_name: "",
   });
 
-  const [groupList, setGroupList] = useState([]);
-
   useEffect(() => {
     if (party) setFormData({ ...party });
-
-    apiFetch("/serverphp/get_groupsforedit.php")
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data.groups)) {
-          setGroupList(data.groups.filter((g) => g.trim() !== ""));
-        }
-      })
-      .catch((err) => console.error("Error fetching groups:", err));
   }, [party]);
+
+  // Lead categories, plus the party's current value if it is not one of them,
+  // so the existing category always shows and can be changed.
+  const current = (formData.group_name || "").trim();
+  const groupList =
+    current && !LEAD_GROUPS.some((g) => g.toLowerCase() === current.toLowerCase())
+      ? [current, ...LEAD_GROUPS]
+      : LEAD_GROUPS;
+  const selectedGroup =
+    groupList.find((g) => g.toLowerCase() === current.toLowerCase()) || "";
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -70,7 +70,7 @@ export default function EditPartyModal({ party, onClose, onSave }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/50">
+    <div className="fixed inset-0 z-[100001] flex items-center justify-center bg-black/50">
 
       <div className="bg-white rounded-lg w-full max-w-[600px] max-h-[90vh] flex flex-col">
         {/* Header */}
@@ -104,16 +104,16 @@ export default function EditPartyModal({ party, onClose, onSave }) {
               htmlFor="group_name"
               className="block font-medium text-sm text-gray-700 mb-1"
             >
-              Group Name
+              Group / Category
             </label>
             <select
               id="group_name"
               name="group_name"
-              value={formData.group_name || ""}
+              value={selectedGroup}
               onChange={handleChange}
               className="w-full p-2 border border-gray-300 rounded"
             >
-              <option value="">Select Group</option>
+              <option value="">Select Category</option>
               {groupList.map((group, idx) => (
                 <option key={idx} value={group}>
                   {group}

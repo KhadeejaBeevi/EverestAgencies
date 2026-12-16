@@ -32,6 +32,10 @@
    POST action=mark_lost             -> {"id","lost_reason","lost_note","lost_by"} (JSON body)
                                         quotation did not become an order (refused when a PO exists)
    POST action=clear_lost            -> {"id"} (JSON body) undo "Lost"
+   POST action=save_imprest          -> order paid from IMPREST money, no PO (multipart):
+                                        id, imprest_date (YYYY-MM-DD), imprest_note, imprest_by,
+                                        imprest_file (bill / receipt, optional)
+   POST action=clear_imprest         -> {"id"} (JSON body) undo "Imprest"
    POST action=delete                -> remove an enquiry (JSON body)
    POST action=mark_seen             -> {"kind":"new"|"quotation"|"edited","ids":[..]} (JSON body)
 
@@ -88,7 +92,12 @@
    LOST (quotation did not become an order)
      is_lost = 1, lost_reason (chosen from a list on the page),
      lost_note (free text), lost_by, lost_at.
-     Saving a PO clears the Lost mark.
+     Saving a PO or Imprest clears the Lost mark.
+
+   IMPREST (order paid from the office's imprest money, so there is no PO)
+     is_imprest = 1, imprest_date, imprest_note,
+     imprest_file (bill / receipt, in uploads/kseb_enquiry/), imprest_by, imprest_at.
+     An enquiry has a PO OR Imprest, never both: each is refused while the other is saved.
 
    The table is created / upgraded automatically on first use.
 ===================================================== */
@@ -221,6 +230,13 @@ try {
             lost_note TEXT NULL,
             lost_by VARCHAR(255) NULL,
             lost_at DATETIME NULL,
+            is_imprest TINYINT(1) NOT NULL DEFAULT 0,
+            imprest_date DATE NULL,
+            imprest_note TEXT NULL,
+            imprest_file VARCHAR(500) NULL,
+            imprest_file_name VARCHAR(255) NULL,
+            imprest_by VARCHAR(255) NULL,
+            imprest_at DATETIME NULL,
             tender_id INT NULL,
             quotation_no VARCHAR(150) NULL,
             KEY idx_tender_id (tender_id)
@@ -301,6 +317,21 @@ try {
         'lost_at'     => "DATETIME NULL",
     ];
     foreach ($lostCols as $col => $def) {
+        if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE '$col'")->fetch()) {
+            $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN $col $def");
+        }
+    }
+    // Added later: order paid from IMPREST money (no PO)
+    $imprestCols = [
+        'is_imprest'        => "TINYINT(1) NOT NULL DEFAULT 0",
+        'imprest_date'      => "DATE NULL",
+        'imprest_note'      => "TEXT NULL",
+        'imprest_file'      => "VARCHAR(500) NULL",
+        'imprest_file_name' => "VARCHAR(255) NULL",
+        'imprest_by'        => "VARCHAR(255) NULL",
+        'imprest_at'        => "DATETIME NULL",
+    ];
+    foreach ($imprestCols as $col => $def) {
         if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE '$col'")->fetch()) {
             $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN $col $def");
         }
@@ -582,6 +613,14 @@ function formatRow($r)
     $r['lost_note'] = $r['lost_note'] ?? null;
     $r['lost_by'] = $r['lost_by'] ?? null;
     $r['lost_at'] = $r['lost_at'] ?? null;
+    // Imprest (paid from imprest money, no PO)
+    $r['is_imprest'] = (int)($r['is_imprest'] ?? 0);
+    $r['imprest_date'] = $r['imprest_date'] ?? null;
+    $r['imprest_note'] = $r['imprest_note'] ?? null;
+    $r['imprest_file'] = $r['imprest_file'] ?? null;
+    $r['imprest_file_name'] = $r['imprest_file_name'] ?? null;
+    $r['imprest_by'] = $r['imprest_by'] ?? null;
+    $r['imprest_at'] = $r['imprest_at'] ?? null;
 
     $extra = json_decode($r['extra_quotations'] ?? '' ?: '{}', true) ?: [];
     $quotations = [
@@ -983,6 +1022,9 @@ if ($action === 'save_po') {
     if (!hasAnyQuotation($row)) {
         respond(["success" => false, "message" => "Attach the quotation before adding the PO"], 400);
     }
+    if ((int)($row['is_imprest'] ?? 0)) {
+        respond(["success" => false, "message" => "This enquiry is marked as Imprest — remove the Imprest first"], 400);
+    }
 
     $poNumber = mb_substr(trim((string)($_POST['po_number'] ?? '')), 0, 100);
     if ($poNumber === '') respond(["success" => false, "message" => "PO number is required"], 400);
@@ -1136,6 +1178,9 @@ if ($action === 'mark_lost') {
     if (!hasAnyQuotation($row)) {
         respond(["success" => false, "message" => "Attach the quotation before marking it lost"], 400);
     }
+    if ((int)($row['is_imprest'] ?? 0)) {
+        respond(["success" => false, "message" => "This enquiry is marked as Imprest — remove the Imprest first"], 400);
+    }
 
     // Has a PO (the linked po_details row still exists) -> cannot be lost
     if (!empty($row['po_details_id']) && $poTableReady) {
@@ -1169,12 +1214,94 @@ if ($action === 'clear_lost') {
     respond(["success" => true, "message" => "Lost mark removed"]);
 }
 
+/* ---------------- SAVE IMPREST ----------------
+   The order was paid from imprest money, so there is no PO.
+   Date + an optional note and bill / receipt file. */
+if ($action === 'save_imprest') {
+    $id = (int)($_POST['id'] ?? 0);
+    if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
+
+    $sel = $pdo->prepare("SELECT * FROM kseb_enquiries WHERE id = ?");
+    $sel->execute([$id]);
+    $row = $sel->fetch();
+    if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
+    if (!hasAnyQuotation($row)) {
+        respond(["success" => false, "message" => "Attach the quotation before marking it Imprest"], 400);
+    }
+
+    // Has a PO (the linked po_details row still exists) -> cannot be Imprest
+    if (!empty($row['po_details_id']) && $poTableReady) {
+        $st = $pdo->prepare("SELECT COUNT(*) FROM po_details WHERE id = ?");
+        $st->execute([(int)$row['po_details_id']]);
+        if ((int)$st->fetchColumn() > 0) {
+            respond(["success" => false, "message" => "This enquiry already has a PO — remove the PO first"], 400);
+        }
+    }
+
+    $date = trim((string)($_POST['imprest_date'] ?? ''));
+    if ($date !== '') {
+        $d = DateTime::createFromFormat('Y-m-d', $date);
+        if (!$d || $d->format('Y-m-d') !== $date) respond(["success" => false, "message" => "Invalid date"], 400);
+    }
+    $note = mb_substr(trim((string)($_POST['imprest_note'] ?? '')), 0, 1000);
+    $by   = mb_substr(trim((string)($_POST['imprest_by'] ?? '')), 0, 255);
+
+    // Bill / receipt (optional). Same folder and checks as the enquiry attachments.
+    $file = $row['imprest_file'] ?? null;
+    $fileName = $row['imprest_file_name'] ?? null;
+    if (isset($_FILES['imprest_file']) && $_FILES['imprest_file']['error'] !== UPLOAD_ERR_NO_FILE) {
+        // saveEnquiryFiles() expects a multi-file field
+        $_FILES['imprest_files'] = array_map(fn($v) => [$v], $_FILES['imprest_file']);
+        $saved = saveEnquiryFiles('imprest_files');
+        if ($saved) {
+            if ($file) removeUpload($file);
+            $file = $saved[0]['path'];
+            $fileName = $saved[0]['name'];
+        }
+    } elseif (flag($_POST['remove_imprest_file'] ?? 0) && $file) {
+        removeUpload($file);
+        $file = null;
+        $fileName = null;
+    }
+
+    // Imprest -> the enquiry is no longer "Lost"
+    $pdo->prepare("
+        UPDATE kseb_enquiries
+        SET is_imprest = 1, imprest_date = ?, imprest_note = ?,
+            imprest_file = ?, imprest_file_name = ?, imprest_by = ?, imprest_at = NOW(),
+            is_lost = 0, lost_reason = NULL, lost_note = NULL, lost_by = NULL, lost_at = NULL
+        WHERE id = ?
+    ")->execute([$date !== '' ? $date : null, $note, $file, $fileName, $by, $id]);
+
+    respond(["success" => true, "message" => "Saved as Imprest"]);
+}
+
+/* ---------------- UNDO IMPREST ---------------- */
+if ($action === 'clear_imprest') {
+    $id = (int)($json['id'] ?? $_POST['id'] ?? 0);
+    if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
+
+    $sel = $pdo->prepare("SELECT imprest_file FROM kseb_enquiries WHERE id = ?");
+    $sel->execute([$id]);
+    $f = $sel->fetchColumn();
+    if ($f) removeUpload($f);
+
+    $pdo->prepare("
+        UPDATE kseb_enquiries
+        SET is_imprest = 0, imprest_date = NULL, imprest_note = NULL,
+            imprest_file = NULL, imprest_file_name = NULL, imprest_by = NULL, imprest_at = NULL
+        WHERE id = ?
+    ")->execute([$id]);
+
+    respond(["success" => true, "message" => "Imprest removed"]);
+}
+
 /* ---------------- DELETE ---------------- */
 if ($action === 'delete') {
     $id = (int)($json['id'] ?? 0);
     if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
 
-    $sel = $pdo->prepare("SELECT quotation_pdf, enquiry_files, extra_quotations FROM kseb_enquiries WHERE id = ?");
+    $sel = $pdo->prepare("SELECT quotation_pdf, enquiry_files, extra_quotations, imprest_file FROM kseb_enquiries WHERE id = ?");
     $sel->execute([$id]);
     $row = $sel->fetch();
 
@@ -1188,6 +1315,7 @@ if ($action === 'delete') {
     if ($row) {
         $paths = array_column(json_decode($row['enquiry_files'] ?: '[]', true) ?: [], 'path');
         if (!empty($row['quotation_pdf'])) $paths[] = $row['quotation_pdf'];
+        if (!empty($row['imprest_file'])) $paths[] = $row['imprest_file'];
         foreach (json_decode($row['extra_quotations'] ?? '' ?: '{}', true) ?: [] as $q) {
             $paths[] = $q['path'] ?? '';
         }
