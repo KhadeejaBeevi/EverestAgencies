@@ -1,11 +1,10 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Headers: Content-Type");
 header("Access-Control-Allow-Methods: GET, DELETE");
 
-$conn = db_connect("salescollection");
+$conn = new mysqli("localhost", "root", "", "salescollection");
 if ($conn->connect_error) {
     echo json_encode(["success" => false, "message" => "DB connection failed"]);
     exit;

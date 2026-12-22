@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 
 /*
 |--------------------------------------------------------------------------
@@ -119,7 +118,7 @@ function xmlEscape($value)
 
 function openLedgerDb()
 {
-    $conn = db_connect("salescollection");
+    $conn = new mysqli("localhost", "root", "", "salescollection");
 
     if ($conn->connect_error) {
         sendJson([

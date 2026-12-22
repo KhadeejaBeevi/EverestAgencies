@@ -30,6 +30,7 @@ const ExcelSplit = lazyPage(() => import("./pages/kseb/SplitExcel"));
 const CreateSalesUser = lazyPage(() => import("./components/CreateSalesUser/CreateSalesUser"));
 const SalesUserDashboard = lazyPage(() => import("./components/SalesUserDashboard/SalesUserDashboard"));
 const SalesOrders = lazyPage(() => import("./pages/Sales/SalesOrders"));
+const AISalesOrder = lazyPage(() => import("./pages/Sales/AISalesOrder"));
 const SiteVisit = lazyPage(() => import("./pages/kseb/SiteVisit"));
 const LRPage = lazyPage(() => import("./pages/Sales/LorryReceipt"));
 const KsebDirectoryTable = lazyPage(() => import("./pages/kseb/KsebDirectoryTable"));
@@ -81,6 +82,7 @@ const KsebIncentive = lazyPage(() => import("./pages/kseb/KsebIncentive"));
 const SolarCustomers = lazyPage(() => import("./pages/Solar/SolarCustomers"));
 const LeadContributionReport = lazyPage(() => import("./pages/newpartydetails/LeadContributionReport"));
 const LeadCallReport = lazyPage(() => import("./pages/newpartydetails/LeadCallReport"));
+const StaffPerformance = lazyPage(() => import("./pages/StaffPerformance/StaffPerformance"));
 import { SignedInOnly } from "./pages/newpartydetails/LeadGenReportGuard";
 const LedgerChanges = lazyPage(() => import("./pages/LedgerChanges/LedgerChanges"));
 const SalesSiteVisit = lazyPage(() => import("./pages/Sales/SalesSiteVisit"));
@@ -330,6 +332,11 @@ function App() {
             <SalesOrders />
           </ProtectedRoute>} />
 
+        <Route path="/aisalesorder" element={
+          <ProtectedRoute page="AI Sales Order">
+            <AISalesOrder />
+          </ProtectedRoute>} />
+
         <Route path="/lrdetails" element={
           <ProtectedRoute page="Lorry Receipt">
             <LRPage />
@@ -449,6 +456,13 @@ function App() {
             <SignedInOnly>
               <LeadCallReport />
             </SignedInOnly>
+          }/>
+
+          {/* Admin: every person's Calls -> Enquiry -> Quotation -> Converted */}
+          <Route path="/staffperformance" element={
+            <ProtectedRoute page="Admin Dashboard" adminOnly>
+              <StaffPerformance />
+            </ProtectedRoute>
           }/>
 
           <Route path="/ksebinvoices" element={

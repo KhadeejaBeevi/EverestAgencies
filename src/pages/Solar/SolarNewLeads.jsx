@@ -10,6 +10,8 @@ import { onAuthStateChanged } from "firebase/auth";
 
 import { apiFetch } from "../../api/apiClient";
 
+import { captureCallEnquiry, callEnquiryMessage, CALL_ENQUIRY_PAGES } from "../../utils/captureCallEnquiry";
+
 import ShopFinderPanel from "../../components/ShopFinder/ShopFinderPanel";
 
 import {
@@ -22,6 +24,8 @@ import SolarAssignLeads from "./SolarAssignLeads";
 import { FaWhatsapp } from "react-icons/fa";
 
 import WhatsappLogModal from "../../components/SalesOrder/QuotationWise/WhatsappLogModal.jsx";
+import ApiTemplateSender from "../../components/WhatsApp/ApiTemplateSender.jsx";
+import { useSenderProfile } from "../../components/WhatsApp/senderProfile.js";
 
 import {
   authHeaders,
@@ -257,6 +261,10 @@ const SolarNewLeads = () => {
 
   const [callStatus, setCallStatus] = useState("Not Contacted");
 
+  // "Yes" = the customer gave an enquiry on this call. Saving the call then
+  // adds the enquiry to Enquiry Capture.
+  const [callEnquired, setCallEnquired] = useState("No");
+
   const [districtFilter, setDistrictFilter] = useState("All");
 
   const [groupFilter, setGroupFilter] = useState("All");
@@ -315,6 +323,8 @@ const SolarNewLeads = () => {
 
   // Logged-in user's name (WhatsApp {sender_name} and send log).
   const [loggedInUser, setLoggedInUser] = useState("");
+  // Logged-in user's mobile from their profile (WhatsApp {sender_mobile}).
+  const senderProfile = useSenderProfile();
 
   // Quick notes the user saved (notes popup).
   const [savedNotes, setSavedNotes] = useState([]);
@@ -332,6 +342,12 @@ const SolarNewLeads = () => {
   );
   const [selectedCatalogId, setSelectedCatalogId] = useState("");
   const [whatsappMessage, setWhatsappMessage] = useState("");
+  // "api": sent at once from the user's business WhatsApp number (approved
+  // Meta template). "app": opens WhatsApp on this device (free text).
+  const [whatsappSendMode, setWhatsappSendMode] = useState("app");
+  // Bulk WhatsApp (business number): leads ticked in the list.
+  const [selectedLeadIds, setSelectedLeadIds] = useState([]);
+  const [showBulkWhatsapp, setShowBulkWhatsapp] = useState(false);
   const [showWhatsappManager, setShowWhatsappManager] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [catalogName, setCatalogName] = useState("");
@@ -773,6 +789,8 @@ const SolarNewLeads = () => {
   const openNotes = async (lead) => {
     setSelectedLead(lead);
 
+    setCallEnquired("No");
+
     setShowNotesModal(true);
 
     try {
@@ -909,6 +927,23 @@ const SolarNewLeads = () => {
       const result = await response.json();
 
       if (result.success) {
+        // Enquiry got on this call -> straight into Enquiry Capture.
+        if (callEnquired === "Yes") {
+          captureCallEnquiry({
+            sourcePage: CALL_ENQUIRY_PAGES.SOLAR_NEW_LEADS,
+            sourceRef: `solar_lead:${selectedLead.id}`,
+            customerName: selectedLead.company_name || selectedLead.decision_maker,
+            phoneNumber: selectedLead.contact_no,
+            address: selectedLead.address,
+            description:
+              selectedLead.decision_maker && selectedLead.company_name
+                ? `Contact: ${selectedLead.decision_maker}\n${newNote}`
+                : newNote,
+            addedBy: loggedInUser,
+            enquiryDate: noteDate,
+          }).then((captured) => alert(callEnquiryMessage(captured)));
+        }
+
         const newNoteObj = {
           id: result.id,
 
@@ -966,6 +1001,8 @@ const SolarNewLeads = () => {
         setFollowupDate("");
 
         setCallStatus("Not Contacted");
+
+        setCallEnquired("No");
 
         setQuotationNo("");
 
@@ -1030,6 +1067,52 @@ const SolarNewLeads = () => {
     .sort((a, b) =>
       String(a.company_name || "").localeCompare(String(b.company_name || ""))
     );
+
+  // ---------- Bulk WhatsApp selection ----------
+  const selectedLeadSet = new Set(selectedLeadIds.map(String));
+  const selectedLeads = (Array.isArray(leads) ? leads : []).filter((lead) =>
+    selectedLeadSet.has(String(lead.id))
+  );
+  const allVisibleLeadsSelected =
+    filteredLeads.length > 0 &&
+    filteredLeads.every((lead) => selectedLeadSet.has(String(lead.id)));
+
+  const toggleLeadSelection = (lead) => {
+    const id = String(lead.id);
+    setSelectedLeadIds((prev) =>
+      prev.map(String).includes(id) ? prev.filter((item) => String(item) !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllLeads = () => {
+    const visibleIds = filteredLeads.map((lead) => String(lead.id));
+    const visibleSet = new Set(visibleIds);
+    setSelectedLeadIds((prev) =>
+      allVisibleLeadsSelected
+        ? prev.filter((id) => !visibleSet.has(String(id)))
+        : [...new Set([...prev.map(String), ...visibleIds])]
+    );
+  };
+
+  const openBulkWhatsapp = async () => {
+    if (!selectedLeads.length) return;
+    setShowBulkWhatsapp(true);
+    const data = await fetchWhatsappData();
+    const catalog =
+      data.catalogs.find((item) => String(item.id) === String(selectedCatalogId)) ||
+      data.catalogs[0];
+    setSelectedCatalogId(catalog ? String(catalog.id) : "");
+  };
+
+  // Template fields for one lead (same as the single-lead popup).
+  const solarLeadFields = (lead, catalog) => ({
+    decision_maker: { label: "Contact person", value: lead?.decision_maker || "Sir/Madam" },
+    company_name: { label: "Company name", value: lead?.company_name || "" },
+    contact_no: { label: "Contact number", value: lead?.contact_no || "" },
+    sender_name: { label: "Your name", value: loggedInUser || "" },
+    catalog_name: { label: "Catalog name", value: catalog?.name || "" },
+    catalog_link: { label: "Catalog link", value: catalog?.url || "" },
+  });
 
   const openNotesFromCalls = (leadId) => {
     const lead = leads.find((item) => String(item.id) === String(leadId));
@@ -1123,6 +1206,7 @@ const SolarNewLeads = () => {
         ? `📎 ${catalog.name || "Catalog"} (PDF attached)`
         : catalog.url || "",
       sender_name: loggedInUser || "",
+      sender_mobile: senderProfile.mobile || "",
     };
 
     return String(template.message || "")
@@ -1280,7 +1364,7 @@ const SolarNewLeads = () => {
   // Fire-and-forget, like Quotation Wise: never blocks opening WhatsApp.
   // WhatsApp does not report whether Send was pressed, so an entry means
   // the chat was opened with this message.
-  const logWhatsappSend = (number, pdfAttached) => {
+  const logWhatsappSend = (number, pdfAttached, overrides = {}) => {
     const entry = {
       module: "solar",
       lead_id: String(whatsappLead?.id || ""),
@@ -1292,6 +1376,7 @@ const SolarNewLeads = () => {
       template_name: selectedTemplate?.name || "",
       message: whatsappMessage,
       pdf_attached: pdfAttached ? 1 : 0,
+      ...overrides,
     };
 
     const now = new Date();
@@ -2177,6 +2262,31 @@ const SolarNewLeads = () => {
               </span>
 
               <button
+                onClick={toggleSelectAllLeads}
+                disabled={!filteredLeads.length}
+                className="bg-gray-100 hover:bg-gray-200 disabled:opacity-50 transition text-gray-800 px-3 py-1.5 rounded-lg font-semibold text-xs"
+              >
+                {allVisibleLeadsSelected ? "☐ Unselect shown" : `☑ Select shown (${filteredLeads.length})`}
+              </button>
+
+              {selectedLeads.length > 0 && (
+                <>
+                  <button
+                    onClick={openBulkWhatsapp}
+                    className="bg-green-600 hover:bg-green-700 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs inline-flex items-center gap-1"
+                  >
+                    <FaWhatsapp /> Send WhatsApp to {selectedLeads.length} selected
+                  </button>
+                  <button
+                    onClick={() => setSelectedLeadIds([])}
+                    className="bg-gray-200 hover:bg-gray-300 transition text-gray-700 px-3 py-1.5 rounded-lg font-semibold text-xs"
+                  >
+                    ✕ Clear selection
+                  </button>
+                </>
+              )}
+
+              <button
                 onClick={resetFilters}
                 className="bg-red-500 hover:bg-red-600 transition text-white px-3 py-1.5 rounded-lg font-semibold text-xs"
               >
@@ -2255,9 +2365,15 @@ const SolarNewLeads = () => {
                     <p className="text-sm text-gray-500 mt-1">{item.address}</p>
                   </div>
 
-                  <span className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
+                  <label className="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full inline-flex items-center gap-1 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedLeadSet.has(String(item.id))}
+                      onChange={() => toggleLeadSelection(item)}
+                      className="w-4 h-4"
+                    />
                     #{index + 1}
-                  </span>
+                  </label>
                 </div>
 
                 <div className="mt-4 space-y-2 text-sm">
@@ -2420,7 +2536,18 @@ const SolarNewLeads = () => {
 
                 <thead className="bg-[#173b96] text-white">
                   <tr>
-                    <th className="p-3 text-left align-top break-words whitespace-normal">S.No</th>
+                    <th className="p-3 text-left align-top break-words whitespace-normal">
+                      <label className="inline-flex items-center gap-1 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={allVisibleLeadsSelected}
+                          onChange={toggleSelectAllLeads}
+                          title="Select all shown leads for WhatsApp"
+                          className="w-4 h-4 cursor-pointer"
+                        />
+                        S.No
+                      </label>
+                    </th>
 
                     <th className="p-3 text-left align-top break-words whitespace-normal">Company Name</th>
 
@@ -2465,10 +2592,21 @@ const SolarNewLeads = () => {
                     filteredLeads.map((item, index) => (
                       <tr
                         key={item.id}
-                        className="border-b bg-[#dff3df] hover:bg-[#cceacc]"
+                        className={`border-b hover:bg-[#cceacc] ${
+                          selectedLeadSet.has(String(item.id)) ? "bg-[#bfe6c3]" : "bg-[#dff3df]"
+                        }`}
                       >
                         <td className="p-3 align-top break-words whitespace-normal">
-                          {index + 1}
+                          <label className="inline-flex items-center gap-1 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={selectedLeadSet.has(String(item.id))}
+                              onChange={() => toggleLeadSelection(item)}
+                              title="Select for WhatsApp"
+                              className="w-4 h-4 cursor-pointer"
+                            />
+                            {index + 1}
+                          </label>
                         </td>
 
                         <td className="p-3 text-blue-700 font-medium align-top break-words whitespace-normal">
@@ -3103,6 +3241,25 @@ const SolarNewLeads = () => {
                   </select>
                 </div>
 
+                <div>
+                  <label className="font-semibold text-gray-700">Enquiry</label>
+
+                  {/* Yes: the enquiry is added to Enquiry Capture when the call is saved. */}
+                  <select
+                    value={callEnquired}
+                    onChange={(e) => setCallEnquired(e.target.value)}
+                    className={`w-full mt-2 border rounded-xl px-4 py-3 ${
+                      callEnquired === "Yes"
+                        ? "border-amber-400 bg-amber-50 font-semibold text-amber-800"
+                        : "border-gray-300"
+                    }`}
+                    title="Yes = add this enquiry to Enquiry Capture"
+                  >
+                    <option value="No">No</option>
+                    <option value="Yes">Yes - add to Enquiry Capture</option>
+                  </select>
+                </div>
+
                 {callStatus === "Quotation Sent" && (
                   <div>
                     <label className="font-semibold text-gray-700">
@@ -3291,6 +3448,74 @@ const SolarNewLeads = () => {
       )}
 
       {/* WHATSAPP MODAL */}
+      {showBulkWhatsapp && (
+        <div className={MODAL_OVERLAY}>
+          <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-3xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
+            <div className="sticky -top-4 sm:-top-6 z-10 bg-white -mt-4 sm:-mt-6 pt-4 sm:pt-6 pb-3 mb-4 flex justify-between items-center">
+              <div>
+                <h2 className="text-2xl sm:text-3xl font-bold text-green-700">Bulk WhatsApp</h2>
+                <p className="text-gray-500 mt-1">
+                  {selectedLeads.length} lead(s) selected · sent one by one from the business number
+                </p>
+              </div>
+              <button
+                onClick={() => setShowBulkWhatsapp(false)}
+                className="text-red-500 text-3xl font-bold"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="mb-4">
+              <label className="font-semibold text-gray-700">Catalog PDF</label>
+              <select
+                value={selectedCatalogId}
+                onChange={(e) => setSelectedCatalogId(e.target.value)}
+                className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
+              >
+                <option value="">No catalog</option>
+                {catalogs.map((catalog) => (
+                  <option key={catalog.id} value={String(catalog.id)}>
+                    {catalog.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-gray-500 mt-1">
+                Sent to everyone with templates that have a PDF (document) header.
+              </p>
+            </div>
+
+            <ApiTemplateSender
+              key={selectedLeads.map((lead) => lead.id).join(",")}
+              recipients={selectedLeads.map((lead) => ({
+                key: String(lead.id),
+                mobile: getWhatsappMobile(lead.contact_no),
+                customerName: lead.decision_maker || lead.company_name || "",
+                reference: lead.company_name || "",
+                title: lead.company_name || lead.decision_maker || "",
+                fields: solarLeadFields(lead, selectedCatalog),
+              }))}
+              purpose="solar"
+              storageKey="everest_solar_api_template_fields"
+              documentUrl={selectedCatalog?.url || ""}
+              documentName={selectedCatalog ? getCatalogFileName(selectedCatalog) : ""}
+              defaultOrder={["decision_maker", "company_name", "sender_name", "catalog_link"]}
+              onSent={(recipient, { templateName, text, pdfAttached, number }) => {
+                const lead = selectedLeads.find((item) => String(item.id) === recipient.key);
+                logWhatsappSend(recipient.mobile, pdfAttached, {
+                  lead_id: recipient.key,
+                  party_name: lead?.company_name || "",
+                  customer_name: lead?.decision_maker || "",
+                  template_id: `api:${templateName}`,
+                  template_name: `API: ${templateName}${number?.label ? ` (from ${number.label})` : ""}`,
+                  message: text,
+                });
+              }}
+            />
+          </div>
+        </div>
+      )}
+
       {showWhatsappModal && (
         <div className={MODAL_OVERLAY}>
           <div className="bg-white w-full h-full sm:h-auto sm:max-h-[calc(100vh-2rem)] sm:max-w-3xl rounded-none sm:rounded-3xl shadow-2xl p-4 sm:p-6 overflow-y-auto">
@@ -3327,6 +3552,80 @@ const SolarNewLeads = () => {
               </button>
             </div>
 
+            <div className="flex flex-wrap gap-2 mb-4">
+              <button
+                onClick={() => setWhatsappSendMode("app")}
+                className={`px-4 py-2 rounded-xl font-semibold text-sm ${
+                  whatsappSendMode === "app"
+                    ? "bg-green-700 text-white"
+                    : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                }`}
+              >
+                📱 Open WhatsApp on this device
+              </button>
+              <button
+                onClick={() => setWhatsappSendMode("api")}
+                className={`px-4 py-2 rounded-xl font-semibold text-sm ${
+                  whatsappSendMode === "api"
+                    ? "bg-green-700 text-white"
+                    : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                }`}
+              >
+                ⚡ Send from business number
+              </button>
+            </div>
+
+            {whatsappSendMode === "api" && (
+              <div className="space-y-4">
+                <div>
+                  <label className="font-semibold text-gray-700">Catalog PDF</label>
+                  <select
+                    value={selectedCatalogId}
+                    onChange={(e) => changeWhatsappCatalog(e.target.value)}
+                    className="w-full mt-2 border border-gray-300 rounded-xl px-4 py-3"
+                  >
+                    <option value="">No catalog</option>
+                    {catalogs.map((catalog) => (
+                      <option key={catalog.id} value={String(catalog.id)}>
+                        {catalog.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Used by templates with a PDF (document) header, and for {"{catalog_link}"}.
+                  </p>
+                </div>
+
+                <ApiTemplateSender
+                  mobile={getWhatsappMobile(whatsappLead?.contact_no)}
+                  customerName={whatsappLead?.decision_maker || whatsappLead?.company_name || ""}
+                  purpose="solar"
+                  reference={whatsappLead?.company_name || ""}
+                  storageKey="everest_solar_api_template_fields"
+                  documentUrl={selectedCatalog?.url || ""}
+                  documentName={selectedCatalog ? getCatalogFileName(selectedCatalog) : ""}
+                  defaultOrder={["decision_maker", "company_name", "sender_name", "catalog_link"]}
+                  fields={{
+                    decision_maker: { label: "Contact person", value: whatsappLead?.decision_maker || "Sir/Madam" },
+                    company_name: { label: "Company name", value: whatsappLead?.company_name || "" },
+                    contact_no: { label: "Contact number", value: whatsappLead?.contact_no || "" },
+                    sender_name: { label: "Your name", value: loggedInUser || "" },
+                    catalog_name: { label: "Catalog name", value: selectedCatalog?.name || "" },
+                    catalog_link: { label: "Catalog link", value: selectedCatalog?.url || "" },
+                  }}
+                  onSent={(recipient, { templateName, text, pdfAttached, number }) =>
+                    logWhatsappSend(getWhatsappMobile(whatsappLead?.contact_no), pdfAttached, {
+                      template_id: `api:${templateName}`,
+                      template_name: `API: ${templateName}${number?.label ? ` (from ${number.label})` : ""}`,
+                      message: text,
+                    })
+                  }
+                />
+              </div>
+            )}
+
+            {whatsappSendMode === "app" && (
+            <>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
               <div>
                 <label className="font-semibold text-gray-700">Template</label>
@@ -3445,6 +3744,8 @@ const SolarNewLeads = () => {
                   : "Open WhatsApp"}
               </button>
             </div>
+            </>
+            )}
 
             {isAdmin && (
               <div className="mt-6 border-t pt-4">
@@ -3529,7 +3830,7 @@ const SolarNewLeads = () => {
                           <p className="text-xs text-gray-500 mt-2">
                             Placeholders: {"{company_name}"} {"{decision_maker}"}{" "}
                             {"{contact_no}"} {"{catalog_name}"} {"{catalog_link}"}{" "}
-                            {"{sender_name}"}
+                            {"{sender_name}"} {"{sender_mobile}"}
                           </p>
 
                           <div className="flex justify-end gap-3 mt-3">

@@ -8,6 +8,7 @@ import { buildRows, useNow } from "./deskUtils";
 import DeskInbox from "./DeskInbox.jsx";
 import LeadsBoard from "./LeadsBoard.jsx";
 import ProtectionTab from "./ProtectionTab.jsx";
+import NumberSwitcher, { useWaNumbers } from "../../components/WhatsApp/NumberSwitcher.jsx";
 import "./WhatsAppDesk.css";
 
 /*
@@ -20,6 +21,9 @@ import "./WhatsAppDesk.css";
  *
  * Messages come from WhatsApp Center (wa_center.php); the desk's own data
  * from wa_desk.php.
+ *
+ * The desk shows one business number at a time: Admin chooses it at the
+ * top, everyone else always works on the number Admin assigned to them.
  */
 
 const CHATS_REFRESH_MS = 5000;
@@ -62,6 +66,8 @@ export default function WhatsAppDesk() {
     const [desk, setDesk] = useState(EMPTY_DESK);
     const [canSend, setCanSend] = useState(false);
     const now = useNow(1000);
+    const numbersState = useWaNumbers({ allowAll: false });
+    const { ready: numbersReady, active: activeLine } = numbersState;
 
     const go = useCallback((nextTab, number) => {
         const params = {};
@@ -71,6 +77,8 @@ export default function WhatsAppDesk() {
     }, [setSearchParams]);
 
     const loadChats = useCallback(async () => {
+        // Wait until the number is known, so a chat list of another number never shows.
+        if (!numbersReady) return;
         try {
             const result = await whatsappCenter("inbox");
             setChats(result.data || []);
@@ -79,7 +87,7 @@ export default function WhatsAppDesk() {
         } finally {
             setChatsLoaded(true);
         }
-    }, []);
+    }, [numbersReady, activeLine]);
 
     const loadDesk = useCallback(async () => {
         try {
@@ -101,13 +109,20 @@ export default function WhatsAppDesk() {
     usePolling(loadChats, CHATS_REFRESH_MS);
     usePolling(loadDesk, DESK_REFRESH_MS);
 
+    // Another number chosen: start from an empty list (no chats of the old number).
     useEffect(() => {
+        setChats([]);
+        setChatsLoaded(false);
+    }, [activeLine]);
+
+    useEffect(() => {
+        if (!numbersReady) return;
         whatsappCenter("summary")
             .then((result) => setCanSend(!!result.can_send))
             .catch((error) => toast.error(error.message));
         // Quotation Wise API sends show up as chats too.
         syncApiMessages().then(loadChats);
-    }, [loadChats]);
+    }, [loadChats, numbersReady]);
 
     // Changes the screen at once, saves, then reloads the desk data so
     // everyone's changes show. On error the reload undoes the local change.
@@ -149,6 +164,9 @@ export default function WhatsAppDesk() {
                     <div>
                         <h2>WhatsApp Sales Desk</h2>
                         <p>Every WhatsApp enquiry in one shared inbox: who is answering, who is waiting, and where each lead stands.</p>
+                        <div style={{ marginTop: "8px" }}>
+                            <NumberSwitcher state={numbersState} allowAll={false} compact />
+                        </div>
                     </div>
                     <nav className="wd-tabs" aria-label="Sales Desk sections">
                         {TABS.map((t) => (
@@ -169,6 +187,7 @@ export default function WhatsAppDesk() {
 
                 {tab === "inbox" && (
                     <DeskInbox
+                        key={activeLine}
                         rows={rows}
                         loaded={chatsLoaded}
                         desk={desk}

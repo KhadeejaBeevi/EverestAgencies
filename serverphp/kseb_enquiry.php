@@ -34,6 +34,7 @@
    POST action=clear_lost            -> {"id"} (JSON body) undo "Lost"
    POST action=save_imprest          -> order paid from IMPREST money, no PO (multipart):
                                         id, imprest_date (YYYY-MM-DD), imprest_note, imprest_by,
+                                        imprest_invoice_no (optional),
                                         imprest_file (bill / receipt, optional)
    POST action=clear_imprest         -> {"id"} (JSON body) undo "Imprest"
    POST action=delete                -> remove an enquiry (JSON body)
@@ -69,6 +70,15 @@
      edited_after_quote) -> the person who added the enquiry gets a
      "Quotation replaced" notification.
 
+   WHAT WAS EDITED
+     edit_base = JSON {enquiry_details, emails, phones, quotation_no} as they
+     were BEFORE the first edit since the quotations were last completed
+     (or since the enquiry was added). The page compares it word by word
+     with the current values and shows the added words in red. Set on the
+     first edit only (later edits keep it, so every change since then stays
+     red) and cleared when every quotation PDF has been uploaded again.
+     Sent to the page as before_edit (null = nothing to show).
+
    EDIT COUNT
      edit_count = how many times the enquiry was saved with the Edit button
      (every edit, before or after a quotation). edited_at / edited_by hold
@@ -96,7 +106,10 @@
 
    IMPREST (order paid from the office's imprest money, so there is no PO)
      is_imprest = 1, imprest_date, imprest_note,
-     imprest_file (bill / receipt, in uploads/kseb_enquiry/), imprest_by, imprest_at.
+     imprest_file (bill / receipt, in uploads/kseb_enquiry/), imprest_by, imprest_at,
+     imprest_invoice_no (our invoice number(s) for the order, typed on the page).
+     The list adds imprest_invoice_date / imprest_invoice_amount from Tally's
+     salesdata for that number, so Staff Performance counts it as billed.
      An enquiry has a PO OR Imprest, never both: each is refused while the other is saved.
 
    The table is created / upgraded automatically on first use.
@@ -297,6 +310,10 @@ try {
         $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN edit_count INT NOT NULL DEFAULT 0");
         $pdo->exec("UPDATE kseb_enquiries SET edit_count = 1 WHERE edited_after_quote = 1 OR quotation_replaced = 1");
     }
+    // Added later: values before the edit (see WHAT WAS EDITED)
+    if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE 'edit_base'")->fetch()) {
+        $pdo->exec("ALTER TABLE kseb_enquiries ADD COLUMN edit_base TEXT NULL");
+    }
     // Added later: link to the PO Details page when the quotation becomes a PO
     $poCols = [
         'po_details_id' => "INT NULL",
@@ -330,6 +347,7 @@ try {
         'imprest_file_name' => "VARCHAR(255) NULL",
         'imprest_by'        => "VARCHAR(255) NULL",
         'imprest_at'        => "DATETIME NULL",
+        'imprest_invoice_no'=> "VARCHAR(150) NULL",
     ];
     foreach ($imprestCols as $col => $def) {
         if (!$pdo->query("SHOW COLUMNS FROM kseb_enquiries LIKE '$col'")->fetch()) {
@@ -597,6 +615,10 @@ function formatRow($r)
     $r['edit_seen'] = (int)($r['edit_seen'] ?? 1);
     $r['quotation_replaced'] = (int)($r['quotation_replaced'] ?? 0);
     $r['edit_count'] = (int)($r['edit_count'] ?? 0);
+    // Values before the edit -> the page shows what was added in red
+    $base = json_decode((string)($r['edit_base'] ?? ''), true);
+    $r['before_edit'] = is_array($base) ? $base : null;
+    unset($r['edit_base']);
     // From Tender Details + Everest quotation number
     $r['tender_id'] = !empty($r['tender_id']) ? (int)$r['tender_id'] : null;
     $r['quotation_no'] = (string)($r['quotation_no'] ?? '');
@@ -621,6 +643,9 @@ function formatRow($r)
     $r['imprest_file_name'] = $r['imprest_file_name'] ?? null;
     $r['imprest_by'] = $r['imprest_by'] ?? null;
     $r['imprest_at'] = $r['imprest_at'] ?? null;
+    $r['imprest_invoice_no'] = (string)($r['imprest_invoice_no'] ?? '');
+    $r['imprest_invoice_date'] = $r['imprest_invoice_date'] ?? null;
+    $r['imprest_invoice_amount'] = isset($r['imprest_invoice_amount']) ? (float)$r['imprest_invoice_amount'] : null;
 
     $extra = json_decode($r['extra_quotations'] ?? '' ?: '{}', true) ?: [];
     $quotations = [
@@ -687,6 +712,26 @@ if ($method === 'GET' && $action === 'list') {
         } catch (Throwable $e) {
             // salesdata not readable -> keep the typed invoice number
         }
+    }
+
+    // Imprest orders: invoice typed on the page -> date / amount from salesdata
+    $typedInvoices = [];
+    foreach ($rows as $row) {
+        if ((int)($row['is_imprest'] ?? 0) === 1 && trim((string)($row['imprest_invoice_no'] ?? '')) !== '') {
+            $typedInvoices[] = $row['imprest_invoice_no'];
+        }
+    }
+    if ($typedInvoices) {
+        $byNumber = loadInvoicesByNumber($typedInvoices);
+        foreach ($rows as &$row) {
+            if ((int)($row['is_imprest'] ?? 0) !== 1) continue;
+            $inv = invoiceNumbersSummary($byNumber, $row['imprest_invoice_no'] ?? '');
+            if ($inv) {
+                $row['imprest_invoice_date']   = $inv['invoice_date'];
+                $row['imprest_invoice_amount'] = $inv['invoice_amount'];
+            }
+        }
+        unset($row);
     }
 
     respond(["success" => true, "data" => array_map('formatRow', $rows)]);
@@ -868,12 +913,24 @@ if ($action === 'update') {
 
     $editedBy = mb_substr(trim($in['edited_by'] ?? ''), 0, 255);
 
+    // First edit since the quotations were completed: keep the values as they
+    // were, so the page can show what this and any later edit changed.
+    $editBase = $row['edit_base'] ?? null;
+    if ($editBase === null || $editBase === '') {
+        $editBase = json_encode([
+            "enquiry_details" => (string)($row['enquiry_details'] ?? ''),
+            "emails"          => json_decode($row['emails'] ?: '[]', true) ?: [],
+            "phones"          => json_decode($row['phones'] ?: '[]', true) ?: [],
+            "quotation_no"    => (string)($row['quotation_no'] ?? ''),
+        ], JSON_UNESCAPED_UNICODE);
+    }
+
     // Every save counts as one edit; edited_at / edited_by = the latest edit
     $stmt = $pdo->prepare("
         UPDATE kseb_enquiries
         SET area_id = ?, area_name = ?, area_type = ?, emails = ?, phones = ?,
             enquiry_details = ?, enquiry_files = ?, three_quotation = ?, quotation_count = ?,
-            extra_quotations = ?, quotation_no = ?,
+            extra_quotations = ?, quotation_no = ?, edit_base = ?,
             edit_count = edit_count + 1, edited_at = NOW(), edited_by = ?
         WHERE id = ?
     ");
@@ -889,6 +946,7 @@ if ($action === 'update') {
         $qCount,
         $extra ? json_encode($extra, JSON_FORCE_OBJECT) : null,
         $quotationNo !== '' ? $quotationNo : null,
+        $editBase,
         $editedBy,
         $id,
     ]);
@@ -919,7 +977,7 @@ if ($action === 'upload_quotation') {
     if ($id <= 0) respond(["success" => false, "message" => "Invalid enquiry"], 400);
     if ($slot < 1 || $slot > MAX_QUOTATIONS) respond(["success" => false, "message" => "Invalid quotation number"], 400);
 
-    $existing = $pdo->prepare("SELECT quotation_pdf, three_quotation, quotation_count, extra_quotations, edited_after_quote FROM kseb_enquiries WHERE id = ?");
+    $existing = $pdo->prepare("SELECT quotation_pdf, three_quotation, quotation_count, extra_quotations, edited_after_quote, edited_at, edit_base FROM kseb_enquiries WHERE id = ?");
     $existing->execute([$id]);
     $row = $existing->fetch();
     if (!$row) respond(["success" => false, "message" => "Enquiry not found"], 404);
@@ -997,6 +1055,24 @@ if ($action === 'upload_quotation') {
     if ($replaced) {
         $pdo->prepare("UPDATE kseb_enquiries SET quotation_replaced = 1, edited_after_quote = 0 WHERE id = ?")
             ->execute([$id]);
+    }
+
+    // Every quotation PDF uploaded after the edit -> the edit is handled:
+    // the red "what was edited" marks go (see WHAT WAS EDITED)
+    if (!empty($row['edit_base'])) {
+        $sel = $pdo->prepare("SELECT * FROM kseb_enquiries WHERE id = ?");
+        $sel->execute([$id]);
+        $now = $sel->fetch();
+        $after = (string)($row['edited_at'] ?? '');
+        $fresh = fn($at) => $at !== null && $at !== '' && (string)$at >= $after;
+        $all = $now && !empty($now['quotation_pdf']) && $fresh($now['quotation_uploaded_at'] ?? '');
+        $extraNow = $now ? (json_decode($now['extra_quotations'] ?? '' ?: '{}', true) ?: []) : [];
+        for ($q = 2; $all && $q <= quotationCount($now); $q++) {
+            if (empty($extraNow[$q]['path']) || !$fresh($extraNow[$q]['uploaded_at'] ?? '')) $all = false;
+        }
+        if ($all) {
+            $pdo->prepare("UPDATE kseb_enquiries SET edit_base = NULL WHERE id = ?")->execute([$id]);
+        }
     }
 
     respond([
@@ -1245,6 +1321,7 @@ if ($action === 'save_imprest') {
     }
     $note = mb_substr(trim((string)($_POST['imprest_note'] ?? '')), 0, 1000);
     $by   = mb_substr(trim((string)($_POST['imprest_by'] ?? '')), 0, 255);
+    $invoiceNo = mb_substr(trim((string)($_POST['imprest_invoice_no'] ?? '')), 0, 150);
 
     // Bill / receipt (optional). Same folder and checks as the enquiry attachments.
     $file = $row['imprest_file'] ?? null;
@@ -1269,9 +1346,10 @@ if ($action === 'save_imprest') {
         UPDATE kseb_enquiries
         SET is_imprest = 1, imprest_date = ?, imprest_note = ?,
             imprest_file = ?, imprest_file_name = ?, imprest_by = ?, imprest_at = NOW(),
+            imprest_invoice_no = ?,
             is_lost = 0, lost_reason = NULL, lost_note = NULL, lost_by = NULL, lost_at = NULL
         WHERE id = ?
-    ")->execute([$date !== '' ? $date : null, $note, $file, $fileName, $by, $id]);
+    ")->execute([$date !== '' ? $date : null, $note, $file, $fileName, $by, $invoiceNo !== '' ? $invoiceNo : null, $id]);
 
     respond(["success" => true, "message" => "Saved as Imprest"]);
 }
@@ -1289,7 +1367,8 @@ if ($action === 'clear_imprest') {
     $pdo->prepare("
         UPDATE kseb_enquiries
         SET is_imprest = 0, imprest_date = NULL, imprest_note = NULL,
-            imprest_file = NULL, imprest_file_name = NULL, imprest_by = NULL, imprest_at = NULL
+            imprest_file = NULL, imprest_file_name = NULL, imprest_by = NULL, imprest_at = NULL,
+            imprest_invoice_no = NULL
         WHERE id = ?
     ")->execute([$id]);
 

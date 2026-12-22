@@ -1392,6 +1392,12 @@ const QuotationWise = () => {
                 new Date(currentDate.getFullYear(), currentDate.getMonth(), 0)
             );
 
+            // "This Month Due" = quotations dated in the CURRENT calendar
+            // month (e.g. 1 December up to today when today is in December).
+            const thisMonthStartDate = normalizeDate(
+                new Date(currentDate.getFullYear(), currentDate.getMonth(), 1)
+            );
+
             result = result.filter((row) => {
                 const quotationNo = getQuotationNo(row);
                 const followupDate = normalizeDate(
@@ -1474,6 +1480,19 @@ const QuotationWise = () => {
                     );
                 }
 
+                // Overdue follow-ups of quotations dated in the current
+                // calendar month only. Lost must NOT appear.
+                if (followupQuickFilter === "due_this_month") {
+                    if (rowStatus === "lost") return false;
+                    const quotationDate = normalizeDate(row?.date);
+                    return (
+                        Boolean(quotationDate) &&
+                        quotationDate >= thisMonthStartDate &&
+                        quotationDate <= today &&
+                        followupDate < today
+                    );
+                }
+
                 // Overdue follow-ups of quotations dated in the last 3 months only.
                 // Lost must NOT appear.
                 if (followupQuickFilter === "due_3m") {
@@ -1498,6 +1517,7 @@ const QuotationWise = () => {
             !followupDateFilter &&
             !String(followupQuickFilter).startsWith("date:") &&
             followupQuickFilter !== "due" &&
+            followupQuickFilter !== "due_this_month" &&
             followupQuickFilter !== "due_1m" &&
             followupQuickFilter !== "due_3m"
         ) {
@@ -2642,6 +2662,8 @@ const QuotationWise = () => {
                                 })()
                                 : followupQuickFilter === "due"
                                     ? "All Due Follow-ups"
+                                    : followupQuickFilter === "due_this_month"
+                                    ? "This Month Due Follow-ups"
                                     : followupQuickFilter === "due_1m"
                                     ? "Last Month Due Follow-ups"
                                     : followupQuickFilter === "due_3m"
@@ -3423,6 +3445,7 @@ const QuotationWise = () => {
                             <option value="all">All Follow-ups</option>
                             <option value="none">New Follow-ups</option>
                             <option value="due">All Due Follow-ups</option>
+                            <option value="due_this_month">This Month Due Follow-ups</option>
                             <option value="due_1m">Last Month Due Follow-ups</option>
                             <option value="due_3m">Last 3 Months Due Follow-ups</option>
                             <option value="week">Last 7 Days Follow-ups</option>

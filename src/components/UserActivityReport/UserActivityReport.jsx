@@ -14,6 +14,7 @@ import {
 
 import { auth, db } from "../firebase";
 import { onAuthStateChanged } from "firebase/auth";
+import { isSpecialUser, loadSpecialUsers } from "../../config/specialUsers";
 
 const UserActivityReport = () => {
 
@@ -83,10 +84,9 @@ useEffect(() => {
     }
 
     try {
-      const SPECIAL_UID = "Zj0y6xogiIQLiP0qnYWoHFSLGrf2";
-
-      // Special User
-      if (user.uid === SPECIAL_UID) {
+      // Special User (set on Manage Users)
+      await loadSpecialUsers();
+      if (isSpecialUser(user.uid)) {
         setAuthorized(true);
         setUserRole("special");
         setCheckingAccess(false);

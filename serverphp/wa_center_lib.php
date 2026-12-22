@@ -3,15 +3,23 @@
  * WhatsApp Center add-on: Meta Cloud API helpers (prefix wac_, tables wac_*),
  * separate from the existing whatsapp_api.php so both can run side by side.
  *
- * Sends messages from the business mobile number configured in
- * wa_center_config.php. No output and no headers here, so any PHP file can
- * include it, e.g. to send an alert:
+ * Sends messages from the business mobile numbers in the wac_numbers table
+ * (WhatsApp Center → Numbers, Admin only). The first number is created from
+ * phone_number_id / business_account_id in wa_center_config.php and is the
+ * default: password links, alerts and every page that does not choose a
+ * number use it. The access token always comes from wa_center_config.php
+ * (one System User token can send from every number it has access to).
+ *
+ * No output and no headers here, so any PHP file can include it, e.g. to
+ * send an alert:
  *
  *     require_once __DIR__ . '/wa_center_lib.php';
  *     wac_send_alert("New enquiry EV/123 from Rahul");
  *
- * Every message sent is stored in the wac_messages table, and
- * wa_center_webhook.php updates its status (sent / delivered / read / failed).
+ * To send from another number: wac_use_number(wac_find_number($db, $id));
+ *
+ * Every message sent is stored in the wac_messages table (with number_id),
+ * and wa_center_webhook.php updates its status (sent / delivered / read / failed).
  *
  * Needs PHP's curl extension and outbound HTTPS to graph.facebook.com.
  */
@@ -111,11 +119,124 @@ function wac_config()
     return $config;
 }
 
+// ---------------------------------------------------------------------
+// Business numbers (wac_numbers). The "current" number is the one every
+// send, upload and template call below uses; the default number unless a
+// page chose another one with wac_use_number().
+// ---------------------------------------------------------------------
+$GLOBALS["wac_current_number"] = null;
+
+function wac_use_number($number)
+{
+    $GLOBALS["wac_current_number"] = is_array($number) ? $number : null;
+}
+
+function wac_current_number()
+{
+    if (is_array($GLOBALS["wac_current_number"] ?? null)) {
+        return $GLOBALS["wac_current_number"];
+    }
+    $db = wac_db();
+    return $db ? wac_default_number($db) : null;
+}
+
+function wac_current_number_id()
+{
+    $number = wac_current_number();
+    return $number ? (int)$number["id"] : null;
+}
+
+// Phone number ID of the current number (wa_center_config.php if the
+// numbers table cannot be read).
+function wac_phone_id()
+{
+    $number = wac_current_number();
+    $id = $number ? trim((string)$number["phone_number_id"]) : "";
+    return $id !== "" ? $id : trim((string)(wac_config()["phone_number_id"] ?? ""));
+}
+
+function wac_number_clean(array $row)
+{
+    $row["id"] = (int)$row["id"];
+    $row["is_default"] = (bool)$row["is_default"];
+    $row["active"] = (bool)$row["active"];
+    return $row;
+}
+
+function wac_numbers(mysqli $db, bool $activeOnly = false)
+{
+    $result = $db->query("
+        SELECT id, label, phone_number_id, business_account_id, display_number, verified_name, is_default, active
+        FROM wac_numbers " . ($activeOnly ? "WHERE active = 1" : "") . "
+        ORDER BY is_default DESC, label ASC, id ASC
+    ");
+    return array_map("wac_number_clean", $result->fetch_all(MYSQLI_ASSOC));
+}
+
+function wac_find_number(mysqli $db, int $id)
+{
+    if ($id <= 0) {
+        return null;
+    }
+    $stmt = $db->prepare("SELECT id, label, phone_number_id, business_account_id, display_number, verified_name, is_default, active FROM wac_numbers WHERE id = ?");
+    $stmt->bind_param("i", $id);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    return $row ? wac_number_clean($row) : null;
+}
+
+// For the webhook: which of our numbers a notification belongs to.
+function wac_find_number_by_phone_id(mysqli $db, string $phoneId)
+{
+    static $cache = [];
+    $phoneId = trim($phoneId);
+    if ($phoneId === "") {
+        return null;
+    }
+    if (!array_key_exists($phoneId, $cache)) {
+        $stmt = $db->prepare("SELECT id, label, phone_number_id, business_account_id, display_number, verified_name, is_default, active FROM wac_numbers WHERE phone_number_id = ?");
+        $stmt->bind_param("s", $phoneId);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        $cache[$phoneId] = $row ? wac_number_clean($row) : null;
+    }
+    return $cache[$phoneId];
+}
+
+function wac_default_number(mysqli $db)
+{
+    $result = $db->query("
+        SELECT id, label, phone_number_id, business_account_id, display_number, verified_name, is_default, active
+        FROM wac_numbers ORDER BY is_default DESC, active DESC, id ASC LIMIT 1
+    ");
+    $row = $result ? $result->fetch_assoc() : null;
+    return $row ? wac_number_clean($row) : null;
+}
+
+// The active number Admin assigned to this user, or null.
+function wac_user_number(mysqli $db, string $uid)
+{
+    if ($uid === "") {
+        return null;
+    }
+    $stmt = $db->prepare("
+        SELECT n.id, n.label, n.phone_number_id, n.business_account_id, n.display_number, n.verified_name, n.is_default, n.active
+        FROM wac_number_users u
+        JOIN wac_numbers n ON n.id = u.number_id AND n.active = 1
+        WHERE u.uid = ?
+    ");
+    $stmt->bind_param("s", $uid);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    return $row ? wac_number_clean($row) : null;
+}
+
 function wac_is_configured()
 {
-    $config = wac_config();
-    return trim((string)($config["access_token"] ?? "")) !== ""
-        && trim((string)($config["phone_number_id"] ?? "")) !== "";
+    return trim((string)(wac_config()["access_token"] ?? "")) !== "" && wac_phone_id() !== "";
 }
 
 function wac_template(string $key)
@@ -204,7 +325,7 @@ function wac_graph_request(string $path, array $body, bool $multipart = false)
 // Uploads a file to WhatsApp and returns its media ID (valid for 30 days).
 function wac_upload_media(string $filePath, string $mimeType, string $fileName)
 {
-    $data = wac_graph_request(trim((string)(wac_config()["phone_number_id"] ?? "")) . "/media", [
+    $data = wac_graph_request(wac_phone_id() . "/media", [
         "messaging_product" => "whatsapp",
         "type" => $mimeType,
         "file" => new CURLFile($filePath, $mimeType, $fileName)
@@ -217,8 +338,8 @@ function wac_upload_media(string $filePath, string $mimeType, string $fileName)
     return $id;
 }
 
-// Sends one message. $message is the type-specific part, e.g.
-// ["type" => "text", "text" => ["body" => "Hi"]]. Returns the message ID.
+// Sends one message from the current number. $message is the type-specific
+// part, e.g. ["type" => "text", "text" => ["body" => "Hi"]]. Returns the message ID.
 function wac_send_message(string $to, array $message)
 {
     $number = wac_normalize_number($to);
@@ -226,7 +347,7 @@ function wac_send_message(string $to, array $message)
         throw new Exception("Invalid mobile number: " . $to);
     }
 
-    $data = wac_graph_request(trim((string)(wac_config()["phone_number_id"] ?? "")) . "/messages", array_merge([
+    $data = wac_graph_request(wac_phone_id() . "/messages", array_merge([
         "messaging_product" => "whatsapp",
         "recipient_type" => "individual",
         "to" => $number
@@ -376,11 +497,16 @@ function wac_graph_call($method, $url, $body = null, array $extraHeaders = [], $
     return $data;
 }
 
+// WhatsApp Business Account of the current number (templates live there).
 function wac_waba_id()
 {
-    $id = trim((string)(wac_config()["business_account_id"] ?? ""));
+    $number = wac_current_number();
+    $id = $number ? trim((string)($number["business_account_id"] ?? "")) : "";
     if ($id === "") {
-        throw new Exception("Set business_account_id in wa_center_config.php.");
+        $id = trim((string)(wac_config()["business_account_id"] ?? ""));
+    }
+    if ($id === "") {
+        throw new Exception("Set the WhatsApp Business Account ID for this number (WhatsApp Center → Numbers).");
     }
     return $id;
 }
@@ -433,10 +559,10 @@ function wac_upload_template_sample($filePath, $mimeType, $fileName)
     return $handle;
 }
 
-// Shows the customer blue ticks for a message they sent us.
+// Shows the customer blue ticks for a message they sent us (to the current number).
 function wac_mark_incoming_read(string $waMessageId)
 {
-    wac_graph_request(trim((string)(wac_config()["phone_number_id"] ?? "")) . "/messages", [
+    wac_graph_request(wac_phone_id() . "/messages", [
         "messaging_product" => "whatsapp",
         "status" => "read",
         "message_id" => $waMessageId
@@ -446,12 +572,27 @@ function wac_mark_incoming_read(string $waMessageId)
 // ---------------------------------------------------------------------
 // Message log (wac_messages, database salescollection)
 // ---------------------------------------------------------------------
+
+// Adds a column (and an index on it) when the table does not have it yet.
+function wac_add_column(mysqli $db, string $table, string $column, string $definition, bool $index = false)
+{
+    $result = $db->query("SHOW COLUMNS FROM `$table` LIKE '" . $db->real_escape_string($column) . "'");
+    if ($result && $result->num_rows === 0) {
+        $db->query("ALTER TABLE `$table` ADD COLUMN `$column` $definition" . ($index ? ", ADD INDEX idx_$column (`$column`)" : ""));
+    }
+}
+
 function wac_db()
 {
     static $conn = null;
+    static $connecting = false;
     if ($conn instanceof mysqli) {
         return $conn;
     }
+    if ($connecting) {
+        return null;
+    }
+    $connecting = true;
 
     try {
         $db = wac_connect((string)(wac_config()["database"] ?? "salescollection") ?: "salescollection");
@@ -506,7 +647,7 @@ function wac_db()
             $db->query("ALTER TABLE wac_messages ADD INDEX idx_campaign (campaign_id), ADD INDEX idx_to (to_number)");
         }
 
-        // Messages customers send to the business number (webhook).
+        // Messages customers send to the business numbers (webhook).
         $db->query("
         CREATE TABLE IF NOT EXISTS wac_incoming (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -541,7 +682,7 @@ function wac_db()
         )
         ");
 
-        // Customers who replied STOP: never sent marketing again.
+        // Customers who replied STOP: never sent marketing again (from any number).
         $db->query("
         CREATE TABLE IF NOT EXISTS wac_optout (
             number VARCHAR(20) PRIMARY KEY,
@@ -549,13 +690,111 @@ function wac_db()
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         ");
+
+        // Every call Meta makes to wa_center_webhook.php (for "Check setup":
+        // shows whether Meta reaches the webhook and whether the signature
+        // matches). Only a short summary is kept, not the customer data.
+        $db->query("
+        CREATE TABLE IF NOT EXISTS wac_webhook_log (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            result VARCHAR(20) NOT NULL,
+            statuses VARCHAR(255) DEFAULT NULL,
+            incoming INT NOT NULL DEFAULT 0,
+            matched INT NOT NULL DEFAULT 0,
+            note VARCHAR(500) DEFAULT NULL,
+            received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_received (received_at)
+        )
+        ");
+
+        // Business numbers messages are sent from (WhatsApp Center → Numbers).
+        $db->query("
+        CREATE TABLE IF NOT EXISTS wac_numbers (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            label VARCHAR(100) NOT NULL,
+            phone_number_id VARCHAR(64) NOT NULL,
+            business_account_id VARCHAR(64) DEFAULT NULL,
+            display_number VARCHAR(30) DEFAULT NULL,
+            verified_name VARCHAR(255) DEFAULT NULL,
+            is_default TINYINT(1) NOT NULL DEFAULT 0,
+            active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_phone_number_id (phone_number_id)
+        )
+        ");
+
+        // Which number each user sends from (one number per user).
+        $db->query("
+        CREATE TABLE IF NOT EXISTS wac_number_users (
+            uid VARCHAR(128) PRIMARY KEY,
+            user_name VARCHAR(255) DEFAULT NULL,
+            number_id INT NOT NULL,
+            assigned_by VARCHAR(255) DEFAULT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_number (number_id)
+        )
+        ");
+
+        // Every message, incoming message and campaign belongs to one number.
+        wac_add_column($db, "wac_messages", "number_id", "INT DEFAULT NULL", true);
+        wac_add_column($db, "wac_incoming", "number_id", "INT DEFAULT NULL", true);
+        wac_add_column($db, "wac_campaigns", "number_id", "INT DEFAULT NULL", true);
+
+        // The number in wa_center_config.php is the first (default) number.
+        $configPhoneId = trim((string)(wac_config()["phone_number_id"] ?? ""));
+        $count = (int)$db->query("SELECT COUNT(*) FROM wac_numbers")->fetch_row()[0];
+        if ($count === 0 && $configPhoneId !== "") {
+            $label = "Main number";
+            $waba = trim((string)(wac_config()["business_account_id"] ?? ""));
+            $stmt = $db->prepare("INSERT INTO wac_numbers (label, phone_number_id, business_account_id, is_default, active) VALUES (?, ?, ?, 1, 1)");
+            $stmt->bind_param("sss", $label, $configPhoneId, $waba);
+            $stmt->execute();
+            $stmt->close();
+        }
+
+        // Rows saved before numbers existed, or by other files that do not
+        // know about numbers (whatsapp_api.php sync), belong to the default.
+        $default = wac_default_number($db);
+        if ($default) {
+            foreach (["wac_messages", "wac_incoming", "wac_campaigns"] as $table) {
+                $stmt = $db->prepare("UPDATE `$table` SET number_id = ? WHERE number_id IS NULL");
+                $stmt->bind_param("i", $default["id"]);
+                $stmt->execute();
+                $stmt->close();
+            }
+        }
     } catch (Throwable $e) {
         error_log("WhatsApp log DB error: " . $e->getMessage());
+        $connecting = false;
         return null;
     }
 
     $conn = $db;
+    $connecting = false;
     return $conn;
+}
+
+// One row per webhook call; keeps the newest 500.
+function wac_log_webhook(string $result, string $statuses = "", int $incoming = 0, int $matched = 0, string $note = "")
+{
+    $db = wac_db();
+    if (!$db) {
+        return;
+    }
+    try {
+        $stmt = $db->prepare("INSERT INTO wac_webhook_log (result, statuses, incoming, matched, note) VALUES (?, ?, ?, ?, ?)");
+        $statuses = mb_substr($statuses, 0, 255);
+        $note = mb_substr($note, 0, 500);
+        $stmt->bind_param("ssiis", $result, $statuses, $incoming, $matched, $note);
+        $stmt->execute();
+        $stmt->close();
+        if (mt_rand(1, 50) === 1) {
+            $db->query("DELETE FROM wac_webhook_log WHERE id < (SELECT id FROM (SELECT id FROM wac_webhook_log ORDER BY id DESC LIMIT 1 OFFSET 500) AS t)");
+        }
+    } catch (Throwable $e) {
+        error_log("WhatsApp webhook log failed: " . $e->getMessage());
+    }
 }
 
 function wac_log_message(array $row)
@@ -577,8 +816,8 @@ function wac_insert_log(mysqli $db, array $row)
     $stmt = $db->prepare("
         INSERT INTO wac_messages
             (purpose, to_number, wa_message_id, status, error, reference, message, sent_by, sent_by_uid,
-             template_name, category, campaign_id, customer_name, failed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'failed', NOW(), NULL))
+             template_name, category, campaign_id, customer_name, number_id, failed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(? = 'failed', NOW(), NULL))
     ");
     if (!$stmt) {
         error_log("WhatsApp log prepare failed: " . $db->error);
@@ -599,9 +838,10 @@ function wac_insert_log(mysqli $db, array $row)
         isset($row["category"]) ? mb_substr((string)$row["category"], 0, 30) : null,
         isset($row["campaign_id"]) ? (int)$row["campaign_id"] : null,
         isset($row["customer_name"]) ? mb_substr((string)$row["customer_name"], 0, 255) : null,
+        isset($row["number_id"]) ? (int)$row["number_id"] : wac_current_number_id(),
         (string)($row["status"] ?? "sent")
     ];
-    $stmt->bind_param("sssssssssssiss", ...$values);
+    $stmt->bind_param("sssssssssssisis", ...$values);
     if (!$stmt->execute()) {
         error_log("WhatsApp log save failed: " . $stmt->error);
     }
@@ -622,7 +862,8 @@ function wac_send_logged(array $log, callable $send)
 }
 
 // ---------------------------------------------------------------------
-// Ready-made sends
+// Ready-made sends (from the current number: the default one unless the
+// page chose another)
 // ---------------------------------------------------------------------
 
 function wac_send_password_link(string $to, string $name, string $link, string $loginId, array $log = [])

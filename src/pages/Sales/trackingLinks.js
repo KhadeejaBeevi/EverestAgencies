@@ -29,9 +29,11 @@ export const TRACKING_LINKS = [
     {
         name: "Professional Courier",
         match: ["professional", "tpc"],
-        // Not confirmed on the official site. If it stops opening the
-        // result, change this to "https://www.tpcindia.com/".
-        url: "https://www.tpcindia.com/Tracking2014.aspx?id={LR}&type=0&service=0",
+        // The old direct link (Tracking2014.aspx?id=...) now shows
+        // "session expired", and TPC's search asks for a captcha, so no
+        // link can open the result directly. Track opens the TPC site and
+        // copies the C.Note / LR number: paste it, type the captcha, search.
+        url: "https://www.tpcindia.com/",
     },
     {
         name: "DTDC",

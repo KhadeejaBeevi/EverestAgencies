@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 
 require_once __DIR__ . '/api_auth.php';
 
@@ -20,8 +19,17 @@ if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
 |--------------------------------------------------------------------------
 */
 
+$host = "localhost";
+$username = "root";
+$password = "";
+$database = "salescollection";
 
-$conn = db_connect("salescollection");
+$conn = new mysqli(
+    $host,
+    $username,
+    $password,
+    $database
+);
 
 if ($conn->connect_error) {
 

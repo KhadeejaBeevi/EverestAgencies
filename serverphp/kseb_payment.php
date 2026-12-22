@@ -1,88 +1,11 @@
 <?php
 
-/*
-|--------------------------------------------------------------------------
-| ERROR REPORTING
-|--------------------------------------------------------------------------
-|
-| Never print PHP warnings into the JSON. If PHP stops with a fatal
-| error, send the real message back as JSON instead of a blank 500.
-|
-*/
-
-ini_set('display_errors', 0);
-error_reporting(E_ALL);
-ob_start();
-
-// Shared hosting often has small limits; this report loads every KSEB
-// invoice with its items. (Ignored where the host does not allow it.)
-@set_time_limit(120);
-@ini_set('memory_limit', '512M');
-
-// JSON flags for every response. INVALID_UTF8_SUBSTITUTE stops one bad
-// character in Tally data from making json_encode() return nothing.
-const KSEB_JSON_FLAGS =
-    JSON_UNESCAPED_UNICODE |
-    JSON_UNESCAPED_SLASHES |
-    JSON_INVALID_UTF8_SUBSTITUTE;
-
-register_shutdown_function(function () {
-    $e = error_get_last();
-
-    if (
-        $e &&
-        in_array(
-            $e['type'],
-            [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR],
-            true
-        )
-    ) {
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-
-        if (!headers_sent()) {
-            http_response_code(500);
-            header("Content-Type: application/json; charset=UTF-8");
-        }
-
-        echo json_encode(
-            [
-                "success" => false,
-                "count" => 0,
-                "data" => [],
-                "message" => $e['message'] . " (" . basename($e['file']) . " line " . $e['line'] . ")"
-            ],
-            KSEB_JSON_FLAGS
-        );
-    }
-});
-
-
-/*
-|--------------------------------------------------------------------------
-| SHARED DB CONNECTION (OPTIONAL)
-|--------------------------------------------------------------------------
-|
-| Uses db_connect.php when it is on the server. Without it, this file
-| connects directly, so the page works either way.
-|
-*/
-
-if (file_exists(__DIR__ . '/db_connect.php')) {
-    require_once __DIR__ . '/db_connect.php';
-}
-
 require_once __DIR__ . '/api_auth.php';
-require_once __DIR__ . '/kseb_ledger_master.php';
-
-// Drop anything the included files printed (stray spaces, notices)
-// so the response stays valid JSON.
-if (ob_get_length()) {
-    ob_clean();
-}
 
 header("Content-Type: application/json; charset=UTF-8");
+header("Access-Control-Allow-Origin: *");
+header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
+header("Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key, x-api-key");
 
 if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
     http_response_code(200);
@@ -107,40 +30,12 @@ mysqli_report(MYSQLI_REPORT_OFF);
 |
 */
 
-$conn = null;
-
-if (function_exists('db_connect')) {
-
-    // Hosted server: always use the shared connection settings.
-    $conn = db_connect("salescollection");
-
-    if (!($conn instanceof mysqli)) {
-
-        http_response_code(500);
-
-        echo json_encode(
-            [
-                "success" => false,
-                "count" => 0,
-                "data" => [],
-                "message" => "db_connect('salescollection') did not return a database connection. Check db_connect.php."
-            ],
-            KSEB_JSON_FLAGS
-        );
-
-        exit;
-    }
-
-} else {
-
-    // Local testing without db_connect.php.
-    $conn = new mysqli(
-        "localhost",
-        "root",
-        "",
-        "salescollection"
-    );
-}
+$conn = new mysqli(
+    "localhost",
+    "root",
+    "",
+    "salescollection"
+);
 
 if ($conn->connect_error) {
 
@@ -153,7 +48,8 @@ if ($conn->connect_error) {
             "data" => [],
             "message" => "Database connection failed: " . $conn->connect_error
         ],
-        KSEB_JSON_FLAGS
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES
     );
 
     exit;
@@ -174,18 +70,6 @@ function cleanValue($value): string
 }
 
 
-
-
-// Lowercase + trimmed name used to match PartyLedgerName with
-// kseb_directory.tally_name.
-function kseb_name_key($value): string
-{
-    $value = trim((string)($value ?? ""));
-
-    return function_exists("mb_strtolower")
-        ? mb_strtolower($value, "UTF-8")
-        : strtolower($value);
-}
 
 
 function normalizeDirectoryAreaType($value): string
@@ -257,53 +141,6 @@ function getDistribution(
 
 
 try {
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | KSEB DIRECTORY (LOADED ONCE)
-    |--------------------------------------------------------------------------
-    |
-    | Matching used to run inside the SQL: for every sales row MySQL
-    | scanned the whole kseb_directory with FIND_IN_SET, which was very
-    | slow. Now the directory is read once and matched in PHP.
-    |
-    | Uses its OWN tally_db connection: on cPanel every database has its
-    | own MySQL user, and the salescollection user cannot read tally_db
-    | (locally root can read both, which is why it worked there).
-    |
-    | tally_name can hold several comma-separated Tally ledger names.
-    | Each name is matched case-insensitively and trimmed. When the same
-    | name is in more than one row, the lowest id wins (as before).
-    |
-    */
-
-    $directoryByTallyName = [];
-
-    $directoryConn = function_exists('db_connect')
-        ? db_connect("tally_db")
-        : new mysqli("localhost", "root", "", "tally_db");
-
-    if (!($directoryConn instanceof mysqli) || $directoryConn->connect_error) {
-        throw new Exception(
-            "KSEB directory connection failed" .
-            ($directoryConn instanceof mysqli ? ": " . $directoryConn->connect_error : ".")
-        );
-    }
-
-    $directoryConn->set_charset("utf8mb4");
-
-    /*
-    | Matched by ledger MSID: every name the card's ledger has had
-    | (old names on older invoices + current name) points to the card.
-    | tally_name = current ledger name. See kseb_ledger_master.php.
-    */
-    kseb_use_sales_conn($conn, "");   // $conn = salescollection
-
-    $directoryByTallyName = buildKsebLedgerNameIndex($directoryConn);
-
-    $directoryConn->close();
-
 
 
     /*
@@ -396,10 +233,79 @@ try {
             sd.enquiry_no,
 
             sd.temp_item_desc,
-            sd.ledger_grand_parent
+            sd.ledger_grand_parent,
+
+
+            /*
+            |--------------------------------------------------------------------------
+            | DIRECT KSEB DIRECTORY
+            |--------------------------------------------------------------------------
+            |
+            | PartyLedgerName = tally_name
+            |
+            */
+
+            kd.id AS direct_directory_id,
+
+            kd.tally_name AS direct_tally_name,
+
+            kd.NAME AS direct_directory_name,
+
+            kd.PARENT_AREA AS direct_parent_area,
+
+            kd.PLACE AS direct_place,
+
+            kd.AREA AS direct_area
 
 
         FROM salesdata sd
+
+
+        /*
+        |--------------------------------------------------------------------------
+        | DIRECT KSEB DIRECTORY MATCH
+        |--------------------------------------------------------------------------
+        |
+        | Match:
+        |
+        | salesdata.PartyLedgerName
+        |
+        | with
+        |
+        | kseb_directory.tally_name
+        |
+        | Case-insensitive and trimmed.
+        |
+        */
+
+        LEFT JOIN tally_db.kseb_directory kd
+
+            ON kd.id = (
+
+                SELECT MIN(kd_match.id)
+
+                FROM tally_db.kseb_directory kd_match
+
+                WHERE
+                    TRIM(COALESCE(kd_match.tally_name, '')) <> ''
+
+                    AND FIND_IN_SET(
+                        LOWER(TRIM(COALESCE(sd.PartyLedgerName, ''))),
+                        REPLACE(
+                            REPLACE(
+                                REPLACE(
+                                    LOWER(TRIM(COALESCE(kd_match.tally_name, ''))),
+                                    ' , ',
+                                    ','
+                                ),
+                                ' ,',
+                                ','
+                            ),
+                            ', ',
+                            ','
+                        )
+                    ) > 0
+            )
 
 
         /*
@@ -539,29 +445,10 @@ try {
             );
 
 
-        // Ledger name as posted on this invoice
-        $invoicePartyName =
+        $party =
             cleanValue(
                 $row["PartyLedgerName"]
             );
-
-        /*
-        | Current ledger name, looked up by the ledger's MSID
-        | (edited in ledger_mirror / renamed in Tally). Overall Sales,
-        | Location / Detail report and Invoices show and group by this
-        | name, so old and new invoices of a renamed ledger stay together.
-        */
-        $party = $invoicePartyName;
-
-        $partyMsid = findKsebLedgerMsid($invoicePartyName);
-
-        if ($partyMsid !== "") {
-            $currentPartyName = getKsebLedgerName($partyMsid);
-
-            if ($currentPartyName !== "") {
-                $party = $currentPartyName;
-            }
-        }
 
 
         $itemName =
@@ -690,31 +577,40 @@ try {
         |
         */
 
-        $directoryMatch =
-            $directoryByTallyName[
-                kseb_name_key($invoicePartyName)
-            ] ?? $directoryByTallyName[
-                kseb_name_key($party)
-            ] ?? null;
-
-
         $directDirectoryId =
-            cleanValue($directoryMatch["id"] ?? "");
+            cleanValue(
+                $row["direct_directory_id"]
+            );
+
 
         $directTallyName =
-            cleanValue($directoryMatch["tally_name"] ?? "");
+            cleanValue(
+                $row["direct_tally_name"]
+            );
+
 
         $directDirectoryName =
-            cleanValue($directoryMatch["NAME"] ?? "");
+            cleanValue(
+                $row["direct_directory_name"]
+            );
+
 
         $directParentArea =
-            cleanValue($directoryMatch["PARENT_AREA"] ?? "");
+            cleanValue(
+                $row["direct_parent_area"]
+            );
+
 
         $directPlace =
-            cleanValue($directoryMatch["PLACE"] ?? "");
+            cleanValue(
+                $row["direct_place"]
+            );
+
 
         $directArea =
-            cleanValue($directoryMatch["AREA"] ?? "");
+            cleanValue(
+                $row["direct_area"]
+            );
 
 
         /*
@@ -798,31 +694,6 @@ try {
 
         /*
         |--------------------------------------------------------------------------
-        | ORDER NUMBER
-        |--------------------------------------------------------------------------
-        |
-        | Taken from salesdata.EveInvVchOrderNos. OrderNo is used only
-        | when EveInvVchOrderNos is empty.
-        |
-        */
-
-        $orderNo =
-            cleanValue(
-                $row["EveInvVchOrderNos"]
-            );
-
-
-        if ($orderNo === "") {
-
-            $orderNo =
-                cleanValue(
-                    $row["OrderNo"]
-                );
-        }
-
-
-        /*
-        |--------------------------------------------------------------------------
         | INVOICE KEY
         |--------------------------------------------------------------------------
         */
@@ -871,12 +742,10 @@ try {
                         $row["Reference"]
                     ),
 
-                /*
-                | Order number comes from EveInvVchOrderNos
-                | (falls back to OrderNo when that is empty).
-                */
                 "order_no" =>
-                    $orderNo,
+                    cleanValue(
+                        $row["OrderNo"]
+                    ),
 
                 "party_name" =>
                     $party,
@@ -887,16 +756,6 @@ try {
                 */
                 "party_ledger_name" =>
                     $party,
-
-                /*
-                | Ledger name exactly as posted on the invoice
-                | (can be an old name when the ledger was renamed).
-                */
-                "invoice_party_name" =>
-                    $invoicePartyName,
-
-                "party_msid" =>
-                    $partyMsid,
 
                 "parent_ledger_name" =>
                     cleanValue(
@@ -1117,27 +976,6 @@ try {
 
         $invoice =&
             $invoices[$invoiceKey];
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | ORDER NUMBER FROM A LATER ROW
-        |--------------------------------------------------------------------------
-        |
-        | If the first row of the invoice had no order number,
-        | use the first later row that has one.
-        |
-        */
-
-        if (
-            $invoice["order_no"] === ""
-            &&
-            $orderNo !== ""
-        ) {
-
-            $invoice["order_no"] =
-                $orderNo;
-        }
 
 
         /*
@@ -1494,91 +1332,6 @@ try {
 
     /*
     |--------------------------------------------------------------------------
-    | UPLOADED DOCUMENTS (PO / INVOICE / OTHER)
-    |--------------------------------------------------------------------------
-    |
-    | Documents are uploaded from the KSEB Invoices page through
-    | kseb_invoice_tracking.php and saved in kseb_invoice_documents
-    | (one row per file, doc_type = PO, INVOICE, DD, BANK_GUARANTEE,
-    | DELIVERY_NOTE or OTHER).
-    |
-    | Every invoice gets three lists:
-    |
-    |   po_documents       -> doc_type PO
-    |   invoice_documents  -> doc_type INVOICE
-    |   other_documents    -> every other doc_type
-    |
-    | If the table does not exist yet, the lists stay empty.
-    |
-    */
-
-    $documentTypeLabels = [
-        "PO"             => "Purchase Order (PO)",
-        "INVOICE"        => "Invoice",
-        "DD"             => "Demand Draft (DD)",
-        "BANK_GUARANTEE" => "Bank Guarantee",
-        "DELIVERY_NOTE"  => "Delivery Note / DC",
-        "OTHER"          => "Other"
-    ];
-
-    foreach ($invoices as &$invoice) {
-        $invoice["po_documents"] = [];
-        $invoice["invoice_documents"] = [];
-        $invoice["other_documents"] = [];
-    }
-
-    unset($invoice);
-
-    $documentResult = $conn->query(
-        "SELECT id, invoice_key, doc_type, original_name, mime_type,
-                file_size, remarks, uploaded_by, uploaded_at
-         FROM kseb_invoice_documents
-         ORDER BY uploaded_at ASC, id ASC"
-    );
-
-    if ($documentResult) {
-
-        while ($documentRow = $documentResult->fetch_assoc()) {
-
-            $documentKey = (string)$documentRow["invoice_key"];
-
-            if (!isset($invoices[$documentKey])) {
-                $documentKey = strtolower($documentKey);
-            }
-
-            if (!isset($invoices[$documentKey])) {
-                continue;
-            }
-
-            $documentType = strtoupper(cleanValue($documentRow["doc_type"]));
-
-            $document = [
-                "id" => (int)$documentRow["id"],
-                "doc_type" => $documentType,
-                "doc_type_label" => $documentTypeLabels[$documentType] ?? $documentType,
-                "original_name" => cleanValue($documentRow["original_name"]),
-                "mime_type" => cleanValue($documentRow["mime_type"]),
-                "file_size" => (int)$documentRow["file_size"],
-                "remarks" => cleanValue($documentRow["remarks"]),
-                "uploaded_by" => cleanValue($documentRow["uploaded_by"]),
-                "uploaded_at" => cleanValue($documentRow["uploaded_at"])
-            ];
-
-            if ($documentType === "PO") {
-                $invoices[$documentKey]["po_documents"][] = $document;
-            } elseif ($documentType === "INVOICE") {
-                $invoices[$documentKey]["invoice_documents"][] = $document;
-            } else {
-                $invoices[$documentKey]["other_documents"][] = $document;
-            }
-        }
-
-        $documentResult->free();
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
     | FINALIZE INVOICES
     |--------------------------------------------------------------------------
     */
@@ -1748,7 +1501,7 @@ try {
     |--------------------------------------------------------------------------
     */
 
-    $json = json_encode(
+    echo json_encode(
 
         [
             "success" =>
@@ -1761,21 +1514,10 @@ try {
                 $data
         ],
 
-        KSEB_JSON_FLAGS
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES
 
     );
-
-
-    if ($json === false) {
-
-        throw new Exception(
-            "Could not build the JSON response: " .
-            json_last_error_msg()
-        );
-    }
-
-
-    echo $json;
 
 
 } catch (Throwable $e) {
@@ -1798,7 +1540,8 @@ try {
                 $e->getMessage()
         ],
 
-        KSEB_JSON_FLAGS
+        JSON_UNESCAPED_UNICODE |
+        JSON_UNESCAPED_SLASHES
 
     );
 
@@ -1808,3 +1551,5 @@ try {
         $conn->close();
     }
 }
+
+?>

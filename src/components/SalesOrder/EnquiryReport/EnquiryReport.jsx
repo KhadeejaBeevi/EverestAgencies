@@ -395,6 +395,82 @@ function parseAttachmentList(value) {
 }
 
 /* =========================================================
+   CAME FROM (source page)
+   Enquiries typed on this page are "Enquiry Capture". Calls saved
+   with "Enquiry: Yes" on Solar New Leads, New Lead Gen and Sales
+   CRM are added here by enquiry_report.php?call_enquiry=1.
+   Older rows saved before this column existed show as Enquiry Capture.
+========================================================= */
+
+const DEFAULT_SOURCE_PAGE = "Enquiry Capture";
+
+const SOURCE_PAGE_STYLES = {
+    "Enquiry Capture": { icon: "✍️", backgroundColor: "#f1f3f5", border: "1px solid #ced4da", color: "#495057" },
+    "Solar New Leads": { icon: "☀️", backgroundColor: "#fff8e1", border: "1px solid #ffca28", color: "#8a5a00" },
+    "New Lead Gen": { icon: "🧲", backgroundColor: "#e3f2fd", border: "1px solid #64b5f6", color: "#0d47a1" },
+    "Sales CRM": { icon: "📊", backgroundColor: "#f3e5f5", border: "1px solid #ba68c8", color: "#4a148c" }
+};
+
+const SOURCE_PAGE_OPTIONS = Object.keys(SOURCE_PAGE_STYLES);
+
+function getSourcePage(item) {
+    return String(item?.source_page || "").trim() || DEFAULT_SOURCE_PAGE;
+}
+
+function SourcePageBadge({ item }) {
+    const page = getSourcePage(item);
+
+    /* Typed here in Enquiry Capture: no badge, only call enquiries get one. */
+    if (page === DEFAULT_SOURCE_PAGE) return null;
+
+    const { icon, ...style } = SOURCE_PAGE_STYLES[page] || SOURCE_PAGE_STYLES[DEFAULT_SOURCE_PAGE];
+
+    return (
+        <span
+            title={`Enquiry got on a call in ${page}`}
+            style={{
+                display: "inline-block",
+                marginTop: "4px",
+                padding: "2px 8px",
+                borderRadius: "6px",
+                fontSize: "11px",
+                fontWeight: 700,
+                whiteSpace: "nowrap",
+                ...style
+            }}
+        >
+            {icon} From {page}
+        </span>
+    );
+}
+
+/* =========================================================
+   BILLED STATUS
+   enquiry_report.php marks a quotation billed with the same rule
+   as Quotation Wise: an invoice in Tally refers to it.
+========================================================= */
+
+function isBilled(item) {
+    return String(item?.billed_status || "").trim() === "Billed";
+}
+
+function billedQuotationSet(item) {
+    return new Set(
+        (Array.isArray(item?.billed_quotation_nos) ? item.billed_quotation_nos : [])
+            .map(number => String(number).trim().toLowerCase())
+    );
+}
+
+function formatBilledTitle(item) {
+    const invoices = Array.isArray(item?.billed_invoice_nos) ? item.billed_invoice_nos.filter(Boolean) : [];
+    const amount = Number(item?.billed_amount || 0);
+    const parts = ["Quotation billed"];
+    if (invoices.length) parts.push(`Invoice: ${invoices.join(", ")}`);
+    if (amount > 0) parts.push(`Amount: ₹${amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })} (before GST)`);
+    return parts.join("\n");
+}
+
+/* =========================================================
    TIMER BADGE STYLES
 ========================================================= */
 
@@ -496,13 +572,18 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
             color: "#7f1d1d",
             borderBottom: "1px solid #fecaca"
         }
-        : undefined;
+        : isBilled(item)
+            ? { backgroundColor: "#f0fdf4" }
+            : undefined;
 
     const itemAttachments = parseAttachmentList(item.attachments);
 
     const displayRemarks = resolveRemarks(item.remarks, item.sales_order_no);
 
     const negotiationBadge = getTechnicalClarificationBadge(item) || getNegotiationBadge(item);
+
+    const billed = isBilled(item);
+    const billedNumbers = billedQuotationSet(item);
 
     return (
         <tr
@@ -534,8 +615,11 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
             {/* ADDED BY */}
             <td style={rowCellStyle}>{formatText(item.added_by)}</td>
 
-            {/* SOURCE */}
-            <td style={rowCellStyle}>{formatText(item.enquiry_source)}</td>
+            {/* SOURCE + the page it came from */}
+            <td style={rowCellStyle}>
+                <div>{formatText(item.enquiry_source)}</div>
+                <SourcePageBadge item={item} />
+            </td>
 
             {/* ENTERED BY */}
             <td style={rowCellStyle}>{formatText(item.entered_by)}</td>
@@ -658,12 +742,34 @@ const EnquiryRow = memo(function EnquiryRow({ item, slNo, timerState, timerLabel
                                     onMouseEnter={prefetchQuotationWise}
                                     onTouchStart={prefetchQuotationWise}
                                 >
-                                    {number}
+                                    {billedNumbers.has(number.toLowerCase()) ? `✅ ${number}` : number}
                                 </Link>
                             ))}
                     </div>
                 ) : (
                     <span className="not-attached">Not Attached</span>
+                )}
+
+                {billed && (
+                    <span
+                        className="billed-badge"
+                        title={formatBilledTitle(item)}
+                        style={{
+                            display: "block",
+                            marginTop: "4px",
+                            fontSize: "12px",
+                            fontWeight: 800,
+                            whiteSpace: "nowrap",
+                            color: "#198754"
+                        }}
+                    >
+                        Billed
+                        {Array.isArray(item.billed_invoice_nos) && item.billed_invoice_nos.length > 0 && (
+                            <span style={{ fontWeight: 600, marginLeft: "4px" }}>
+                                ({item.billed_invoice_nos.join(", ")})
+                            </span>
+                        )}
+                    </span>
                 )}
             </td>
 
@@ -725,6 +831,8 @@ export default function EnquiryReport() {
     const [showNegotiationOnly, setShowNegotiationOnly] = useState(false);
     const [showTechnicalOnly, setShowTechnicalOnly] = useState(false);
     const [broughtByFilter, setBroughtByFilter] = useState("");
+    const [sourcePageFilter, setSourcePageFilter] = useState("");
+    const [billedFilter, setBilledFilter] = useState("");
 
     /* PERIOD FILTER: "" (all) | "day" | "week" | "month" */
     const [periodType, setPeriodType] = useState("");
@@ -1090,6 +1198,18 @@ export default function EnquiryReport() {
             );
         }
 
+        if (sourcePageFilter === "calls") {
+            list = list.filter(item => getSourcePage(item) !== DEFAULT_SOURCE_PAGE);
+        } else if (sourcePageFilter) {
+            list = list.filter(item => getSourcePage(item) === sourcePageFilter);
+        }
+
+        if (billedFilter === "billed") {
+            list = list.filter(isBilled);
+        } else if (billedFilter === "not_billed") {
+            list = list.filter(item => !isBilled(item));
+        }
+
         if (periodType && periodValue) {
             list = list.filter(item => {
                 if (periodType === "day") return String(item.enquiry_date || "").slice(0, 10) === periodValue;
@@ -1116,7 +1236,10 @@ export default function EnquiryReport() {
                 item.sales_order_no,
                 resolveRemarks(item.remarks, item.sales_order_no),
                 item.linked_quotation_no,
-                Array.isArray(item.linked_quotation_nos) ? item.linked_quotation_nos.join(" ") : ""
+                Array.isArray(item.linked_quotation_nos) ? item.linked_quotation_nos.join(" ") : "",
+                getSourcePage(item),
+                isBilled(item) ? "billed" : "",
+                Array.isArray(item.billed_invoice_nos) ? item.billed_invoice_nos.join(" ") : ""
             ]
                 .filter(Boolean)
                 .some(value => String(value).toLowerCase().includes(search))
@@ -1128,6 +1251,8 @@ export default function EnquiryReport() {
         showNegotiationOnly,
         showTechnicalOnly,
         broughtByFilter,
+        sourcePageFilter,
+        billedFilter,
         periodType,
         periodValue
     ]);
@@ -1628,6 +1753,36 @@ export default function EnquiryReport() {
                                     {broughtByOptions.map(name => (
                                         <option key={name} value={name}>{name}</option>
                                     ))}
+                                </select>
+                            </label>
+                        </div>
+
+                        <div className="toolbar-filter">
+                            <label>
+                                Came From
+                                <select
+                                    value={sourcePageFilter}
+                                    onChange={e => setSourcePageFilter(e.target.value)}
+                                >
+                                    <option value="">All pages</option>
+                                    <option value="calls">All calls (Solar / Lead Gen / CRM)</option>
+                                    {SOURCE_PAGE_OPTIONS.map(page => (
+                                        <option key={page} value={page}>{page}</option>
+                                    ))}
+                                </select>
+                            </label>
+                        </div>
+
+                        <div className="toolbar-filter">
+                            <label>
+                                Billed
+                                <select
+                                    value={billedFilter}
+                                    onChange={e => setBilledFilter(e.target.value)}
+                                >
+                                    <option value="">All</option>
+                                    <option value="billed">Billed</option>
+                                    <option value="not_billed">Not billed</option>
                                 </select>
                             </label>
                         </div>

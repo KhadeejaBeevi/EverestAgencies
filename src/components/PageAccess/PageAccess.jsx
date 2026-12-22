@@ -45,6 +45,7 @@ const ALL_PAGES = [
     "Stock Check",
 
     "Sales Orders",
+    "AI Sales Order",
     "Solar New Leads",
     "Lorry Receipt",
     "VRL Branch Search",

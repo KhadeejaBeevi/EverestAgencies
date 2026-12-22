@@ -1,4 +1,5 @@
 import jsPDF from "jspdf";
+import { itemsSentence, splitItems } from "./sampleItems";
 
 // =====================================================
 // SAMPLE LETTER PDF (A4) - Everest Agencies letterhead
@@ -91,7 +92,7 @@ export const defaultLetter = (sample, today) => {
         to: toLines.join("\n"),
         salutation: "Sir,",
         body:
-            `We are forwarding ${(sample.item_name || "").trim()} for Sample piece. NOT FOR SALE.\n` +
+            `We are forwarding ${itemsSentence(sample.item_name)} for Sample piece. NOT FOR SALE.\n` +
             "This is for your information.",
         signatory: "Managing Partner",
     };
@@ -101,7 +102,9 @@ const fileSafe = (text) =>
     String(text || "").replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 40);
 
 export const sampleLetterFileName = (sample, letter) =>
-    `Sample_Letter_${fileSafe(sample.item_name) || "item"}_${letter.letter_date || ""}.pdf`;
+    `Sample_Letter_${fileSafe(splitItems(sample.item_name)[0]) || "item"}${
+        splitItems(sample.item_name).length > 1 ? `_and_${splitItems(sample.item_name).length - 1}_more` : ""
+    }_${letter.letter_date || ""}.pdf`;
 
 /**
  * Builds the sample letter and returns the jsPDF document.

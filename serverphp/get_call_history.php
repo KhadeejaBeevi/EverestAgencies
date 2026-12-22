@@ -1,7 +1,6 @@
 <?php
 require_once __DIR__ . '/api_auth.php';
-require_once __DIR__ . '/db_connect.php';
-$conn = db_connect("tally_db");
+include "db.php";
 
 $kseb_id = $_GET['kseb_id'];
 

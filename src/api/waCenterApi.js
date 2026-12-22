@@ -59,15 +59,80 @@ export const sendPasswordLinkWhatsapp = ({ mobile, name, link, loginId }) =>
 // Internal alert to the admin/owner number(s) set on the server.
 export const sendWhatsappAlert = (message) => postJson({ action: "alert", message });
 
-// WhatsApp Center page (serverphp/wa_center.php).
+// ---------------------------------------------------------------------
+// Business numbers. Admin chooses which number WhatsApp Center and the
+// Sales Desk show ("all" = every number, lists only); the choice is kept in
+// this browser. For everyone else the server always uses the number Admin
+// assigned to them, whatever is sent here.
+// ---------------------------------------------------------------------
+const NUMBER_KEY = "everest_wa_number_id";
+const numberListeners = new Set();
+
+const readStoredNumber = () => {
+    try {
+        return localStorage.getItem(NUMBER_KEY) || "all";
+    } catch {
+        return "all";
+    }
+};
+let activeNumberId = readStoredNumber();
+
+export const getActiveNumber = () => activeNumberId;
+
+export const setActiveNumber = (id) => {
+    activeNumberId = String(id || "all");
+    try {
+        localStorage.setItem(NUMBER_KEY, activeNumberId);
+    } catch {
+        // Private window: the choice is just not remembered.
+    }
+    numberListeners.forEach((listener) => listener(activeNumberId));
+};
+
+export const onActiveNumberChange = (listener) => {
+    numberListeners.add(listener);
+    return () => numberListeners.delete(listener);
+};
+
+// WhatsApp Center page (serverphp/wa_center.php). Every call carries the
+// chosen number unless the body names one (e.g. a chat on another number).
 export const whatsappCenter = async (action, body = {}) => {
     const token = await getToken();
     const response = await apiFetch("/serverphp/wa_center.php", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(await authHeader(token)) },
-        body: JSON.stringify({ action, ...body, idToken: token }),
+        body: JSON.stringify({ action, number_id: activeNumberId, ...body, idToken: token }),
     });
     return readResult(response);
+};
+
+// Numbers this user can see: {data, my_number_id, default_number_id,
+// is_admin, can_send, assigned, assignments (Admin)}.
+export const getWaNumbers = () => whatsappCenter("numbers");
+
+// One approved template to one customer, from the user's own number
+// (Admin: the chosen number, or the default one). Returns {message_id, number}.
+export const sendTemplateMessage = ({
+    to, templateName, language, category, paramNames = [], params = [],
+    headerFormat = "", headerValue = "", headerFileName = "",
+    customerName = "", reference = "", purpose = "template",
+}) => {
+    const chosen = getActiveNumber();
+    return whatsappCenter("send_template", {
+        number_id: chosen === "all" ? "" : chosen,
+        to,
+        template_name: templateName,
+        language,
+        category,
+        param_names: paramNames,
+        params,
+        header_format: headerFormat,
+        header_value: headerValue,
+        header_filename: headerFileName,
+        customer_name: customerName,
+        reference,
+        purpose,
+    });
 };
 
 // Copies messages sent through the WhatsApp API from Quotation Wise

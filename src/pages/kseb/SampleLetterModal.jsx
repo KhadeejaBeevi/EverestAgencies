@@ -6,6 +6,7 @@ import {
     defaultLetter,
     sampleLetterFileName,
 } from "./SampleLetterPdf";
+import { itemsSentence } from "./sampleItems";
 
 const todayISO = () => {
     const d = new Date();
@@ -109,7 +110,7 @@ export default function SampleLetterModal({ sample, ledgerName, onClose }) {
 
                 <div className="sm-modal-body">
                     <div className="sm-link-sample">
-                        <strong>{sample.item_name}</strong>
+                        <strong>{itemsSentence(sample.item_name)}</strong>
                         <span>{sample.area_name}</span>
                     </div>
 

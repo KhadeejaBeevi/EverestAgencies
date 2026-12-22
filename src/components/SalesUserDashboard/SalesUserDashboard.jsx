@@ -1,3 +1,4 @@
+import MyFunnelCard from "../PersonFunnel/MyFunnelCard.jsx";
 import Banner from "../Banner/Banner.jsx";
 import "./SalesUserDashboard.css";
 import React, { useState, useEffect } from "react";
@@ -244,6 +245,8 @@ const SalesUserDashboard = () => {
 
 
         </div>
+
+        {salesUserDetails?.firstName && <MyFunnelCard firstName={salesUserDetails.firstName} lastName={salesUserDetails.lastName} />}
 
         <div className="quick-access-section">
 

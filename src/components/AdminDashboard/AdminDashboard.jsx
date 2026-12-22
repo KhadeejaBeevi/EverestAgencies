@@ -3057,6 +3057,20 @@ const AdminDashboard = () => {
             "
           >
 
+            {/* Staff Performance: every person's Calls -> Enquiry -> Quotation -> Converted */}
+            <div className="bg-white rounded-3xl p-6 shadow border border-blue-100">
+              <h3 className="text-xl font-bold text-gray-800">Staff Performance</h3>
+              <p className="text-gray-600 mt-2 leading-relaxed">
+                All persons' details with Calls → Enquiry → Quotation → Converted.
+              </p>
+              <Link
+                to="/staffperformance"
+                className="inline-block mt-5 bg-blue-700 hover:bg-blue-800 text-white px-5 py-2 rounded-xl transition"
+              >
+                Open Report
+              </Link>
+            </div>
+
 
             <div
               className="

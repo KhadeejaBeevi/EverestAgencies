@@ -3,7 +3,7 @@
         "twilio/sdk": "^8.11",
         "phpmailer/phpmailer": "^7.0",
         "phpoffice/phpspreadsheet": "^1.29",
-        "anthropic-ai/sdk": "^1.8",
-        "guzzlehttp/guzzle": "^7.16"
+        "anthropic-ai/sdk": "*",
+        "guzzlehttp/guzzle": "*"
     }
 }

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { auth, db } from "../../components/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { apiFetch } from "../../api/apiClient";
+import { captureCallEnquiry, callEnquiryMessage, CALL_ENQUIRY_PAGES } from "../../utils/captureCallEnquiry";
 
 export default function NotesPanel({ partyLedger, showPopup, setShowPopup, readOnly = false, onNoteSaved }) {
   const [notes, setNotes] = useState([]);
@@ -141,9 +142,21 @@ const handleSave = () => {
         try {
           const data = JSON.parse(text);
           if (data.success) {
+            // Enquiry got on this call -> straight into Enquiry Capture.
+            if (enquired === "Yes") {
+              captureCallEnquiry({
+                sourcePage: CALL_ENQUIRY_PAGES.SALES_CRM,
+                sourceRef: partyLedger,
+                customerName: partyLedger,
+                description: note,
+                addedBy: username,
+                enquiryDate: date,
+              }).then((result) => alert(callEnquiryMessage(result)));
+            }
             setNote("");
             setFollowUpDate("");
             setFollowUpStatus("Open");
+            setEnquired("No");
             fetchNotes();
             setShowPopup(false);
             if (onNoteSaved) onNoteSaved(partyLedger);

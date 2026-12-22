@@ -4,7 +4,7 @@ import everestlogo from "/everestlogo.png";
 import { auth, db } from "../firebase";
 import { doc, getDoc } from "firebase/firestore";
 import "./Banner.css";
-import { isSpecialUser } from "../../config/specialUsers";
+import { isSpecialUser, loadSpecialUsers } from "../../config/specialUsers";
 import { useChatUnreadTotal } from "../../pages/Chat/ChatMessageAlert";
 import { pageForPath } from "../../config/pageRoutes";
 import { loadAccess, clearAccessCache } from "../../utils/pagePermissions";
@@ -56,6 +56,8 @@ import {
   Lightbulb,
   Award,
   Search,
+  Sparkles,
+  Smartphone,
 } from "lucide-react";
 
 function Banner() {
@@ -121,8 +123,9 @@ function Banner() {
         });
 
       try {
-        // SPECIAL USERS (src/config/specialUsers.js) have access to
+        // SPECIAL USERS (set on Manage Users) have access to
         // full Tender Details
+        await loadSpecialUsers();
 
         // =====================================================
         // GET ROLE
@@ -331,6 +334,7 @@ function Banner() {
       icon: ShoppingBag,
       children: [
         { label: "Pending Orders", icon: PackageSearch, to: "/salesorders" },
+        { label: "AI Sales Order", icon: Sparkles, to: "/aisalesorder" },
         { label: "LR Details", icon: Truck, to: "/lrdetails" },
         { label: "VRL Branches", icon: Search, to: "/vrlbranches" },
         { label: "Site Visits", icon: MapPinned, to: "/salessitevisit" },
@@ -406,6 +410,8 @@ function Banner() {
         { label: "Campaigns", icon: Megaphone, to: "/whatsappcenter?tab=campaigns" },
         { label: "Inbox", icon: Inbox, to: "/whatsappcenter?tab=inbox" },
         { label: "Templates", icon: FileText, to: "/whatsappcenter?tab=templates" },
+        // Only admins add numbers and choose which user sends from which number
+        { label: "WhatsApp Numbers", icon: Smartphone, to: "/whatsappcenter?tab=numbers", adminOnly: true },
       ],
     },
     {
@@ -419,6 +425,7 @@ function Banner() {
         { label: "Create Sales User", icon: UserPlus, to: "/createsalesuser" },
         { label: "Manage Users", icon: UserCog, to: "/manageusers" },
         { label: "User Activity Report", icon: Activity, to: "/useractivityreport" },
+        { label: "Staff Performance", icon: BarChart3, to: "/staffperformance", adminOnly: true },
         { label: "Page Access Permissions", icon: ShieldCheck, to: "/pageaccess" },
       ],
     },

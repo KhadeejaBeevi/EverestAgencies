@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { toast } from "react-toastify";
 import { useSearchParams } from "react-router-dom";
 import Banner from "../../components/Banner/Banner.jsx";
-import { whatsappCenter, syncApiMessages } from "../../api/waCenterApi";
+import { whatsappCenter, syncApiMessages, setActiveNumber } from "../../api/waCenterApi";
 
 // Quotation Wise API sends are copied into WhatsApp Center before a list
 // loads. At most one sync runs at a time; a failure is shown once.
@@ -27,6 +27,9 @@ const syncQuotationSends = () => {
 const INBOX_REFRESH_MS = 5000;
 const MESSAGES_REFRESH_MS = 20000;
 import TemplatesTab from "./TemplatesTab.jsx";
+import NumbersTab from "./NumbersTab.jsx";
+import NumberSwitcher, { numberName, useWaNumbers } from "../../components/WhatsApp/NumberSwitcher.jsx";
+import { fillSenderTags, senderTagsFor, templateImageUrl, useSenderProfile } from "../../components/WhatsApp/senderProfile.js";
 
 /*
  * WhatsApp Center: messages sent from the business number through the
@@ -99,7 +102,7 @@ const SOURCE = {
 };
 const PURPOSE_LABEL = {
     campaign: "Campaign", quotation: "Quotation", reply: "Inbox reply", password_link: "Password link", alert: "Alert",
-    phone_app: "Phone app", other_app: "Other app",
+    phone_app: "Phone app", other_app: "Other app", solar: "Solar", template: "Template",
 };
 const isOutside = (row) => !!SOURCE[row.purpose];
 
@@ -201,9 +204,116 @@ const SetupCheck = ({ onClose }) => {
 };
 
 // =====================================================================
+// NUMBER CARDS (Messages & Status, Inbox)
+// One card per business number with its figures for the last 30 days
+// and its unread chats. Click a card to switch to that number.
+// =====================================================================
+const NUMBER_STATS_REFRESH_MS = 30000;
+const NumberCards = ({ numbersState, onAddNumber }) => {
+    const { numbers, active, isAdmin } = numbersState;
+    const [stats, setStats] = useState({});
+
+    const load = useCallback(async () => {
+        try {
+            const result = await whatsappCenter("number_stats", { number_id: "all" });
+            setStats(Object.fromEntries((result.data || []).map((row) => [String(row.number_id), row])));
+        } catch (error) {
+            console.error("number_stats:", error);
+        }
+    }, []);
+
+    useEffect(() => {
+        load();
+        const timer = setInterval(() => {
+            if (document.visibilityState === "visible") load();
+        }, NUMBER_STATS_REFRESH_MS);
+        return () => clearInterval(timer);
+    }, [load]);
+
+    if (!numbers.length) return null;
+    const empty = { total: 0, sent: 0, delivered: 0, seen: 0, replied: 0, failed: 0, unread_chats: 0, chats_today: 0 };
+    const visible = isAdmin ? numbers : numbers.filter((n) => String(n.id) === String(active));
+    const total = Object.values(stats).reduce((sum, row) => {
+        Object.keys(empty).forEach((k) => { sum[k] += Number(row[k] || 0); });
+        return sum;
+    }, { ...empty });
+
+    const figures = (row) => (
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", fontSize: "12px", marginTop: "6px" }}>
+            <span title="Sent in the last 30 days"><strong>{row.sent}</strong> sent</span>
+            <span style={{ color: "#555" }}><strong>{row.delivered}</strong> delivered</span>
+            <span style={{ color: "#0d6efd" }}><strong>{row.seen}</strong> seen</span>
+            <span style={{ color: "#198754" }}><strong>{row.replied}</strong> replied</span>
+            {row.failed > 0 && <span style={{ color: "#dc3545" }}><strong>{row.failed}</strong> failed</span>}
+        </div>
+    );
+    const unreadBadge = (n) => n > 0 && (
+        <span style={{ background: "#25D366", color: "#fff", borderRadius: "10px", padding: "1px 8px", fontSize: "11px", fontWeight: 700 }}>
+            {n} unread chat{n === 1 ? "" : "s"}
+        </span>
+    );
+    const cardStyle = (selected) => ({
+        ...card, padding: "10px 12px", textAlign: "left", cursor: isAdmin ? "pointer" : "default",
+        minWidth: "220px", flex: "1 1 220px", maxWidth: "360px",
+        borderColor: selected ? GREEN : "#e3e3e3", borderWidth: selected ? 2 : 1,
+        background: selected ? "#e7f5f3" : "#fff",
+    });
+
+    return (
+        <div style={{ marginBottom: "14px" }}>
+            <div style={{ fontSize: "12px", color: "#666", marginBottom: "6px" }}>
+                {isAdmin ? "WhatsApp numbers (last 30 days) — click a number to see only its messages and chats:" : "Your WhatsApp number (last 30 days):"}
+            </div>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {isAdmin && numbers.length > 1 && (
+                    <button type="button" onClick={() => setActiveNumber("all")} style={cardStyle(active === "all")}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", alignItems: "center" }}>
+                            <strong style={{ color: GREEN }}>🌐 All numbers</strong>
+                            {unreadBadge(total.unread_chats)}
+                        </div>
+                        <div style={{ fontSize: "12px", color: "#666" }}>{numbers.length} numbers together</div>
+                        {figures(total)}
+                    </button>
+                )}
+                {visible.map((n) => {
+                    const row = { ...empty, ...(stats[String(n.id)] || {}) };
+                    return (
+                        <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => isAdmin && setActiveNumber(String(n.id))}
+                            style={{ ...cardStyle(String(active) === String(n.id)), opacity: n.active === false || Number(n.active) === 0 ? 0.6 : 1 }}
+                        >
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: "8px", alignItems: "center" }}>
+                                <strong style={{ color: GREEN }}>📱 {n.label}</strong>
+                                {unreadBadge(row.unread_chats)}
+                            </div>
+                            <div style={{ fontSize: "12px", color: "#666" }}>
+                                {n.display_number || "—"}
+                                {n.verified_name ? ` · ${n.verified_name}` : ""}
+                                {Number(n.is_default) ? " · default" : ""}
+                            </div>
+                            {figures(row)}
+                        </button>
+                    );
+                })}
+                {isAdmin && numbers.length < 2 && (
+                    <button type="button" onClick={onAddNumber} style={{ ...card, padding: "10px 12px", textAlign: "left", cursor: "pointer", borderStyle: "dashed", background: "#fffdf3", minWidth: "220px", flex: "1 1 220px", maxWidth: "360px" }}>
+                        <strong style={{ color: GREEN }}>+ Add your marketing number</strong>
+                        <div style={{ fontSize: "12px", color: "#666", marginTop: "4px" }}>
+                            Only one number is set up. Open the Numbers tab and add the new number&apos;s Phone number ID and WhatsApp Business Account ID from Meta.
+                        </div>
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+};
+
+// =====================================================================
 // MESSAGES TAB
 // =====================================================================
-const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
+const MessagesTab = ({ campaignFilter, clearCampaignFilter, numberLabel, exportNumberName }) => {
     const [filters, setFilters] = useState({ from_date: daysAgo(30), to_date: today(), state: "", purpose: "", kind: "", template_name: "", search: "" });
     const [templateNames, setTemplateNames] = useState([]);
     const [rows, setRows] = useState([]);
@@ -261,6 +371,7 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
             "Sent At": row.created_at,
             "Mobile": row.to_number,
             "Customer": row.customer_name || "",
+            "WhatsApp Number": exportNumberName ? exportNumberName(row.number_id) : "",
             "Sent From": SOURCE[row.purpose] ? PURPOSE_LABEL[row.purpose] : "Web app",
             "Kind": row.is_template ? "Template" : "Normal message",
             "Type": PURPOSE_LABEL[row.purpose] || row.purpose,
@@ -405,7 +516,7 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
                 <table style={{ width: "100%", borderCollapse: "collapse" }}>
                     <thead>
                         <tr>
-                            <th style={th}>Sent</th><th style={th}>Customer</th><th style={th}>Template / Type</th>
+                            <th style={th}>Sent</th>{numberLabel && <th style={th}>From number</th>}<th style={th}>Customer</th><th style={th}>Template / Type</th>
                             <th style={th}>Status</th><th style={th}>Delivered</th><th style={th}>Seen</th>
                             <th style={th}>Reply</th><th style={th}>By</th>
                         </tr>
@@ -414,6 +525,7 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
                         {rows.map((row) => (
                             <tr key={row.id}>
                                 <td style={{ ...td, whiteSpace: "nowrap" }}>{fmt(row.created_at)}</td>
+                                {numberLabel && <td style={{ ...td, color: GREEN, fontWeight: 700 }}>📱 {numberLabel(row.number_id)}</td>}
                                 <td style={td}>
                                     <div style={{ fontWeight: 700 }}>{row.customer_name || "—"}</div>
                                     <div style={{ color: "#666" }}>{row.to_number}</div>
@@ -460,7 +572,7 @@ const MessagesTab = ({ campaignFilter, clearCampaignFilter }) => {
                             </tr>
                         ))}
                         {!rows.length && (
-                            <tr><td colSpan={8} style={{ ...td, textAlign: "center", padding: "30px", color: "#888" }}>{loading ? "Loading..." : "No messages for these filters."}</td></tr>
+                            <tr><td colSpan={numberLabel ? 9 : 8} style={{ ...td, textAlign: "center", padding: "30px", color: "#888" }}>{loading ? "Loading..." : "No messages for these filters."}</td></tr>
                         )}
                     </tbody>
                 </table>
@@ -483,6 +595,7 @@ const SendTab = ({ canSend, onDone }) => {
     const [sheetRows, setSheetRows] = useState(null);
     const [progress, setProgress] = useState(null);
     const fileRef = useRef(null);
+    const sender = useSenderProfile();
 
     useEffect(() => {
         whatsappCenter("templates")
@@ -493,8 +606,9 @@ const SendTab = ({ canSend, onDone }) => {
     const template = templates.find((t) => `${t.name}|${t.language}` === selected);
 
     useEffect(() => {
-        setParams(template ? template.params.map(() => "") : []);
-        setHeaderValue("");
+        const signed = template && senderTagsFor(template.name);
+        setParams(template ? template.params.map((_, i) => signed?.[i] || "") : []);
+        setHeaderValue(template ? templateImageUrl(template.name) : "");
     }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const recipients = useMemo(
@@ -555,7 +669,7 @@ const SendTab = ({ canSend, onDone }) => {
 
     const previewBody = template
         ? template.params.reduce((text, name, i) => {
-            const sample = (params[i] || `{{${name}}}`).replace("{name}", recipients[0]?.name || "Customer");
+            const sample = fillSenderTags(params[i] || `{{${name}}}`, sender).replace("{name}", recipients[0]?.name || "Customer");
             return text.split(`{{${name}}}`).join(sample);
         }, template.body)
         : "";
@@ -566,6 +680,10 @@ const SendTab = ({ canSend, onDone }) => {
         if (template.params.some((_, i) => !String(params[i] || "").trim())) {
             return toast.error("Fill in every template value");
         }
+        const usesTag = (tag) => params.some((v) => String(v || "").includes(tag));
+        if (usesTag("{my_name}") && !sender.name) return toast.error("Your name is not in your profile: add it in Edit Profile");
+        if (usesTag("{my_mobile}") && !sender.mobile) return toast.error("Your mobile is not in your profile: add it in Edit Profile");
+        const values = params.map((v) => fillSenderTags(v, sender));
         if (["IMAGE", "DOCUMENT", "VIDEO"].includes(template.header?.format) && !headerValue.startsWith("https://")) {
             return toast.error(`Paste a public https link to the ${template.header.format.toLowerCase()}`);
         }
@@ -587,7 +705,7 @@ const SendTab = ({ canSend, onDone }) => {
                     language: template.language,
                     category: template.category,
                     param_names: template.params,
-                    params,
+                    params: values,
                     header_format: template.header?.format || "",
                     header_value: headerValue,
                     recipients: batch,
@@ -663,6 +781,7 @@ const SendTab = ({ canSend, onDone }) => {
                         {template.params.length > 0 && (
                             <div style={{ fontSize: "11px", color: "#666", marginTop: "4px" }}>
                                 <code>{"{name}"}</code> is replaced with each customer's name. From an Excel file you can also use <code>{"{col:Column Name}"}</code>.
+                                {" "}<code>{"{my_name}"}</code> and <code>{"{my_mobile}"}</code> are your own name and mobile from your profile{sender.ready ? ` (${sender.name || "no name"}, ${sender.mobile || "no mobile"})` : ""}.
                             </div>
                         )}
                     </>
@@ -807,7 +926,10 @@ const CampaignsTab = ({ onOpen }) => {
 // =====================================================================
 // INBOX TAB
 // =====================================================================
-const InboxTab = ({ canSend, onUnreadChange }) => {
+// One conversation = one customer on one business number.
+const chatKey = (chat) => `${chat?.number_id ?? ""}:${chat?.number ?? ""}`;
+
+const InboxTab = ({ canSend, onUnreadChange, numberLabel }) => {
     const [chats, setChats] = useState([]);
     const [active, setActive] = useState(null);
     const [thread, setThread] = useState({ data: [], can_reply: false, opted_out: false });
@@ -826,9 +948,9 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
         }
     }, [onUnreadChange]);
 
-    const loadThread = useCallback(async (number) => {
+    const loadThread = useCallback(async (chat) => {
         try {
-            const result = await whatsappCenter("thread", { number });
+            const result = await whatsappCenter("thread", { number: chat.number, number_id: chat.number_id });
             setThread(result);
         } catch (error) {
             toast.error(error.message);
@@ -842,7 +964,7 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
     useEffect(() => {
         const refresh = () => {
             loadChats();
-            if (active) loadThread(active.number);
+            if (active) loadThread(active);
         };
         syncQuotationSends().then(refresh);
         const timer = setInterval(() => {
@@ -863,9 +985,9 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
     const open = async (chat) => {
         setActive(chat);
         setText("");
-        await loadThread(chat.number);
+        await loadThread(chat);
         if (chat.unseen > 0 && canSend) {
-            whatsappCenter("mark_seen", { number: chat.number }).then(loadChats).catch(() => {});
+            whatsappCenter("mark_seen", { number: chat.number, number_id: chat.number_id }).then(loadChats).catch(() => {});
         }
     };
 
@@ -873,9 +995,9 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
         if (!text.trim() || !active) return;
         setSending(true);
         try {
-            await whatsappCenter("reply", { number: active.number, text });
+            await whatsappCenter("reply", { number: active.number, number_id: active.number_id, text });
             setText("");
-            await loadThread(active.number);
+            await loadThread(active);
             loadChats();
         } catch (error) {
             toast.error(error.message);
@@ -886,8 +1008,8 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
 
     const toggleOptout = async () => {
         try {
-            await whatsappCenter(thread.opted_out ? "optin" : "optout", { number: active.number });
-            loadThread(active.number);
+            await whatsappCenter(thread.opted_out ? "optin" : "optout", { number: active.number, number_id: active.number_id });
+            loadThread(active);
         } catch (error) {
             toast.error(error.message);
         }
@@ -904,10 +1026,10 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
                 <div style={{ overflowY: "auto", flex: 1 }}>
                     {visible.map((chat) => (
                         <button
-                            key={chat.number}
+                            key={chatKey(chat)}
                             type="button"
                             onClick={() => open(chat)}
-                            style={{ display: "block", width: "100%", textAlign: "left", border: "none", borderTop: "1px solid #f0f0f0", padding: "10px 12px", cursor: "pointer", background: active?.number === chat.number ? "#e7f5f3" : "#fff" }}
+                            style={{ display: "block", width: "100%", textAlign: "left", border: "none", borderTop: "1px solid #f0f0f0", padding: "10px 12px", cursor: "pointer", background: chatKey(active) === chatKey(chat) ? "#e7f5f3" : "#fff" }}
                         >
                             <div style={{ display: "flex", justifyContent: "space-between", gap: "6px" }}>
                                 <strong style={{ fontSize: "13px" }}>{chat.name || `+${chat.number}`}</strong>
@@ -919,6 +1041,7 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
                                 </span>
                                 {chat.unseen > 0 && <span style={{ background: "#25D366", color: "#fff", borderRadius: "10px", padding: "0 7px", fontSize: "11px", fontWeight: 700 }}>{chat.unseen}</span>}
                             </div>
+                            {numberLabel && <div style={{ fontSize: "11px", color: GREEN, marginTop: "2px" }}>📱 {numberLabel(chat.number_id)}</div>}
                         </button>
                     ))}
                     {!visible.length && <div style={{ padding: "20px", color: "#888", fontSize: "13px" }}>No conversations yet. Replies appear here once the webhook is connected.</div>}
@@ -931,7 +1054,7 @@ const InboxTab = ({ canSend, onUnreadChange }) => {
                         <div style={{ padding: "10px 14px", background: GREEN, color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                             <div>
                                 <div style={{ fontWeight: 800 }}>{active.name || `+${active.number}`}</div>
-                                <div style={{ fontSize: "11px", opacity: 0.85 }}>+{active.number}{thread.opted_out ? " · opted out of marketing" : ""}</div>
+                                <div style={{ fontSize: "11px", opacity: 0.85 }}>+{active.number}{numberLabel ? ` · on ${numberLabel(active.number_id)}` : ""}{thread.opted_out ? " · opted out of marketing" : ""}</div>
                             </div>
                             {canSend && (
                                 <button type="button" onClick={toggleOptout} style={{ border: "1px solid #fff", background: "transparent", color: "#fff", borderRadius: "5px", padding: "4px 8px", cursor: "pointer", fontSize: "11px" }}>
@@ -1003,6 +1126,7 @@ const TABS = [
     { key: "campaigns", label: "📁 Campaigns" },
     { key: "inbox", label: "💬 Inbox" },
     { key: "templates", label: "📝 Templates" },
+    { key: "numbers", label: "📱 Numbers", adminOnly: true },
 ];
 
 export default function WhatsAppCenter() {
@@ -1015,8 +1139,24 @@ export default function WhatsAppCenter() {
     const [isAdmin, setIsAdmin] = useState(false);
     const [unread, setUnread] = useState(0);
     const [campaignFilter, setCampaignFilter] = useState(null);
+    const numbersState = useWaNumbers({ allowAll: true });
+    const { active, numbers, ready } = numbersState;
+
+    // In "All numbers" the Inbox shows which number each chat is on.
+    const numberLabel = useMemo(() => {
+        if (active !== "all" || numbers.length < 2) return null;
+        const byId = Object.fromEntries(numbers.map((n) => [String(n.id), n]));
+        return (id) => numberName(byId[String(id)]) || "Unknown number";
+    }, [active, numbers]);
+
+    // Excel export always names the number.
+    const exportNumberName = useMemo(() => {
+        const byId = Object.fromEntries(numbers.map((n) => [String(n.id), n]));
+        return (id) => numberName(byId[String(id)]) || "";
+    }, [numbers]);
 
     useEffect(() => {
+        if (!ready) return;
         whatsappCenter("summary")
             .then((result) => {
                 setCanSend(!!result.can_send);
@@ -1024,7 +1164,9 @@ export default function WhatsAppCenter() {
                 setUnread(result.data?.unread_chats || 0);
             })
             .catch((error) => toast.error(error.message));
-    }, []);
+    }, [ready, active]);
+
+    const tabs = TABS.filter((t) => !t.adminOnly || isAdmin);
 
     return (
         <>
@@ -1036,12 +1178,15 @@ export default function WhatsAppCenter() {
             `}</style>
             <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "16px", background: "#f6f7f6", minHeight: "100vh" }}>
                 <h2 style={{ margin: "0 0 4px", color: GREEN }}>WhatsApp Center</h2>
-                <div style={{ fontSize: "13px", color: "#666", marginBottom: "14px" }}>
+                <div style={{ fontSize: "13px", color: "#666", marginBottom: "10px" }}>
                     Every message from the business WhatsApp number (this web app, the phone app and other apps): who received, saw and replied.
+                </div>
+                <div style={{ marginBottom: "14px" }}>
+                    <NumberSwitcher state={numbersState} allowAll />
                 </div>
 
                 <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "14px" }}>
-                    {TABS.map((t) => (
+                    {tabs.map((t) => (
                         <button
                             key={t.key}
                             type="button"
@@ -1056,11 +1201,21 @@ export default function WhatsAppCenter() {
                     ))}
                 </div>
 
-                {tab === "messages" && <MessagesTab campaignFilter={campaignFilter} clearCampaignFilter={() => setCampaignFilter(null)} />}
-                {tab === "send" && <SendTab canSend={canSend} onDone={() => {}} />}
-                {tab === "campaigns" && <CampaignsTab onOpen={(row) => { setCampaignFilter(row); setTab("messages"); }} />}
-                {tab === "inbox" && <InboxTab canSend={canSend} onUnreadChange={setUnread} />}
-                {tab === "templates" && <TemplatesTab canSend={canSend} isAdmin={isAdmin} />}
+                {ready && (tab === "messages" || tab === "inbox") && (
+                    <NumberCards numbersState={numbersState} onAddNumber={() => setTab("numbers")} />
+                )}
+
+                {/* Each tab loads again when another number is chosen. */}
+                {ready && (
+                    <React.Fragment key={active}>
+                        {tab === "messages" && <MessagesTab campaignFilter={campaignFilter} clearCampaignFilter={() => setCampaignFilter(null)} numberLabel={numberLabel} exportNumberName={exportNumberName} />}
+                        {tab === "send" && <SendTab canSend={canSend} onDone={() => {}} />}
+                        {tab === "campaigns" && <CampaignsTab onOpen={(row) => { setCampaignFilter(row); setTab("messages"); }} />}
+                        {tab === "inbox" && <InboxTab canSend={canSend} onUnreadChange={setUnread} numberLabel={numberLabel} />}
+                        {tab === "templates" && <TemplatesTab canSend={canSend} isAdmin={isAdmin} />}
+                        {tab === "numbers" && isAdmin && <NumbersTab numbersState={numbersState} />}
+                    </React.Fragment>
+                )}
             </div>
         </>
     );

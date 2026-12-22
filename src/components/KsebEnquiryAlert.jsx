@@ -4,8 +4,9 @@ import { onAuthStateChanged } from "firebase/auth";
 import { X, Bell, CheckCircle, Download } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { apiFetch } from "../api/apiClient";
+import { EditedText } from "../pages/kseb/editDiff.jsx";
 import { downloadKsebFile } from "../utils/downloadFile";
-import { isSpecialUser } from "../config/specialUsers";
+import { isSpecialUser, loadSpecialUsers } from "../config/specialUsers";
 
 const API = "/serverphp";
 
@@ -145,6 +146,7 @@ export default function KsebEnquiryAlert() {
     const load = async () => {
         if (!uid) return;
         try {
+            await loadSpecialUsers();
             const special = isSpecialUser(uid) ? "&special=1" : "";
             const res = await apiFetch(
                 `${API}/kseb_enquiry.php?action=notifications&uid=${encodeURIComponent(uid)}${special}`
@@ -392,9 +394,10 @@ export default function KsebEnquiryAlert() {
                                             Quotation No: {r.quotation_no}
                                         </div>
                                     )}
+                                    {/* Words added in the edit are red (see pages/kseb/editDiff.jsx) */}
                                     {r.enquiry_details && (
                                         <p className="mt-2 text-sm text-gray-800 whitespace-pre-line line-clamp-3">
-                                            {r.enquiry_details}
+                                            <EditedText before={r.before_edit?.enquiry_details} text={r.enquiry_details} />
                                         </p>
                                     )}
                                 </div>

@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 
 require_once __DIR__ . '/api_auth.php';
 
@@ -42,7 +41,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 |--------------------------------------------------------------------------
 */
 
-$conn = db_connect("salescollection");
+$conn = new mysqli(
+    "localhost",
+    "root",
+    "",
+    "salescollection"
+);
 
 if ($conn->connect_error) {
     echo json_encode([

@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
 ini_set('display_errors', 1);
 error_reporting(E_ALL);
@@ -10,8 +9,12 @@ header("Access-Control-Allow-Methods: POST");
 header("Content-Type: application/json");
 
 // DB connection
+$host = "localhost";
+$user = "root";
+$pass = "";
+$dbname = "salescollection";
 
-$conn = db_connect("salescollection");
+$conn = new mysqli($host, $user, $pass, $dbname);
 if ($conn->connect_error) {
     echo json_encode(["error" => $conn->connect_error]);
     exit;

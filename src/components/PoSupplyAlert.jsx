@@ -3,7 +3,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Truck, X, CheckCircle, FileText, ClipboardList } from "lucide-react";
 import { auth } from "./firebase";
-import { isSpecialUser } from "../config/specialUsers";
+import { isSpecialUser, loadSpecialUsers } from "../config/specialUsers";
 import { dmy, fetchDueSupplies, markSupplyDone, rupees, supplyState } from "../pages/kseb/PODetails/poSupply";
 import SupplyDetailsModal from "../pages/kseb/PODetails/SupplyDetailsModal";
 
@@ -39,9 +39,10 @@ export default function PoSupplyAlert() {
 
     useEffect(
         () =>
-            onAuthStateChanged(auth, (user) => {
+            onAuthStateChanged(auth, async (user) => {
                 setRows([]);
                 setOpen(false);
+                if (user) await loadSpecialUsers();
                 setUid(user && isSpecialUser(user.uid) ? user.uid : "");
             }),
         []

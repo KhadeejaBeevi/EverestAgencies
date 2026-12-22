@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 
 require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/ledger_mirror_tally.php';
@@ -64,7 +63,12 @@ if ($syncedBy === "") {
 
 try {
 
-    $conn = db_connect("salescollection");
+    $conn = new mysqli(
+        "localhost",
+        "root",
+        "",
+        "salescollection"
+    );
 
     $conn->set_charset("utf8mb4");
 

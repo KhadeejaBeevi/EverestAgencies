@@ -26,11 +26,22 @@ import {
 import "./LorryReceipt.css";
 import { apiFetch } from "../../api/apiClient";
 import { findTrackingLink, openTracking } from "./trackingLinks";
+import ProfessionalCourierSection from "./ProfessionalCourierSection";
+import CopyButton from "./CopyButton";
 
 const LRPage = () => {
 
     const [openPopup, setOpenPopup] = useState(false);
     const [lrTypeFilter, setLrTypeFilter] = useState("All");
+    // Which list the page shows: "lr" (LR register) or "courier"
+    // (Professional Courier bookings). Remembered on this device.
+    const [pageView, setPageView] = useState(
+        () => localStorage.getItem("lrPageView") === "courier" ? "courier" : "lr"
+    );
+    const changePageView = (view) => {
+        setPageView(view);
+        localStorage.setItem("lrPageView", view);
+    };
     const [lrData, setLrData] = useState([]);
 
     const videoRef = useRef(null);
@@ -729,12 +740,17 @@ console.log("LR DATA:", data);
             <div className="flex items-center justify-between gap-3 mb-5 flex-wrap">
 
                 
-                <button
-                    onClick={() => setOpenPopup(true)}
-                    className="w-14 h-14 bg-green-600 hover:bg-green-700 text-white rounded-2xl shadow-lg flex items-center justify-center"
-                >
-                    <Plus size={28} />
-                </button>
+                {pageView === "lr" ? (
+                    <button
+                        onClick={() => setOpenPopup(true)}
+                        title="Add LR"
+                        className="w-14 h-14 bg-green-600 hover:bg-green-700 text-white rounded-2xl shadow-lg flex items-center justify-center"
+                    >
+                        <Plus size={28} />
+                    </button>
+                ) : (
+                    <div className="w-14"></div>
+                )}
 
                 {/* CENTER HEADING */}
                 <div className="flex-1 flex justify-center">
@@ -746,6 +762,34 @@ console.log("LR DATA:", data);
                 <div className="w-14"></div>
 
             </div>
+
+            {/* LR / PROFESSIONAL COURIER TOGGLE */}
+            <div className="flex justify-center mb-5">
+                <div className="inline-flex bg-white rounded-2xl shadow-md p-1.5 gap-1">
+                    <button
+                        type="button"
+                        onClick={() => changePageView("lr")}
+                        className={`px-5 py-2.5 rounded-xl font-semibold transition ${pageView === "lr"
+                            ? "bg-green-600 text-white"
+                            : "text-gray-700 hover:bg-gray-100"
+                            }`}
+                    >
+                        LR
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => changePageView("courier")}
+                        className={`px-5 py-2.5 rounded-xl font-semibold transition ${pageView === "courier"
+                            ? "bg-green-600 text-white"
+                            : "text-gray-700 hover:bg-gray-100"
+                            }`}
+                    >
+                        Professional Courier
+                    </button>
+                </div>
+            </div>
+
+            {pageView === "lr" && (<>
           
            <div className="bg-white rounded-3xl shadow-md p-4 mb-5 flex flex-col lg:flex-row gap-4 lg:items-end">
 
@@ -916,14 +960,19 @@ console.log("LR DATA:", data);
                                                 </span>
                                             )}
 
-                                            <button
-                                                type="button"
-                                                onClick={() => editLrNumber(item)}
-                                                title={item.lr_number ? "Edit LR number" : "Add LR number"}
-                                                className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600"
-                                            >
-                                                <Pencil size={14} />
-                                            </button>
+                                            {/* LR number saved -> copy button; no LR number yet -> pencil to add it */}
+                                            {item.lr_number ? (
+                                                <CopyButton text={item.lr_number} title="Copy LR number" />
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => editLrNumber(item)}
+                                                    title="Add LR number"
+                                                    className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600"
+                                                >
+                                                    <Pencil size={14} />
+                                                </button>
+                                            )}
 
                                         </div>
 
@@ -1121,7 +1170,11 @@ console.log("LR DATA:", data);
                 )}
             </div>
 
-            
+            </>)}
+
+            {/* Professional Courier bookings imported from the courier's Excel */}
+            {pageView === "courier" && <ProfessionalCourierSection />}
+
             {openPopup && (
 
                 <div className="fixed inset-0 bg-white z-[100000] overflow-y-auto">

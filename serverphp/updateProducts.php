@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 
 ini_set('max_execution_time', 600);
 ini_set('memory_limit', '1024M');
@@ -9,7 +8,12 @@ header("Content-Type: application/json");
 
 
 
-$conn = db_connect("salescollection");
+$conn = new mysqli(
+    "localhost",
+    "root",
+    "",
+    "salescollection"
+);
 
 
 

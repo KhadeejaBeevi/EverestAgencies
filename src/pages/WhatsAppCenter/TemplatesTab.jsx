@@ -96,6 +96,120 @@ const QUOTATION_PRESETS = [
     },
 }));
 
+// Solar templates for Solar New Leads → "Send from business number".
+// Its sender fills {{1}} contact person, {{2}} company name, {{3}} your
+// name (the staff member sending), and attaches the chosen catalog PDF as
+// the Document header. Keep this order so nothing needs choosing there.
+const SOLAR_PRESETS = [
+    {
+        key: "solar_intro",
+        label: "+ Solar introduction",
+        form: {
+            name: "solar_introduction",
+            body: "Dear {{1}},\n\nGreetings from *Everest Agencies*, Cochin!\n\nWe are a trusted, authorised electrical dealer at Chidambaram Chambers, Doraiswamy Iyer Road, Cochin, supplying complete *solar systems* along with industrial and domestic electrical goods.\n\nFor {{2}}, we can offer:\n☀️ Complete solar systems from one supplier\n✅ Genuine products from leading brands\n💰 Competitive dealer pricing\n🤝 Prompt support from our Cochin team\n\nOur solar catalog is attached. Reply to this message or call us on 9249181466 for details and a quotation.\n\nRegards,\n{{3}}\nEverest Agencies",
+            buttons: [
+                { type: "QUICK_REPLY", text: "Send quotation" },
+                { type: "QUICK_REPLY", text: "Call me" },
+            ],
+        },
+    },
+    {
+        key: "solar_catalog",
+        label: "+ Solar catalog",
+        form: {
+            name: "solar_catalog_share",
+            body: "Dear {{1}},\n\nAs discussed, please find our solar catalog attached for {{2}}.\n\nReply to this message if you need a quotation or any details.\n\nRegards,\n{{3}}\nEverest Agencies",
+            buttons: [{ type: "QUICK_REPLY", text: "Send quotation" }],
+        },
+    },
+    {
+        key: "solar_followup",
+        label: "+ Solar follow-up",
+        form: {
+            name: "solar_followup",
+            body: "Dear {{1}},\n\nThis is a follow-up from Everest Agencies on our solar products for {{2}}. The catalog is attached again for your reference.\n\nPlease let us know a convenient time to discuss, or reply here with your requirement.\n\nRegards,\n{{3}}\nEverest Agencies",
+            buttons: [
+                { type: "QUICK_REPLY", text: "Interested" },
+                { type: "QUICK_REPLY", text: "Call me later" },
+            ],
+        },
+    },
+].map((preset) => ({
+    ...preset,
+    form: {
+        ...EMPTY_FORM,
+        category: "MARKETING",
+        language: "en",
+        headerFormat: "DOCUMENT",
+        examples: ["Rajesh Kumar", "ABC Industries", "Anil"],
+        footer: "Reply STOP to stop these messages",
+        ...preset.form,
+        isSolar: true,
+    },
+}));
+
+// Signed by whoever sends it (see SENDER_SIGNED_TEMPLATES).
+const SENDER_PRESETS = [
+    {
+        key: "solar_stock_ml",
+        label: "+ Solar stock (Malayalam)",
+        form: {
+            ...EMPTY_FORM,
+            name: "solar_stock_malayalam",
+            category: "MARKETING",
+            language: "ml",
+            headerFormat: "NONE",
+            body: "നമസ്കാരം സർ/മാഡം,\n\nഎറണാകുളം എം.ജി. റോഡിലുള്ള *Everest Agencies*-ൽ നിന്നും ഞാൻ {{1}} (Sales Coordinator) ആണ്.\n\n*1991 മുതൽ കേരളത്തിലെ* പ്രമുഖ ഇലക്ട്രിക്കൽ & സോളാർ ഹോൾസെയിൽ വിതരണക്കാരാണ് ഞങ്ങൾ.\nഞങ്ങളുടെ കയ്യിൽ താഴെ പറയുന്ന സോളാർ മെറ്റീരിയൽസ് റെഡി സ്റ്റോക്ക് ഉണ്ട്:\n\n✅ സോളാർ പാനലുകൾ & ഇൻവെർട്ടറുകൾ\n✅ അലുമിനിയം മൗണ്ടിംഗ് സ്ട്രക്ചറുകൾ & ചാനൽ കപ്ലറുകൾ\n✅ മിഡ് & എൻഡ് ക്ലാമ്പുകൾ, L-ഫീറ്റ് & ആക്സസറീസ്\n✅ സോളാർ DC/AC കേബിളുകൾ, ACDB, DCDB & എർത്തിംഗ് മെറ്റീരിയൽസ്\n\nസോളാർ മെറ്റീരിയലുകളുടെ വില ഓരോ ദിവസവും മാറിക്കൊണ്ടിരിക്കുന്നതിനാൽ, അന്നന്നത്തെ ഏറ്റവും മികച്ച മാർക്കറ്റ് റേറ്റിലാണ് (Today's Best Dealer Price) ഞങ്ങൾ കൊട്ടേഷൻ നൽകുന്നത്.\n\nനന്ദി,\n{{2}}\nSales Coordinator | Everest Agencies\n📞 {{3}} | +91 70124 98332\n📍 ചിദംബരം ചേമ്പേഴ്സ്, ദൊരൈസ്വാമി അയ്യർ റോഡ്, എറണാകുളം\n🌐 www.everestagencies.com",
+            examples: ["Bainu", "Bainu", "+91 90486 00050"],
+            footer: "Reply STOP to stop these messages",
+            buttons: [
+                { type: "QUICK_REPLY", text: "Send quotation" },
+                { type: "QUICK_REPLY", text: "Call me" },
+            ],
+            isSenderSigned: true,
+        },
+    },
+    {
+        key: "solar_stock_en",
+        label: "+ Solar stock (English)",
+        form: {
+            ...EMPTY_FORM,
+            name: "solar_stock_english",
+            category: "MARKETING",
+            language: "en",
+            headerFormat: "NONE",
+            body: "Hello Sir/Madam,\n\nI am {{1}} (Sales Coordinator) from *Everest Agencies*, M.G. Road, Ernakulam.\n\n*Since 1991*, we have been one of Kerala's leading wholesale distributors of electrical & solar products.\nWe have the following solar materials in ready stock:\n\n✅ Solar panels & inverters\n✅ Aluminium mounting structures & channel couplers\n✅ Mid & end clamps, L-feet & accessories\n✅ Solar DC/AC cables, ACDB, DCDB & earthing materials\n\nAs solar material prices change every day, we quote at the best market rate of the day (Today's Best Dealer Price).\n\nThank you,\n{{2}}\nSales Coordinator | Everest Agencies\n📞 {{3}} | +91 70124 98332\n📍 Chidambaram Chambers, Doraiswamy Iyer Road, Ernakulam\n🌐 www.everestagencies.com",
+            examples: ["Bainu", "Bainu", "+91 90486 00050"],
+            footer: "Reply STOP to stop these messages",
+            buttons: [
+                { type: "QUICK_REPLY", text: "Send quotation" },
+                { type: "QUICK_REPLY", text: "Call me" },
+            ],
+            isSenderSigned: true,
+        },
+    },
+    {
+        key: "zinc_spray",
+        label: "+ Zinc spray (image)",
+        form: {
+            ...EMPTY_FORM,
+            name: "zinc_spray_intro",
+            category: "MARKETING",
+            language: "en",
+            headerFormat: "IMAGE",
+            body: "Hello {{1}},\n\nGreetings from *Everest Agencies*, M.G. Road, Ernakulam!\n\nIntroducing *I SUN GROUP Zinc Spray (400 ml)*, now *in stock*. Superior protection for metal surfaces, specially formulated for galvanizing.\n\n✅ Corrosion protection\n✅ Excellent adhesion\n✅ Durable coating\n✅ Long lasting performance\n\n💰 *Price (+ tax)*\n• 5 pack: ₹155 each\n• 3 pack: ₹160 each\n• Per piece: ₹175\n\nReply to this message or call us to place your order.\n\nThank you,\n{{2}}\nEverest Agencies\n📞 {{3}} | +91 85928 00101\n📍 M.G. Road, Ernakulam",
+            examples: ["Rajesh", "Bainu", "+91 90486 00050"],
+            footer: "Reply STOP to stop these messages",
+            buttons: [
+                { type: "QUICK_REPLY", text: "Place order" },
+                { type: "QUICK_REPLY", text: "Call me" },
+            ],
+            isSenderSigned: true,
+            isProductImage: true,
+        },
+    },
+];
+
 // {{1}}, {{2}} ... used in the text, in order.
 const variablesIn = (text) =>
     [...new Set([...String(text || "").matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
@@ -264,6 +378,28 @@ const TemplateForm = ({ initial, onCancel, onCreated }) => {
                         Keep {"{{1}}"} name, {"{{2}}"} quotation no, {"{{3}}"} amount, {"{{4}}"} date in this order.
                     </div>
                 )}
+                {form.isProductImage && (
+                    <div style={{ marginTop: "8px", padding: "9px 10px", background: "#fff8e1", border: "1px solid #ffe08a", borderRadius: "6px", fontSize: "12px", color: "#7a5b00", lineHeight: 1.5 }}>
+                        Upload the Zinc Spray poster below as the sample image, then submit. {"{{1}}"} is the customer&apos;s name; {"{{2}}"} and {"{{3}}"} are the sender&apos;s name and mobile from their profile (keep the name &quot;zinc_spray_intro&quot;).
+                        When sending, the poster is taken from this web app (public/whatsapp/zinc-spray.jpg) automatically.
+                        Prices are part of the approved text: if they change, create a new template.
+                    </div>
+                )}
+                {form.isSenderSigned && !form.isProductImage && (
+                    <div style={{ marginTop: "8px", padding: "9px 10px", background: "#e8f5ee", border: "1px solid #bfe4cc", borderRadius: "6px", fontSize: "12px", color: "#05693a", lineHeight: 1.5 }}>
+                        Signed by whoever sends it: {"{{1}}"} and {"{{2}}"} are the sender&apos;s name, {"{{3}}"} the sender&apos;s mobile.
+                        The web app fills them from the logged-in user&apos;s profile (first name, last name, phone), so each user signs with their own name and number.
+                        Keep the name &quot;{form.name}&quot; so the web app knows to fill them. Create it with the WhatsApp number that will send it chosen at the top.
+                    </div>
+                )}
+                {form.isSolar && (
+                    <div style={{ marginTop: "8px", padding: "9px 10px", background: "#e8f5ee", border: "1px solid #bfe4cc", borderRadius: "6px", fontSize: "12px", color: "#05693a", lineHeight: 1.5 }}>
+                        For Solar New Leads → Send from business number. Upload the solar catalog (or any sample PDF) below, then submit.
+                        After Meta approves it, it shows in the Solar WhatsApp popup and sends the catalog chosen there.
+                        Keep {"{{1}}"} contact person, {"{{2}}"} company name, {"{{3}}"} your name in this order.
+                        Create it with the WhatsApp number that will send it chosen at the top: each WhatsApp account has its own templates.
+                    </div>
+                )}
 
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
                     <div>
@@ -314,6 +450,8 @@ const TemplateForm = ({ initial, onCancel, onCreated }) => {
                             {uploading ? "Uploading..." : form.headerHandle ? `✅ ${form.headerFileName} uploaded` : "JPG/PNG up to 5 MB · PDF up to 100 MB · MP4 up to 16 MB"}.
                             {form.isQuotation
                                 ? " Quotation Wise attaches each customer's own quotation PDF when sending."
+                                : form.isSolar
+                                ? " Solar New Leads attaches the catalog chosen in its WhatsApp popup."
                                 : ` When sending, you give the real ${form.headerFormat.toLowerCase()} link for each campaign.`}
                         </div>
                     </div>
@@ -481,7 +619,7 @@ export default function TemplatesTab({ canSend, isAdmin }) {
         <>
             <div style={{ ...card, display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center", marginBottom: "12px" }}>
                 {canSend && <button type="button" onClick={() => setCreating(EMPTY_FORM)} style={btn(true)}>+ New template</button>}
-                {canSend && QUOTATION_PRESETS.map((preset) => (
+                {canSend && [...QUOTATION_PRESETS, ...SOLAR_PRESETS, ...SENDER_PRESETS].map((preset) => (
                     <button key={preset.key} type="button" onClick={() => setCreating(preset.form)} style={btn(false)}>{preset.label}</button>
                 ))}
                 <select value={filter} onChange={(e) => setFilter(e.target.value)} style={{ ...input, width: "auto" }}>

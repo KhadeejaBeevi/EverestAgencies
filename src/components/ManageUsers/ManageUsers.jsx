@@ -14,6 +14,7 @@ import { db } from "../../components/firebase";
 import { resizeImage, MAX_UPLOAD_BYTES } from "../MyProfile/profilePhoto";
 import PhotoViewer from "../MyProfile/PhotoViewer.jsx";
 import PasswordLinkModal from "./PasswordLinkModal.jsx";
+import { setSpecialUser, useSpecialUsers } from "../../config/specialUsers";
 
 // KSEB designations: shown as "KSEB Sales Coordinator" but saved as
 // "SalesCoordinator" / "SalesExecutive" (KSEB pages check these exact values).
@@ -85,6 +86,31 @@ const ManageUsers = () => {
     });
 
 
+
+    // Special users (KSEB Enquiry, Tender, PO, courier import ...).
+    // Saved on the server; only Admin can change them.
+    const { isSpecial } = useSpecialUsers();
+    const [savingSpecial, setSavingSpecial] = useState("");
+
+    const toggleSpecial = async (user) => {
+        const makeSpecial = !isSpecial(user.id);
+        const name = `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email || "";
+
+        if (!window.confirm(
+            makeSpecial
+                ? `Make ${name} a special user?`
+                : `Remove ${name} from special users?`
+        )) return;
+
+        setSavingSpecial(user.id);
+        try {
+            await setSpecialUser(user.id, makeSpecial, name);
+        } catch (err) {
+            alert(err.message || "Could not save");
+        } finally {
+            setSavingSpecial("");
+        }
+    };
 
     const loadUsers = async () => {
         try {
@@ -324,6 +350,8 @@ const ManageUsers = () => {
 
                                     <th>Role</th>
 
+                                    <th>Special User</th>
+
 
 
                                     <th>Action</th>
@@ -339,7 +367,7 @@ const ManageUsers = () => {
                                     <tr>
 
                                         <td
-                                            colSpan="8"
+                                            colSpan="9"
                                             style={{
                                                 textAlign: "center",
                                                 padding: "25px"
@@ -390,6 +418,21 @@ const ManageUsers = () => {
                                                 >
                                                     {user.role}
                                                 </span>
+                                            </td>
+
+                                            <td>
+                                                <label
+                                                    className="special-toggle"
+                                                    title={`Firebase ID: ${user.id}`}
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={isSpecial(user.id)}
+                                                        disabled={savingSpecial === user.id}
+                                                        onChange={() => toggleSpecial(user)}
+                                                    />
+                                                    <span className="special-slider"></span>
+                                                </label>
                                             </td>
 
 

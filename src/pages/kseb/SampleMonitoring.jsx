@@ -7,6 +7,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { apiFetch } from "../../api/apiClient";
 import SampleLetterModal from "./SampleLetterModal";
+import { joinItems, splitItems } from "./sampleItems";
 import { findTrackingLink, openTracking } from "../Sales/trackingLinks";
 import "./SampleMonitoring.css";
 import "./SampleMonitoringTally.css";
@@ -44,7 +45,8 @@ const MAX_ITEM_ROWS = 200;
 
 const emptySample = () => ({
     area: null,
-    item: null,
+    items: [], // one or more products for this place
+    typedItem: "",
     sample_date: todayISO(),
     request_source: "",
     caller_name: "",
@@ -123,6 +125,19 @@ const scoreVoucher = (voucher, sample) => {
 const voucherKey = (v) => `${v.voucher_type}|${v.voucher_no}`;
 
 const formatQty = (qty) => (qty == null ? "" : Number.isInteger(qty) ? qty : qty.toFixed(2));
+
+// The products of one sample entry, one per line when there are several.
+function ItemNames({ value }) {
+    const list = splitItems(value);
+    if (list.length <= 1) return <>{list[0] || value || ""}</>;
+    return (
+        <ul className="sm-item-list">
+            {list.map((name, i) => (
+                <li key={i}>{name}</li>
+            ))}
+        </ul>
+    );
+}
 
 /* =====================================================
    SEARCHABLE DROPDOWN (areas and items)
@@ -459,9 +474,27 @@ export default function SampleMonitoring() {
         }));
     };
 
+    // Items: one place can ask for more than one product.
+    const addItem = (item) =>
+        setForm((prev) =>
+            prev.items.some((it) => it.key === item.key) ? prev : { ...prev, items: [...prev.items, item] }
+        );
+
+    const addTypedItem = () =>
+        setForm((prev) => {
+            const name = prev.typedItem.replace(/\|/g, " ").trim();
+            if (!name || prev.items.some((it) => it.name.toLowerCase() === name.toLowerCase())) {
+                return { ...prev, typedItem: "" };
+            }
+            return { ...prev, typedItem: "", items: [...prev.items, { key: `typed:${name}`, name, label: name }] };
+        });
+
+    const removeItem = (idx) =>
+        setForm((prev) => ({ ...prev, items: prev.items.filter((_, i) => i !== idx) }));
+
     const validate = () => {
         if (!form.area) return "Select the area.";
-        if (!form.item) return "Select the item.";
+        if (!form.items.length) return "Select at least one item.";
         if (!form.sample_date) return "Select the date.";
         if (!form.request_source) return "Choose how the sample request came.";
 
@@ -496,7 +529,7 @@ export default function SampleMonitoring() {
         formData.append("area_name", form.area.place);
         formData.append("area_type", form.area.type || "");
         formData.append("tally_name", form.area.tallyName || "");
-        formData.append("item_name", form.item.name);
+        formData.append("item_name", joinItems(form.items.map((i) => i.name)));
         formData.append("sample_date", form.sample_date);
         formData.append("request_source", form.request_source);
         formData.append("remarks", form.remarks.trim());
@@ -1007,7 +1040,7 @@ export default function SampleMonitoring() {
                                             {s.area_type && <div className="sm-area-type">{s.area_type}</div>}
                                         </td>
                                         <td>{tallyNameOf(s) || "-"}</td>
-                                        <td>{s.item_name}</td>
+                                        <td><ItemNames value={s.item_name} /></td>
                                         <td>{requestDetails(s)}</td>
                                         <td>{s.remarks}</td>
                                         <td>
@@ -1043,7 +1076,7 @@ export default function SampleMonitoring() {
                                         {s.request_source}
                                     </span>
                                 </div>
-                                <div className="sm-card-title">{s.item_name}</div>
+                                <div className="sm-card-title"><ItemNames value={s.item_name} /></div>
                                 <div className="sm-card-area">
                                     {s.area_name}
                                     {s.area_type && <span className="sm-area-type"> · {s.area_type}</span>}
@@ -1103,7 +1136,7 @@ export default function SampleMonitoring() {
 
                         <div className="sm-modal-body">
                             <div className="sm-link-sample">
-                                <strong>{dispatchSample.item_name}</strong>
+                                <strong><ItemNames value={dispatchSample.item_name} /></strong>
                                 <span>
                                     {formatDate(dispatchSample.sample_date)} · {dispatchSample.area_name}
                                     {tallyNameOf(dispatchSample) && <> · {tallyNameOf(dispatchSample)}</>}
@@ -1240,7 +1273,7 @@ export default function SampleMonitoring() {
 
                         <div className="sm-modal-body">
                             <div className="sm-link-sample">
-                                <strong>{linkSample.item_name}</strong>
+                                <strong><ItemNames value={linkSample.item_name} /></strong>
                                 <span>
                                     {formatDate(linkSample.sample_date)} · {linkSample.area_name}
                                     {linkSample.party && <> · {linkSample.party}</>}
@@ -1330,30 +1363,52 @@ export default function SampleMonitoring() {
                             </div>
 
                             <div className="sm-field">
-                                <span>Item Name *</span>
+                                <span>Item Name * <em className="sm-items-hint">(add one or more)</em></span>
+                                {form.items.length > 0 && (
+                                    <div className="sm-item-chips">
+                                        {form.items.map((it, idx) => (
+                                            <span key={`${it.key}-${idx}`} className="sm-item-chip">
+                                                {it.name}
+                                                <button
+                                                    type="button"
+                                                    title="Remove"
+                                                    onClick={() => removeItem(idx)}
+                                                >
+                                                    <X size={12} />
+                                                </button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
                                 {itemsError && !items.length ? (
                                     // Item list didn't load: allow typing so entries aren't blocked
                                     <>
-                                        <input
-                                            value={form.item?.name || ""}
-                                            onChange={(e) =>
-                                                setForm((prev) => ({
-                                                    ...prev,
-                                                    item: e.target.value
-                                                        ? { key: "typed", name: e.target.value, label: e.target.value }
-                                                        : null,
-                                                }))
-                                            }
-                                            placeholder="Type item name"
-                                        />
+                                        <div className="sm-item-typed">
+                                            <input
+                                                value={form.typedItem}
+                                                onChange={(e) =>
+                                                    setForm((prev) => ({ ...prev, typedItem: e.target.value }))
+                                                }
+                                                onKeyDown={(e) => {
+                                                    if (e.key === "Enter") {
+                                                        e.preventDefault();
+                                                        addTypedItem();
+                                                    }
+                                                }}
+                                                placeholder="Type item name"
+                                            />
+                                            <button type="button" onClick={addTypedItem}>
+                                                <Plus size={14} /> Add
+                                            </button>
+                                        </div>
                                         <small className="sm-warn">Item list unavailable: {itemsError}</small>
                                     </>
                                 ) : (
                                     <SearchPicker
-                                        options={items}
-                                        value={form.item}
-                                        onChange={(item) => setForm((prev) => ({ ...prev, item }))}
-                                        placeholder="Select item"
+                                        options={items.filter((o) => !form.items.some((it) => it.key === o.key))}
+                                        value={null}
+                                        onChange={addItem}
+                                        placeholder={form.items.length ? "+ Add another item" : "Select item"}
                                         noun="items"
                                         maxRows={MAX_ITEM_ROWS}
                                     />

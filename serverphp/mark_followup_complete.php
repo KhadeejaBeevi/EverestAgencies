@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: POST, OPTIONS");
@@ -10,7 +9,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     exit(0);
 }
 
-$conn = db_connect("tally_db");
+$conn = new mysqli(
+    "localhost",
+    "root",
+    "",
+    "tally_db"
+);
 
 if ($conn->connect_error) {
     die(json_encode([

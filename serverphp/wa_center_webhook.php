@@ -5,6 +5,12 @@
  * is also passed on, unchanged, to "forward_webhook_url" (your existing
  * webhook), so both systems get every update.
  *
+ * One webhook for every business number: each notification says which
+ * number it is for (value.metadata.phone_number_id), and incoming messages
+ * are saved with that number (wac_numbers.id) so each number has its own Inbox.
+ * Every number's WhatsApp Business Account must be subscribed to the app
+ * (WhatsApp Center → Check setup → "Connect webhook", per number).
+ *
  * Callback URL (must be public HTTPS):
  *     https://YOUR-DOMAIN/serverphp/wa_center_webhook.php
  * Verify token: the "webhook_verify_token" in wa_center_config.php.
@@ -53,6 +59,9 @@ if ($appSecret !== "") {
     $signature = (string)($_SERVER["HTTP_X_HUB_SIGNATURE_256"] ?? "");
     $expected = "sha256=" . hash_hmac("sha256", $raw, $appSecret);
     if (!hash_equals($expected, $signature)) {
+        // Usually a wrong "app_secret" in wa_center_config.php: every
+        // delivered / seen / failed update is then thrown away.
+        wac_log_webhook("bad_signature", "", 0, 0, $signature === "" ? "No X-Hub-Signature-256 header" : "Signature does not match app_secret");
         http_response_code(401);
         echo "Bad signature";
         exit;
@@ -102,25 +111,54 @@ function wac_ts($value)
 }
 
 if (is_array($payload) && $db) {
+    $states = [];
+    $incoming = 0;
+    $matched = 0;
+    $note = "";
     try {
         foreach ($payload["entry"] ?? [] as $entry) {
             foreach ($entry["changes"] ?? [] as $change) {
                 $value = $change["value"] ?? [];
-                wac_handle_statuses($db, $value["statuses"] ?? []);
-                wac_handle_incoming($db, $value["messages"] ?? [], $value["contacts"] ?? []);
+
+                // Which of our numbers this is for. A number not added in
+                // WhatsApp Center → Numbers is saved under the default number.
+                $phoneId = (string)($value["metadata"]["phone_number_id"] ?? "");
+                $number = wac_find_number_by_phone_id($db, $phoneId) ?: wac_default_number($db);
+                $numberId = $number ? (int)$number["id"] : null;
+                if ($phoneId !== "" && $number && $number["phone_number_id"] !== $phoneId && $note === "") {
+                    $note = "Unknown phone_number_id " . $phoneId . ": add it in WhatsApp Center → Numbers";
+                }
+
+                foreach ($value["statuses"] ?? [] as $status) {
+                    $state = (string)($status["status"] ?? "?");
+                    $states[] = $state;
+                    if ($state === "failed" && $note === "") {
+                        $first = $status["errors"][0] ?? [];
+                        $note = trim((string)($first["title"] ?? "") . (isset($first["code"]) ? " (code " . $first["code"] . ")" : ""));
+                    }
+                }
+                $incoming += count($value["messages"] ?? []);
+                $matched += wac_handle_statuses($db, $value["statuses"] ?? []);
+                wac_handle_incoming($db, $value["messages"] ?? [], $value["contacts"] ?? [], $numberId);
             }
         }
     } catch (Throwable $e) {
         error_log("WhatsApp webhook error: " . $e->getMessage());
+        $note = "Error: " . $e->getMessage();
     }
+    wac_log_webhook("ok", implode(",", $states), $incoming, $matched, $note);
+} else {
+    wac_log_webhook("unreadable", "", 0, 0, $db ? "Body is not JSON" : "Database connection failed");
 }
 
 /*
  * sent → delivered → read, or failed. Each step stores its time; a late
- * "delivered" never overwrites "read".
+ * "delivered" never overwrites "read". Matched by WhatsApp message ID, which
+ * is unique across numbers.
  */
 function wac_handle_statuses(mysqli $db, array $statuses)
 {
+    $matched = 0;
     $rank = ["sent" => 1, "delivered" => 2, "read" => 3, "failed" => 4];
 
     foreach ($statuses as $status) {
@@ -175,15 +213,24 @@ function wac_handle_statuses(mysqli $db, array $statuses)
         $stmt->bind_param($types, ...$params);
         $stmt->execute();
         $stmt->close();
+
+        // For "Check setup": is this one of our messages?
+        $find = $db->prepare("SELECT COUNT(*) FROM wac_messages WHERE wa_message_id = ?");
+        $find->bind_param("s", $id);
+        $find->execute();
+        $matched += (int)$find->get_result()->fetch_row()[0];
+        $find->close();
     }
+    return $matched;
 }
 
 /*
- * Customer messages: saved for the Inbox, marked as "replied" on the
- * message they answered (the quoted one, else our latest message to that
- * number in the last 7 days), and STOP adds the number to the opt-out list.
+ * Customer messages: saved for the Inbox of the number they wrote to,
+ * marked as "replied" on the message they answered (the quoted one, else our
+ * latest message to that customer from the same number in the last 7 days),
+ * and STOP adds the customer to the opt-out list (shared by every number).
  */
-function wac_handle_incoming(mysqli $db, array $messages, array $contacts)
+function wac_handle_incoming(mysqli $db, array $messages, array $contacts, $numberId = null)
 {
     $names = [];
     foreach ($contacts as $contact) {
@@ -230,12 +277,12 @@ function wac_handle_incoming(mysqli $db, array $messages, array $contacts)
 
         $stmt = $db->prepare("
             INSERT IGNORE INTO wac_incoming
-                (wa_message_id, from_number, profile_name, type, body, media_id, context_message_id, received_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (wa_message_id, from_number, profile_name, type, body, media_id, context_message_id, received_at, number_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
         if ($stmt) {
             $contextValue = $context !== "" ? $context : null;
-            $stmt->bind_param("ssssssss", $id, $from, $profile, $type, $body, $mediaId, $contextValue, $time);
+            $stmt->bind_param("ssssssssi", $id, $from, $profile, $type, $body, $mediaId, $contextValue, $time, $numberId);
             $stmt->execute();
             $isNew = $stmt->affected_rows > 0;
             $stmt->close();
@@ -259,10 +306,11 @@ function wac_handle_incoming(mysqli $db, array $messages, array $contacts)
         if (!$targetId) {
             $find = $db->prepare("
                 SELECT id FROM wac_messages
-                WHERE to_number = ? AND status <> 'failed' AND created_at >= (? - INTERVAL 7 DAY) AND created_at <= ?
+                WHERE to_number = ? AND (? IS NULL OR number_id = ?)
+                  AND status <> 'failed' AND created_at >= (? - INTERVAL 7 DAY) AND created_at <= ?
                 ORDER BY created_at DESC, id DESC LIMIT 1
             ");
-            $find->bind_param("sss", $from, $time, $time);
+            $find->bind_param("siiss", $from, $numberId, $numberId, $time, $time);
             $find->execute();
             $found = $find->get_result()->fetch_row();
             $targetId = $found ? (int)$found[0] : null;

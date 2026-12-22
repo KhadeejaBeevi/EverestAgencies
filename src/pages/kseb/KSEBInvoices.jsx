@@ -7,6 +7,7 @@ import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
+import CheckboxFilter from "./CheckboxFilter.jsx";
 import KsebInvoiceTrackingModal, {
     openKsebDocument
 } from "./KsebInvoiceTrackingModal.jsx";
@@ -68,6 +69,9 @@ const KSEBInvoices = () => {
     // all | missing_any | missing_po | missing_invoice | missing_both | attached
     // (Other Documents are not checked)
     const [documentFilter, setDocumentFilter] = useState("all");
+    // Excel-style tick-box filter on the Tracking status (Bill Generated,
+    // Payment Sanctioned, Paid …). null = every status; else the ticked labels.
+    const [statusFilter, setStatusFilter] = useState(null);
 
     const [expandedInvoice, setExpandedInvoice] = useState(
         invoiceParam || null
@@ -376,6 +380,24 @@ const KSEBInvoices = () => {
             rows,
             count: rows.length
         };
+    };
+
+    // Status shown in the Tracking column (and used by the Status filter).
+    // Every invoice is a generated bill, so "Bill Generated" is the first
+    // step even before anything else is marked.
+    const getStatusLabel = (row) => {
+        const tracking = getTracking(getInvoiceNo(row));
+        const isPaid = tracking?.current_step === "PAYMENT_COMPLETED";
+
+        if (!isPaid && getPaymentStatus(row) === "credit_note") {
+            return tracking?.current_step_label || "Credit Note (Cancelled)";
+        }
+
+        return (
+            tracking?.current_step_label ||
+            trackingSteps[0]?.label ||
+            "Bill Generated"
+        );
     };
 
     const getPaymentStatusLabel = (row) =>
@@ -829,7 +851,7 @@ const KSEBInvoices = () => {
         return uploaded.length > 0 ? uploaded : getPoDetailsDocuments(row);
     };
 
-    const filteredData = useMemo(() => {
+    const filteredResult = useMemo(() => {
         const search = String(searchTerm || "").trim().toLowerCase();
 
         let result = [...data];
@@ -875,6 +897,19 @@ const KSEBInvoices = () => {
             result = result.filter(matchesPaymentFilter);
         }
 
+        // Status tick boxes: the list shows every status of the invoices
+        // left by the other filters (like Excel), with how many have it.
+        const statusCounts = {};
+        result.forEach((row) => {
+            const label = getStatusLabel(row);
+            statusCounts[label] = (statusCounts[label] || 0) + 1;
+        });
+
+        if (statusFilter) {
+            const ticked = new Set(statusFilter);
+            result = result.filter((row) => ticked.has(getStatusLabel(row)));
+        }
+
         if (amountSort === "highest" || amountSort === "lowest") {
             result.sort((a, b) => {
                 const amountA = Number(a?.invoice_amount || 0);
@@ -911,9 +946,11 @@ const KSEBInvoices = () => {
             });
         }
 
-        return result;
+        return { rows: result, statusCounts };
     }, [
         data,
+        statusFilter,
+        trackingSteps,
         searchTerm,
         selectedMonth,
         sortOrder,
@@ -927,6 +964,29 @@ const KSEBInvoices = () => {
         poDetailsByKey,
         poDetailsRows
     ]);
+
+    const filteredData = filteredResult.rows;
+
+    // Status filter list: tracking steps in their own order, then any other
+    // status (e.g. credit note). A ticked status with no invoice right now
+    // stays in the list (count 0) so it can be unticked.
+    const statusOptions = useMemo(() => {
+        const counts = { ...filteredResult.statusCounts };
+        (statusFilter || []).forEach((label) => {
+            if (!(label in counts)) counts[label] = 0;
+        });
+        const order = trackingSteps.map((step) => step.label);
+        return Object.keys(counts)
+            .sort((a, b) => {
+                const ia = order.indexOf(a);
+                const ib = order.indexOf(b);
+                if (ia !== -1 || ib !== -1) {
+                    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+                }
+                return a.localeCompare(b);
+            })
+            .map((value) => ({ value, count: counts[value] }));
+    }, [filteredResult, statusFilter, trackingSteps]);
 
     const groupedDisplayData = useMemo(() => {
         const rows = [...filteredData];
@@ -1055,6 +1115,7 @@ const KSEBInvoices = () => {
         setViewMode("party");
         setPaymentFilter("all");
         setDocumentFilter("all");
+        setStatusFilter(null);
     };
 
     const toggleInvoice = (invoiceNo) => {
@@ -1177,8 +1238,7 @@ const KSEBInvoices = () => {
                 "Invoice Days": age ? age.days : "",
                 "Credit Days": age ? age.limit : "",
                 "Payment Due": age ? formatDate(age.dueDate) : "",
-                "Tracking Status":
-                    tracking?.current_step_label || "Bill Generated",
+                "Tracking Status": getStatusLabel(row),
                 "Credited to Bank": Number(tracking?.bank_amount || 0),
                 "Deductions (SD / TDS)": Number(
                     tracking?.deductions_amount || 0
@@ -1264,6 +1324,7 @@ const KSEBInvoices = () => {
                     same_po: "Same PO Number"
                 }[documentFilter]
             },
+            { "Status Filter": statusFilter ? statusFilter.join(", ") : "All" },
             { "PO / Invoice Not Attached": totals.missingDocsCount },
             { "Not Paid Invoices": totals.notPaidCount },
             { "Payment Sanctioned Invoices": totals.sanctionedCount },
@@ -2143,11 +2204,7 @@ const KSEBInvoices = () => {
             : "";
         // Every invoice is a generated bill, so "Bill Generated"
         // is the first step even before anything else is marked.
-        const label = isCreditNote
-            ? tracking?.current_step_label || "Credit Note (Cancelled)"
-            : tracking?.current_step_label ||
-                trackingSteps[0]?.label ||
-                "Bill Generated";
+        const label = getStatusLabel(row);
 
         // From kseb_receipts: part of the invoice settled by receipts
         // that were credited to the bank, and the bank credit itself.
@@ -3121,6 +3178,13 @@ const KSEBInvoices = () => {
                                 Credit Note (Cancelled)
                             </option>
                         </select>
+
+                        <CheckboxFilter
+                            label="Status"
+                            options={statusOptions}
+                            selected={statusFilter}
+                            onChange={setStatusFilter}
+                        />
 
                         <select
                             value={documentFilter}

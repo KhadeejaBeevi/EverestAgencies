@@ -8,10 +8,11 @@ import { auth, db } from "../../components/firebase";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { apiFetch } from "../../api/apiClient";
-import { isSpecialUser } from "../../config/specialUsers";
+import { useSpecialUsers } from "../../config/specialUsers";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
 import { Filesystem, Directory } from "@capacitor/filesystem";
+import { EditedText, isNewInList, removedFromList, addedStyle, removedStyle } from "./editDiff.jsx";
 
 const API = "/serverphp";
 
@@ -913,6 +914,8 @@ function ImprestModal({ enquiry: r, currentUserName, onClose, onSaved }) {
     const editing = hasImprest(r);
     const [date, setDate] = useState(r.imprest_date ? String(r.imprest_date).slice(0, 10) : todayStr());
     const [note, setNote] = useState(r.imprest_note || "");
+    // Our invoice number for the order: Staff Performance counts it as billed
+    const [invoiceNo, setInvoiceNo] = useState(r.imprest_invoice_no || "");
     const [file, setFile] = useState(null);
     const [removeSaved, setRemoveSaved] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -934,6 +937,7 @@ function ImprestModal({ enquiry: r, currentUserName, onClose, onSaved }) {
         fd.append("id", r.id);
         fd.append("imprest_date", date);
         fd.append("imprest_note", note.trim());
+        fd.append("imprest_invoice_no", invoiceNo.trim());
         fd.append("imprest_by", currentUserName);
         if (file) fd.append("imprest_file", file);
         else if (removeSaved) fd.append("remove_imprest_file", "1");
@@ -998,6 +1002,20 @@ function ImprestModal({ enquiry: r, currentUserName, onClose, onSaved }) {
                                 value={date}
                                 onChange={(e) => setDate(e.target.value)}
                             />
+                        </div>
+
+                        <div className="kenq-field">
+                            <label>Invoice No</label>
+                            <input
+                                className="kenq-input"
+                                value={invoiceNo}
+                                maxLength={150}
+                                placeholder="e.g. EV/26-27/BB11299"
+                                onChange={(e) => setInvoiceNo(e.target.value)}
+                            />
+                            <small className="kenq-muted">
+                                Our invoice for this order — Staff Performance shows it as billed.
+                            </small>
                         </div>
 
                         <div className="kenq-field">
@@ -1172,6 +1190,23 @@ function PoCell({ enquiry: r, onOpen, onLost, onImprest }) {
             >
                 <div style={{ fontWeight: 700, color: "#92400e" }}>💰 Imprest Money</div>
                 {r.imprest_date && <div className="kenq-muted">Date: {formatDate(r.imprest_date)}</div>}
+                {r.imprest_invoice_no && (
+                    <div style={{ marginTop: 2, color: "#1e3a8a", fontWeight: 600, wordBreak: "break-all" }}>
+                        🧾 Invoice: {r.imprest_invoice_no}
+                        {(r.imprest_invoice_date || r.imprest_invoice_amount) && (
+                            <div className="kenq-muted" style={{ fontWeight: 400 }}>
+                                {[
+                                    r.imprest_invoice_date ? formatDate(r.imprest_invoice_date) : "",
+                                    r.imprest_invoice_amount
+                                        ? `₹${Number(r.imprest_invoice_amount).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
+                                        : "",
+                                ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                            </div>
+                        )}
+                    </div>
+                )}
                 {r.imprest_note && (
                     <div className="kenq-muted" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
                         {r.imprest_note}
@@ -1606,7 +1641,8 @@ export default function KsebEnquiry() {
     const fileInputRef = useRef(null);
     const uploadTargetRef = useRef(null);
 
-    const isSpecial = isSpecialUser(currentUser.uid);
+    const { isSpecial: isSpecialUid } = useSpecialUsers();
+    const isSpecial = isSpecialUid(currentUser.uid);
     const canDelete = currentUser.role === "admin" || isSpecial;
     // Admin and the special user see every enquiry; everyone else only their own
     const canSeeAll = canDelete;
@@ -1991,7 +2027,9 @@ export default function KsebEnquiry() {
                 r.added_by,
                 r.po_number || "",
                 isLost(r) ? `lost ${r.lost_reason || ""} ${r.lost_note || ""}` : "",
-                hasImprest(r) ? `imprest ${r.imprest_note || ""} ${r.imprest_file_name || ""}` : "",
+                hasImprest(r)
+                    ? `imprest ${r.imprest_note || ""} ${r.imprest_file_name || ""} ${r.imprest_invoice_no || ""}`
+                    : "",
                 ...quotationSlots(r).map((q) => q?.name || ""),
                 ...(r.emails || []),
                 ...(r.phones || []),
@@ -2275,17 +2313,40 @@ export default function KsebEnquiry() {
                                         </div>
                                         </div>
                                     </td>
+                                    {/* Added in the edit -> red; removed -> crossed out (see editDiff.jsx) */}
                                     <td data-label="Mail ID">
                                         {(r.emails || []).map((m) => (
                                             <div key={m}>
-                                                <a href={`mailto:${m}`}>{m}</a>
+                                                <a
+                                                    href={`mailto:${m}`}
+                                                    style={isNewInList(r.before_edit?.emails, m) ? addedStyle : undefined}
+                                                    title={isNewInList(r.before_edit?.emails, m) ? "Added in the edit" : undefined}
+                                                >
+                                                    {m}
+                                                </a>
+                                            </div>
+                                        ))}
+                                        {removedFromList(r.before_edit?.emails, r.emails).map((m) => (
+                                            <div key={`x-${m}`} style={removedStyle} title="Removed in the edit">
+                                                {m}
                                             </div>
                                         ))}
                                     </td>
                                     <td data-label="Phone">
                                         {(r.phones || []).map((p) => (
                                             <div key={p}>
-                                                <a href={`tel:${p.replace(/\s/g, "")}`}>{p}</a>
+                                                <a
+                                                    href={`tel:${p.replace(/\s/g, "")}`}
+                                                    style={isNewInList(r.before_edit?.phones, p) ? addedStyle : undefined}
+                                                    title={isNewInList(r.before_edit?.phones, p) ? "Added in the edit" : undefined}
+                                                >
+                                                    {p}
+                                                </a>
+                                            </div>
+                                        ))}
+                                        {removedFromList(r.before_edit?.phones, r.phones).map((p) => (
+                                            <div key={`x-${p}`} style={removedStyle} title="Removed in the edit">
+                                                {p}
                                             </div>
                                         ))}
                                     </td>
@@ -2304,7 +2365,11 @@ export default function KsebEnquiry() {
                                                         }}
                                                         title="Everest quotation number"
                                                     >
-                                                        Quotation No: {r.quotation_no}
+                                                        Quotation No:{" "}
+                                                        <EditedText
+                                                            before={r.before_edit?.quotation_no}
+                                                            text={r.quotation_no}
+                                                        />
                                                     </span>
                                                 )}
                                                 {r.tender_id && (
@@ -2319,12 +2384,26 @@ export default function KsebEnquiry() {
                                                 )}
                                             </div>
                                         )}
-                                        {r.enquiry_details}
+                                        {/* Words added in the edit are red, removed ones crossed out */}
+                                        <EditedText before={r.before_edit?.enquiry_details} text={r.enquiry_details} />
                                         <Attachments enquiryId={r.id} files={r.enquiry_files} />
                                     </td>
                                     <td data-label="Added By">
-                                        {r.added_by || "—"}
+                                        {/* Added by (always) and the latest edit (only when edited) */}
+                                        <div>
+                                            <span className="kenq-muted">Added by </span>
+                                            {r.added_by || "—"}
+                                        </div>
                                         <div className="kenq-muted">{formatDateTime(r.created_at)}</div>
+                                        {r.edited_at && (editCount(r) > 0 || r.edited_by) && (
+                                            <div style={{ marginTop: 6 }}>
+                                                <div>
+                                                    <span className="kenq-muted">Edited by </span>
+                                                    {r.edited_by || "—"}
+                                                </div>
+                                                <div className="kenq-muted">{formatDateTime(r.edited_at)}</div>
+                                            </div>
+                                        )}
                                     </td>
                                     <td data-label="Quotation">
                                         <QuotationCell

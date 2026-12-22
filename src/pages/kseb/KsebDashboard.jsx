@@ -27,11 +27,10 @@ import {
 import Banner from "../../components/Banner/Banner.jsx";
 import { auth, db } from "../../components/firebase";
 import { apiFetch } from "../../api/apiClient";
+import { isSpecialUser, loadSpecialUsers } from "../../config/specialUsers";
 
 const API = "/serverphp";
 
-// Same UID as Banner.jsx — gets the full Tender Details page
-const SPECIAL_UID = "Zj0y6xogiIQLiP0qnYWoHFSLGrf2";
 
 // =====================================================
 // DATE HELPERS (local time, "YYYY-MM-DD")
@@ -103,6 +102,7 @@ export default function KsebDashboard() {
         const [permSnap, userSnap] = await Promise.all([
           getDoc(doc(db, "PagePermissions", user.uid)),
           getDoc(doc(db, "Users", user.uid)),
+          loadSpecialUsers(),
         ]);
 
         const data = userSnap.exists() ? userSnap.data() : {};
@@ -122,7 +122,7 @@ export default function KsebDashboard() {
           fullName: `${data.firstName || ""} ${data.lastName || ""}`.trim(),
           isAdmin,
           tenderPath:
-            isAdmin || user.uid === SPECIAL_UID
+            isAdmin || isSpecialUser(user.uid)
               ? "/tenderdetails"
               : "/tenderexecutive",
         });

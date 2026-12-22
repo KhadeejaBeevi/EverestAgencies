@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 
 require_once __DIR__ . '/api_auth.php';
 require_once __DIR__ . '/firebase_auth.php';
@@ -22,7 +21,12 @@ if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
  * action "delete": Admin only.
  */
 
-$conn = db_connect("salescollection");
+$conn = new mysqli(
+    "localhost",
+    "root",
+    "",
+    "salescollection"
+);
 
 if ($conn->connect_error) {
     http_response_code(500);

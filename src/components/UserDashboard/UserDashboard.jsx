@@ -4,6 +4,7 @@ import { auth, db } from "../firebase";
 import { Link } from "react-router-dom";
 import { EditProfileModal } from "../MyProfile/MyProfile.jsx";
 import PhotoViewer from "../MyProfile/PhotoViewer.jsx";
+import MyFunnelCard from "../PersonFunnel/MyFunnelCard.jsx";
 
 import {
   doc,
@@ -232,6 +233,8 @@ const UserDashboard = () => {
         </div>
 
        
+
+        {userDetails?.firstName && <MyFunnelCard firstName={userDetails.firstName} lastName={userDetails.lastName} />}
 
         <div className="mt-10">
 

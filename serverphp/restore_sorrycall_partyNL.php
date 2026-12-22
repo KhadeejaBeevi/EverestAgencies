@@ -1,5 +1,4 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
@@ -9,7 +8,7 @@ header("Access-Control-Allow-Origin: *");
 header("Content-Type: application/json");
 header("Access-Control-Allow-Headers: Content-Type");
 
-$conn = db_connect("salescollection");
+$conn = new mysqli("localhost", "root", "amal1234", "salescollection");
 if ($conn->connect_error) {
     die(json_encode(["error" => "Connection failed"]));
 }

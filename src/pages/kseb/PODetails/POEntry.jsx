@@ -7,6 +7,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { FaBars } from "react-icons/fa";
 import { apiFetch } from "../../../api/apiClient";
+import { isSpecialUser, loadSpecialUsers } from "../../../config/specialUsers";
 import { listEnquiries, loadAreas } from "../tenderEnquiry";
 import { rupees, savePoAmount, saveSupplyDate, supplyDueDate, supplyState } from "./poSupply";
 import SupplyDetailsModal from "./SupplyDetailsModal";
@@ -181,10 +182,10 @@ const [newPO, setNewPO] = useState({
 
                 try {
 
-                    const SPECIAL_UID =
-                        "Zj0y6xogiIQLiP0qnYWoHFSLGrf2";
+                    // Special users (set on Manage Users)
+                    await loadSpecialUsers();
 
-                    if (user.uid === SPECIAL_UID) {
+                    if (isSpecialUser(user.uid)) {
 
                         setAuthorized(true);
                         setUserRole("special");

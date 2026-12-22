@@ -1,15 +1,8 @@
 <?php
 
-require_once __DIR__ . '/db_connect.php';
-
-date_default_timezone_set("Asia/Kolkata");
-
-/* Shared hosting may refuse these; the chunk size below keeps
-   each page load well inside the usual limits. */
-@set_time_limit(0);
-@ini_set('memory_limit', '1024M');
-ini_set('display_errors', '0');
-ini_set('log_errors', '1');
+set_time_limit(0);
+ini_set('memory_limit', '1024M');
+ini_set('display_errors', '1');
 error_reporting(E_ALL);
 
 /* =========================================================
@@ -41,9 +34,6 @@ flush();
    Each page load imports ONE chunk of rows and then
    automatically opens the next chunk (?start=...).
    The first page (no ?start) clears the table.
-
-   Kept smaller than on localhost so each chunk finishes
-   inside the hosting server's max_execution_time.
 ========================================================= */
 
 $chunkSize = 10000;
@@ -370,7 +360,7 @@ class XlsxStreamReader
 /* =========================================================
    COLUMN MAPPING  (database column => Excel header)
 
-   The Excel export currently has 73 columns (A..BU).
+   The Excel export currently has 65 columns (A..BM).
    Columns are located by their header text in row 1, so
    inserting / reordering columns in the Excel export will
    not break the import.
@@ -380,7 +370,6 @@ class XlsxStreamReader
    Excel columns NOT imported:
      $MasterId, $VoucherId, $AlteredOn, $BasicDueDateOfPymt,
      $BasicOrderRef, $VchOrderIndexExecutive, $PartyGSTIN,
-     $LedgerName, $Name, $BillType, $BillCreditPeriod,
      $EvePymtDueDate, $EveEVE_COMMON_FIELDEXE_ENTRY,
      $EveEVE_COMMON_TELECALLER_ENTRY, $EveEVE_COMMON_SALESCO_ENTRY
 ========================================================= */
@@ -444,38 +433,30 @@ $columnMap = [
     ["db" => "EveEveSGSTTaxAmt",      "excel" => '$EveEveSGSTTaxAmt',                     "type" => "d", "optional" => true],
     ["db" => "EveEveCGSTTaxAmt",      "excel" => '$EveEveCGSTTaxAmt',                     "type" => "d", "optional" => true],
     ["db" => "EveEveRoundOffAmt",     "excel" => '$EveEveRoundOffAmt',                    "type" => "d", "optional" => true],
-    ["db" => "EveEveHandChrgsAmt",    "excel" => '$EveEveHandChrgsAmt',                   "type" => "d", "optional" => true],
-
-    /* Bill-wise details of the voucher (new in the 73-column export) */
-    ["db" => "ADCBillName",           "excel" => '$ADCBillName',                          "type" => "s", "optional" => true],
-    ["db" => "ADCBillType",           "excel" => '$ADCBillType',                          "type" => "s", "optional" => true],
-    ["db" => "ADCBillCrPeriod",       "excel" => '$ADCBillCrPeriod',                      "type" => "s", "optional" => true],
-    ["db" => "ADCBillCrAmount",       "excel" => '$ADCBillCrAmount',                      "type" => "d", "optional" => true]
+    ["db" => "EveEveHandChrgsAmt",    "excel" => '$EveEveHandChrgsAmt',                   "type" => "d", "optional" => true]
 ];
 
 
 /* =========================================================
    DATABASE CONNECTION
-   Login details come from db_connect.php on the server.
 ========================================================= */
 
-try {
+$conn = new mysqli(
+    "localhost",
+    "root",
+    "",
+    "salescollection"
+);
 
-    $pdo = db_pdo("salescollection", [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false
-    ]);
-
-} catch (Throwable $e) {
-
-    error_log("SALES IMPORT DB ERROR: " . $e->getMessage());
+if ($conn->connect_error) {
 
     die(
-        "<h3 style='color:red;'>Database connection failed.</h3>" .
-        "<p>Check the details in db_connect.php.</p>"
+        "<h3 style='color:red;'>Database connection failed:</h3>" .
+        htmlspecialchars($conn->connect_error)
     );
 }
+
+$conn->set_charset("utf8mb4");
 
 
 /* =========================================================
@@ -485,7 +466,6 @@ try {
 $possibleFiles = [
     __DIR__ . "/EverestCRMSALES COLLECTION.xlsx",
     __DIR__ . "/EverestCRMSALES_COLLECTION.xlsx",
-    __DIR__ . "/EverestCRMSALES_COLLECTION1.xlsx",
     __DIR__ . "/EverestCRMSALES COLLECTION (1).xlsx"
 ];
 
@@ -511,13 +491,6 @@ if ($file === null) {
     );
 }
 
-if (!class_exists("ZipArchive") || !class_exists("XMLReader")) {
-    die(
-        "<h3 style='color:red;'>PHP extensions missing.</h3>" .
-        "<p>Enable the <b>zip</b> and <b>xmlreader</b> PHP extensions in the hosting control panel.</p>"
-    );
-}
-
 $fileSize = filesize($file);
 
 echo "<h3>Excel Import Started</h3>";
@@ -537,13 +510,13 @@ flush();
    CHECK TABLE
 ========================================================= */
 
-try {
-    $tableExists = (bool)$pdo->query("SHOW TABLES LIKE 'salesdata'")->fetch();
-} catch (Throwable $e) {
-    $tableExists = false;
-}
+$tableCheck = $conn->query(
+    "SHOW TABLES LIKE 'salesdata'"
+);
 
-if (!$tableExists) {
+if (!$tableCheck || $tableCheck->num_rows === 0) {
+
+    $conn->close();
 
     die(
         "<h3 style='color:red;'>
@@ -579,17 +552,17 @@ $alterDefinitions = [
     "EveEveSGSTTaxAmt"      => "DECIMAL(18,4) NULL",
     "EveEveCGSTTaxAmt"      => "DECIMAL(18,4) NULL",
     "EveEveRoundOffAmt"     => "DECIMAL(18,4) NULL",
-    "EveEveHandChrgsAmt"    => "DECIMAL(18,4) NULL",
-    "ADCBillName"           => "VARCHAR(100) NULL",
-    "ADCBillType"           => "VARCHAR(50) NULL",
-    "ADCBillCrPeriod"       => "VARCHAR(50) NULL",
-    "ADCBillCrAmount"       => "DECIMAL(18,4) NULL"
+    "EveEveHandChrgsAmt"    => "DECIMAL(18,4) NULL"
 ];
 
 $existingColumns = [];
 
-foreach ($pdo->query("SHOW COLUMNS FROM `salesdata`")->fetchAll() as $col) {
-    $existingColumns[$col['Field']] = true;
+$columnsResult = $conn->query("SHOW COLUMNS FROM `salesdata`");
+
+if ($columnsResult) {
+    while ($col = $columnsResult->fetch_assoc()) {
+        $existingColumns[$col['Field']] = true;
+    }
 }
 
 $missingColumns = [];
@@ -635,6 +608,8 @@ if (!empty($skippedColumns)) {
 
 if (!empty($missingColumns)) {
 
+    $conn->close();
+
     $alterLines = [];
 
     foreach ($missingColumns as $column) {
@@ -664,6 +639,8 @@ try {
     $xlsx = new XlsxStreamReader($file);
 
 } catch (Exception $e) {
+
+    $conn->close();
 
     die(
         "<h3 style='color:red;'>Cannot read Excel file:</h3>" .
@@ -761,6 +738,8 @@ $columnMap = array_values($columnMap);
 
 if (!empty($missingHeaders)) {
 
+    $conn->close();
+
     die(
         "<h3 style='color:red;'>Excel header(s) not found in row 1:</h3>" .
         "<pre>" . htmlspecialchars(implode("\n", $missingHeaders)) . "</pre>"
@@ -785,6 +764,8 @@ flush();
 $totalRows = $xlsx->totalRows();
 
 if ($totalRows <= 0) {
+
+    $conn->close();
 
     die(
         "<h3 style='color:red;'>
@@ -817,17 +798,17 @@ if ($isFirstChunk) {
 
 echo "<strong>Clearing old salesdata...</strong><br>";
 
-try {
+if (!$conn->query("TRUNCATE TABLE `salesdata`")) {
 
-    $pdo->exec("TRUNCATE TABLE `salesdata`");
+    $error = $conn->error;
 
-} catch (Throwable $e) {
+    $conn->close();
 
     die(
         "<h3 style='color:red;'>
             Could not truncate salesdata:
         </h3>" .
-        htmlspecialchars($e->getMessage())
+        htmlspecialchars($error)
     );
 }
 
@@ -843,9 +824,13 @@ flush();
 ========================================================= */
 
 $dbColumns = [];
+$bindTypes = "";
 
 foreach ($columnMap as $map) {
+
     $dbColumns[] = "`" . $map["db"] . "`";
+
+    $bindTypes .= ($map["type"] === "d") ? "d" : "s";
 }
 
 $sql =
@@ -860,17 +845,19 @@ $sql =
    PREPARE STATEMENT
 ========================================================= */
 
-try {
+$stmt = $conn->prepare($sql);
 
-    $stmt = $pdo->prepare($sql);
+if (!$stmt) {
 
-} catch (Throwable $e) {
+    $error = $conn->error;
+
+    $conn->close();
 
     die(
         "<h3 style='color:red;'>
             Prepare statement failed:
         </h3>" .
-        htmlspecialchars($e->getMessage())
+        htmlspecialchars($error)
     );
 }
 
@@ -1050,6 +1037,10 @@ if ($startRow <= $totalRows) {
 
 
     /* =====================================================
+       SET CHUNK
+    ===================================================== */
+
+    /* =====================================================
        READ CHUNK
     ===================================================== */
 
@@ -1066,6 +1057,9 @@ if ($startRow <= $totalRows) {
             htmlspecialchars($e->getMessage()) .
             "<br>";
 
+        $stmt->close();
+        $conn->close();
+
         exit;
     }
 
@@ -1074,7 +1068,7 @@ if ($startRow <= $totalRows) {
        START TRANSACTION
     ===================================================== */
 
-    $pdo->beginTransaction();
+    $conn->begin_transaction();
 
     $chunkInserted = 0;
     $chunkErrors = 0;
@@ -1147,28 +1141,53 @@ if ($startRow <= $totalRows) {
 
 
         /* =================================================
+           BIND PARAMETERS
+        ================================================= */
+
+        $bindResult = $stmt->bind_param(
+            $bindTypes,
+            ...$values
+        );
+
+
+        if (!$bindResult) {
+
+            echo
+                "<div style='color:red; padding:3px 0;'>
+                    ❌ Bind error at Excel row " .
+                number_format($currentExcelRow) .
+                ": " .
+                htmlspecialchars($stmt->error) .
+                "</div>";
+
+            $errorCount++;
+            $chunkErrors++;
+
+            continue;
+        }
+
+
+        /* =================================================
            EXECUTE INSERT
         ================================================= */
 
-        try {
-
-            $stmt->execute($values);
-
-            $successCount++;
-            $chunkInserted++;
-
-        } catch (Throwable $e) {
+        if (!$stmt->execute()) {
 
             echo
                 "<div style='color:red; padding:3px 0;'>
                     ❌ Insert error at Excel row " .
                 number_format($currentExcelRow) .
                 ": " .
-                htmlspecialchars($e->getMessage()) .
+                htmlspecialchars($stmt->error) .
                 "</div>";
 
             $errorCount++;
             $chunkErrors++;
+
+        } else {
+
+            $successCount++;
+            $chunkInserted++;
         }
     }
 
@@ -1177,9 +1196,18 @@ if ($startRow <= $totalRows) {
        COMMIT CHUNK
     ===================================================== */
 
-    try {
+    if (!$conn->commit()) {
 
-        $pdo->commit();
+        echo
+            "<strong style='color:red;'>
+                Transaction commit failed:
+            </strong> " .
+            htmlspecialchars($conn->error) .
+            "<br>";
+
+        $errorCount++;
+
+    } else {
 
         echo
             "<div style='color:#0066cc; margin:8px 0;'>
@@ -1190,17 +1218,6 @@ if ($startRow <= $totalRows) {
             </div>";
 
         flush();
-
-    } catch (Throwable $e) {
-
-        echo
-            "<strong style='color:red;'>
-                Transaction commit failed:
-            </strong> " .
-            htmlspecialchars($e->getMessage()) .
-            "<br>";
-
-        $errorCount++;
     }
 
 
@@ -1264,9 +1281,9 @@ if ($startRow <= $totalRows) {
    CLOSE
 ========================================================= */
 
-$stmt = null;
+$stmt->close();
 
-$pdo = null;
+$conn->close();
 
 
 /* =========================================================

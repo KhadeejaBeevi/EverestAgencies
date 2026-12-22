@@ -19,6 +19,7 @@ export const PAGE_FOR_PATH = {
   "/manageusers": "Manage Users",
   "/useractivityreport": "User Activity Report",
   "/pageaccess": "Page Access",
+  "/staffperformance": "Admin Dashboard",
 
   "/postdatedcheques": "Post Dated Cheques",
 
@@ -39,6 +40,7 @@ export const PAGE_FOR_PATH = {
 
   // Sales
   "/salesorders": "Sales Orders",
+  "/aisalesorder": "AI Sales Order",
   "/lrdetails": "Lorry Receipt",
   "/vrlbranches": "VRL Branch Search",
   "/salessitevisit": "Sales Site Visit",

@@ -11,7 +11,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { FaBars } from "react-icons/fa";
 import { apiFetch } from "../../api/apiClient";
-import { isSpecialUser } from "../../config/specialUsers";
+import { isSpecialUser, loadSpecialUsers } from "../../config/specialUsers";
 import useTenderEnquiry from "./useTenderEnquiry.jsx";
 import TenderFile from "./TenderFile.jsx";
 
@@ -137,7 +137,8 @@ const TenderDetails = () => {
 
             try {
 
-                // Special users: src/config/specialUsers.js
+                // Special users (set on Manage Users)
+                await loadSpecialUsers();
                 if (isSpecialUser(user.uid)) {
                     setAuthorized(true);
                     setUserRole("special");

@@ -3,8 +3,7 @@ require_once __DIR__ . '/api_auth.php';
 header("Content-Type: application/json");
 header("Access-Control-Allow-Origin: *");
 
-require_once __DIR__ . '/db_connect.php';
-$conn = db_connect("tally_db");
+include "db.php"; // your DB connection file
 
 $response = [];
 

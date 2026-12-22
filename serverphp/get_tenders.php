@@ -1,7 +1,9 @@
 <?php
-require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/api_auth.php';
 
+header("Access-Control-Allow-Origin: *");
+header("Access-Control-Allow-Methods: GET, OPTIONS");
+header("Access-Control-Allow-Headers: Content-Type");
 header("Content-Type: application/json");
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
@@ -9,7 +11,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     exit();
 }
 
-$conn = db_connect("tally_db");
+$conn = new mysqli(
+    "localhost",
+    "root",
+    "",
+    "tally_db"
+);
 
 if ($conn->connect_error) {
     echo json_encode([
@@ -18,11 +25,6 @@ if ($conn->connect_error) {
     ]);
     exit();
 }
-
-// Public URL of this folder: /serverphp on cPanel, /everest/serverphp on XAMPP
-$https = (!empty($_SERVER["HTTPS"]) && $_SERVER["HTTPS"] !== "off");
-$baseUrl = ($https ? "https" : "http") . "://" . ($_SERVER["HTTP_HOST"] ?? "localhost")
-    . rtrim(str_replace("\\", "/", dirname($_SERVER["SCRIPT_NAME"] ?? "")), "/");
 
 $sql = "
 SELECT
@@ -47,7 +49,6 @@ SELECT
     everest_quotation_date,
     sku_rate,
     tender_dispatched_date,
-    dispatch_mode,
     formula,
     order_received_status,
     comparison,
@@ -85,7 +86,7 @@ if ($result) {
 
                 // LOCAL UPLOADED FILE
                 $row["tender_photo_url"] =
-                    $baseUrl . "/uploads/tenders/" .
+                    "http://localhost/everest/serverphp/uploads/tenders/" .
                     $row["tender_photo"];
             }
 
@@ -129,7 +130,7 @@ if ($result) {
                     );
 
                     $row["comparison_url"] =
-                        $baseUrl . "/" .
+                        "http://localhost/everest/serverphp/" .
                         $comparisonPath;
                 }
             }

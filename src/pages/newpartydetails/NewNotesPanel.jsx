@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { auth, db } from "../../components/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { apiFetch } from "../../api/apiClient";
+import { captureCallEnquiry, callEnquiryMessage, CALL_ENQUIRY_PAGES } from "../../utils/captureCallEnquiry";
 
 // yyyy-mm-dd in the user's local time (toISOString is UTC and can be a day off).
 const localISO = (d) => {
@@ -242,16 +243,18 @@ export default function NewNotesPanel({
       return;
     }
 
+    // Reference number goes on the first line of the note.
+    const savedNoteText =
+      refField && refNo.trim()
+        ? `${refField.label}: ${refNo.trim()}\n${note}`
+        : note;
+
     apiFetch("/serverphp/add_note.php", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         username,
-        // Reference number goes on the first line of the note.
-        note:
-          refField && refNo.trim()
-            ? `${refField.label}: ${refNo.trim()}\n${note}`
-            : note,
+        note: savedNoteText,
         date,
         partyLedger,
         followUpDate,
@@ -262,6 +265,18 @@ export default function NewNotesPanel({
       .then((res) => res.json())
       .then(async (data) => {
         if (data.success) {
+          // Enquiry got on this call -> straight into Enquiry Capture.
+          if (enquired === "Yes") {
+            captureCallEnquiry({
+              sourcePage: CALL_ENQUIRY_PAGES.NEW_LEAD_GEN,
+              sourceRef: partyId ?? partyLedger,
+              customerName: partyLedger,
+              description: savedNoteText,
+              addedBy: username,
+              enquiryDate: date,
+            }).then((result) => alert(callEnquiryMessage(result)));
+          }
+
           await updateNoteStatusInDB(partyLedger);
 
           console.log("✅ Normal note saved, calling onNoteSaved with:", partyLedger, followUpStatus);

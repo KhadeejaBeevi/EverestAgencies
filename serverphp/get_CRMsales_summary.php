@@ -81,34 +81,6 @@ $sql = "SELECT
 
 $result = $conn->query($sql);
 
-// Fall back to the stock items imported by import_stock_item.php when the
-// monthly summary table is missing or empty (monthly columns then show 0).
-if (!$result || $result->num_rows === 0) {
-    $fallbackSql = "SELECT 
-            StockItemName,
-            Parent,
-            Category,
-            _EveProdBrand,
-            _EveSIMstID,
-            EveCostPrice, 
-            EveSellPrice,
-            OpeningBalance, 
-            OpeningRate, 
-            OpeningValue
-        FROM crm_stock_item";
-
-    $fallback = $conn->query($fallbackSql);
-
-    if ($fallback) {
-        $result = $fallback;
-    } elseif (!$result) {
-        http_response_code(500);
-        echo json_encode(["error" => "Query failed: " . $conn->error]);
-        $conn->close();
-        exit;
-    }
-}
-
 $data = [];
 if ($result && $result->num_rows > 0) {
     while ($row = $result->fetch_assoc()) {

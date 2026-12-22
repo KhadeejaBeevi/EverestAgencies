@@ -1,4 +1,5 @@
 import Banner from "../Banner/Banner.jsx";
+import MyFunnelCard from "../PersonFunnel/MyFunnelCard.jsx";
 import "./KsebUserDashboard.css";
 import { apiFetch } from "../../api/apiClient";
 import React, { useState, useEffect } from "react";
@@ -696,6 +697,15 @@ const KsebUserDashboard = () => {
             </div>
           </div>
         </div>
+
+        {/* ================= MY FUNNEL (from my KSEB call history) ================= */}
+        {KsebuserDetails?.firstName && (
+          <MyFunnelCard
+            source="kseb"
+            firstName={KsebuserDetails.firstName}
+            lastName={KsebuserDetails.lastName}
+          />
+        )}
 
         {/* ================= BELOW HERO ================= */}
 
