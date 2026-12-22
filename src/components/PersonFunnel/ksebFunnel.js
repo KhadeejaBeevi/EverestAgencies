@@ -105,6 +105,30 @@ export async function fetchPoInvoices() {
   }
 }
 
+// PO key -> PO amount from the PO Details page (get_po.php), for the expected
+// value of a PO not billed yet. The funnel still works without it.
+export async function fetchPoAmounts() {
+  try {
+    const res = await apiFetch("/serverphp/get_po.php");
+    const list = await res.json();
+    const map = {};
+    (Array.isArray(list) ? list : []).forEach((row) => {
+      const k = poKeyOf(row?.po_number);
+      const amount = Number(row?.po_amount) || 0;
+      if (k && amount && !map[k]) map[k] = amount;
+    });
+    return map;
+  } catch (err) {
+    console.error("PO AMOUNTS FETCH ERROR:", err);
+    return {};
+  }
+}
+
+// Expected value of an order not billed yet, only once its PO has arrived:
+// PO amount (PO Details), else the quotation amount. No PO yet = nothing expected.
+export const expectedValueOf = (row, poAmounts = {}) =>
+  row.po_no ? poAmounts[poKeyOf(row.po_no)] || Number(row.quotation_amount) || 0 : 0;
+
 // One person's funnel + conversion list from all KSEB calls.
 export function ksebFunnelFor(allCalls, name, from, to, poInvoices = {}) {
   const me = nameKey(name);

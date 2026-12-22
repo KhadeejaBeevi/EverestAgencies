@@ -9,6 +9,9 @@ export default function ConversionList({ rows = [], title = "Conversion List", t
   const cell = tone === "amber" ? "border-amber-400" : "border-green-500";
   // Lead name is often empty ("-"): the column is shown only when a row has one
   const showLead = rows.some((r) => r.name && r.name !== "-");
+  // Not billed yet: the last column shows the expected value (PO amount, else quotation amount)
+  const pending = tone === "amber";
+  const valueKey = pending ? "expected_value" : "billed_value";
   const sum = (key) => rows.reduce((t, r) => t + (Number(r[key]) || 0), 0);
   const columns = showLead ? 10 : 9;
   return (
@@ -17,7 +20,7 @@ export default function ConversionList({ rows = [], title = "Conversion List", t
         {title}{" "}
         <span className="text-sm font-normal text-gray-500">
           ({rows.length} · Quotation {money(rows.reduce((t, r) => t + (Number(r.quotation_amount) || 0), 0))}
-          {" "}· Billed {money(rows.reduce((t, r) => t + (Number(r.billed_value) || 0), 0))})
+          {" "}· {pending ? "Expected" : "Billed"} {money(sum(valueKey))})
         </span>
       </h3>
       {rows.length === 0 ? (
@@ -36,7 +39,7 @@ export default function ConversionList({ rows = [], title = "Conversion List", t
                 <th className={`px-2 py-1 border ${cell} whitespace-nowrap`}>Quotation No</th>
                 <th className={`px-2 py-1 border ${cell} text-right whitespace-nowrap`}>Quotation Amt</th>
                 <th className={`px-2 py-1 border ${cell}`}>Billed / Invoices</th>
-                <th className={`px-2 py-1 border ${cell} text-right whitespace-nowrap`}>Billed Value</th>
+                <th className={`px-2 py-1 border ${cell} text-right whitespace-nowrap`}>{pending ? "Expected Value" : "Billed Value"}</th>
               </tr>
             </thead>
             <tbody>
@@ -82,8 +85,8 @@ export default function ConversionList({ rows = [], title = "Conversion List", t
                       </div>
                     )}
                   </td>
-                  <td className="border px-2 py-1 text-right whitespace-nowrap">
-                    {r.billed_value ? money(r.billed_value) : "-"}
+                  <td className={`border px-2 py-1 text-right whitespace-nowrap ${pending ? "text-amber-600 font-semibold" : ""}`}>
+                    {r[valueKey] ? money(r[valueKey]) : "-"}
                   </td>
                 </tr>
               ))}
@@ -96,7 +99,7 @@ export default function ConversionList({ rows = [], title = "Conversion List", t
                 </td>
                 <td className="border px-2 py-1 text-right whitespace-nowrap">{money(sum("quotation_amount"))}</td>
                 <td className="border px-2 py-1"></td>
-                <td className="border px-2 py-1 text-right whitespace-nowrap">{money(sum("billed_value"))}</td>
+                <td className={`border px-2 py-1 text-right whitespace-nowrap ${pending ? "text-amber-600" : ""}`}>{money(sum(valueKey))}</td>
               </tr>
             </tfoot>
           </table>

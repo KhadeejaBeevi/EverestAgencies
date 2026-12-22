@@ -9,7 +9,9 @@ import ConversionList from "../../components/PersonFunnel/ConversionList";
 import ModuleBreakdown from "../../components/PersonFunnel/ModuleBreakdown";
 import SalesConversionList from "../../components/PersonFunnel/SalesConversionList";
 import {
+  expectedValueOf,
   fetchKsebCalls,
+  fetchPoAmounts,
   fetchPoInvoices,
   invoiceKeyOf,
   ksebFunnelFor,
@@ -82,7 +84,7 @@ export default function StaffPerformance() {
 
   const [users, setUsers] = useState([]);
   const [report, setReport] = useState({ modules: {}, conversions: [], warnings: [] });
-  const [kseb, setKseb] = useState({ calls: [], invoices: {}, enquiries: [], enquiryError: "" });
+  const [kseb, setKseb] = useState({ calls: [], invoices: {}, poAmounts: {}, enquiries: [], enquiryError: "" });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -108,7 +110,7 @@ export default function StaffPerformance() {
     setError("");
     try {
       let enquiryError = "";
-      const [rep, calls, invoices, enquiries] = await Promise.all([
+      const [rep, calls, invoices, enquiries, poAmounts] = await Promise.all([
         fetchModuleReport({ from, to }),
         fetchKsebCalls().catch((err) => {
           console.error(err);
@@ -120,9 +122,10 @@ export default function StaffPerformance() {
           enquiryError = err.message || String(err);
           return [];
         }),
+        fetchPoAmounts(),
       ]);
       setReport(rep);
-      setKseb({ calls, invoices, enquiries, enquiryError });
+      setKseb({ calls, invoices, poAmounts, enquiries, enquiryError });
     } catch (err) {
       setError(err.message || "Failed to load report");
     } finally {
@@ -208,6 +211,12 @@ export default function StaffPerformance() {
           (o) => o.po_no || !(o.typed_invoice_keys || []).some((k) => enquiryInvoiceKeys.has(k))
         );
       }
+      // Expected value = orders not billed yet (PO amount, else quotation amount)
+      [ksebStats, enquiryStats].forEach((st) => {
+        if (!st) return;
+        st.poPending = st.poPending.map((o) => ({ ...o, expected_value: expectedValueOf(o, kseb.poAmounts) }));
+        st.expected_value = st.poPending.reduce((t, o) => t + o.expected_value, 0);
+      });
       const byModule = [...view.byModule];
       if (ksebStats && (ksebStats.calls || base.isKseb)) {
         byModule.push({ ...KSEB_MODULE, ...ksebStats });
@@ -221,6 +230,7 @@ export default function StaffPerformance() {
         ...base,
         ...total,
         billed_value: total.billed_value,
+        expected_value: byModule.reduce((t, m) => t + (Number(m.expected_value) || 0), 0),
         byModule,
         salesConversions: view.conversions,
         last_enquiry: enquiryStats?.last_enquiry || "",
@@ -295,6 +305,7 @@ export default function StaffPerformance() {
           ksebConversions: p.ksebConversions.filter((c) => c.module !== KSEB_MODULE.label),
           ksebPending: p.ksebPending.filter((c) => c.module !== KSEB_MODULE.label),
         });
+        p.expected_value = p.byModule.reduce((t, m) => t + (Number(m.expected_value) || 0), 0);
         p.conversion = percent(p.billed, p.quoted);
         list.push(p);
       });
@@ -356,9 +367,10 @@ export default function StaffPerformance() {
           billed: t.billed + p.billed,
           converted_leads: t.converted_leads + (p.converted_leads || 0),
           billed_value: t.billed_value + (Number(p.billed_value) || 0),
+          expected_value: t.expected_value + (Number(p.expected_value) || 0),
           last_call: (p.last_call || "") > t.last_call ? p.last_call : t.last_call,
         }),
-        { ...EMPTY_FUNNEL, enquiries: null }
+        { ...EMPTY_FUNNEL, enquiries: null, expected_value: 0 }
       ),
     [visible]
   );
@@ -624,13 +636,25 @@ export default function StaffPerformance() {
                               </div>
                             </td>
                             <td className="border px-2 py-1.5 whitespace-nowrap">{ROLE_LABEL[p.role] || p.role || "-"}</td>
-                            <td className="border px-2 py-1.5 text-right">{p.calls}</td>
+                            <td className="border px-2 py-1.5 text-right">
+                              {p.calls}
+                              {p.calls > p.leads_called && p.leads_called > 0 && (
+                  <div className="text-xs font-semibold text-purple-600" title="Repeated calls: calls to a lead already called (calls − unique calls)">
+                    {p.calls - p.leads_called} repeated
+                  </div>
+                )}
+                            </td>
                             <td className="border px-2 py-1.5 text-right">{p.leads_called}</td>
                             <td className="border px-2 py-1.5 text-right">{p.enquiries ?? "—"}</td>
                             <td className="border px-2 py-1.5 text-right">{p.quoted}</td>
                             <td className="border px-2 py-1.5 text-right font-semibold text-green-700">{p.billed}</td>
                             <td className="border px-2 py-1.5 text-right whitespace-nowrap">
                               {money(p.billed_value)}
+                              {p.expected_value > 0 && (
+                                <div className="text-xs font-semibold text-amber-600" title="Expected: PO received, not billed yet">
+                                  +{money(p.expected_value)} due to bill
+                                </div>
+                              )}
                             </td>
                             <td className="border px-2 py-1.5 text-right">{p.conversion}%</td>
                             <td className="border px-2 py-1.5 whitespace-nowrap">

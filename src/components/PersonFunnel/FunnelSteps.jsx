@@ -8,7 +8,8 @@ export default function FunnelSteps({ funnel, compact = false }) {
     {
       label: "Total Calls",
       value: funnel.calls,
-      sub: "every call saved",
+      // Repeated calls = calls to a lead already called (calls − unique calls)
+      sub: `${Math.max(0, (funnel.calls || 0) - (funnel.leads_called || 0))} repeated calls`,
       icon: PhoneCall,
       color: "bg-slate-600",
       ring: "border-slate-200",

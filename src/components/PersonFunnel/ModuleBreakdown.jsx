@@ -27,12 +27,26 @@ export default function ModuleBreakdown({ rows = [], total }) {
             {rows.map((r) => (
               <tr key={r.key} className="hover:bg-blue-50">
                 <td className="border px-2 py-1 font-medium whitespace-nowrap">{r.label}</td>
-                <td className="border px-2 py-1 text-right">{n(r.calls)}</td>
+                <td className="border px-2 py-1 text-right">
+                  {n(r.calls)}
+                  {r.calls > r.leads_called && r.leads_called > 0 && (
+                  <div className="text-purple-600 font-semibold" title="Repeated calls: calls to a lead already called (calls − unique calls)">
+                    {r.calls - r.leads_called} repeated
+                  </div>
+                )}
+                </td>
                 <td className="border px-2 py-1 text-right">{n(r.leads_called)}</td>
                 <td className="border px-2 py-1 text-right">{n(r.enquiries)}</td>
                 <td className="border px-2 py-1 text-right">{n(r.quoted)}</td>
                 <td className="border px-2 py-1 text-right font-semibold text-green-700">{n(r.billed)}</td>
-                <td className="border px-2 py-1 text-right whitespace-nowrap">{money(r.billed_value)}</td>
+                <td className="border px-2 py-1 text-right whitespace-nowrap">
+                  {money(r.billed_value)}
+                  {r.expected_value > 0 && (
+                    <div className="text-amber-600 font-semibold" title="Expected: PO received, not billed yet">
+                      +{money(r.expected_value)} due to bill
+                    </div>
+                  )}
+                </td>
                 <td className="border px-2 py-1 text-right">{r.quoted ? `${percent(r.billed, r.quoted)}%` : "—"}</td>
                 <td className="border px-2 py-1 whitespace-nowrap">{showDate(r.last_call)}</td>
               </tr>
@@ -40,12 +54,26 @@ export default function ModuleBreakdown({ rows = [], total }) {
             {total && (
               <tr className="bg-slate-100 font-bold">
                 <td className="border px-2 py-1">Total</td>
-                <td className="border px-2 py-1 text-right">{n(total.calls)}</td>
+                <td className="border px-2 py-1 text-right">
+                  {n(total.calls)}
+                  {total.calls > total.leads_called && total.leads_called > 0 && (
+                  <div className="text-purple-600" title="Repeated calls: calls to a lead already called (calls − unique calls)">
+                    {total.calls - total.leads_called} repeated
+                  </div>
+                )}
+                </td>
                 <td className="border px-2 py-1 text-right">{n(total.leads_called)}</td>
                 <td className="border px-2 py-1 text-right">{n(total.enquiries)}</td>
                 <td className="border px-2 py-1 text-right">{n(total.quoted)}</td>
                 <td className="border px-2 py-1 text-right text-green-700">{n(total.billed)}</td>
-                <td className="border px-2 py-1 text-right whitespace-nowrap">{money(total.billed_value)}</td>
+                <td className="border px-2 py-1 text-right whitespace-nowrap">
+                  {money(total.billed_value)}
+                  {total.expected_value > 0 && (
+                    <div className="text-amber-600" title="Expected: PO received, not billed yet">
+                      +{money(total.expected_value)} due to bill
+                    </div>
+                  )}
+                </td>
                 <td className="border px-2 py-1 text-right">{total.quoted ? `${percent(total.billed, total.quoted)}%` : "—"}</td>
                 <td className="border px-2 py-1 whitespace-nowrap">{showDate(total.last_call)}</td>
               </tr>
