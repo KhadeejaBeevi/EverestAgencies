@@ -3162,23 +3162,6 @@ const KSEBInvoices = () => {
                             <option value="lowest">Lowest → Highest</option>
                         </select>
 
-                        <select
-                            value={paymentFilter}
-                            onChange={(e) => setPaymentFilter(e.target.value)}
-                            style={activeSelectStyle(paymentFilter !== "all")}
-                        >
-                            <option value="all">All Payments</option>
-                            <option value="not_paid">Not Paid</option>
-                            <option value="sanctioned">Payment Sanctioned</option>
-                            <option value="sd_overdue">
-                                Security Deposit Overdue
-                            </option>
-                            <option value="paid">Paid</option>
-                            <option value="credit_note">
-                                Credit Note (Cancelled)
-                            </option>
-                        </select>
-
                         <CheckboxFilter
                             label="Status"
                             options={statusOptions}
@@ -3297,6 +3280,28 @@ const KSEBInvoices = () => {
                             >
                                 Payment Sanctioned: {totals.sanctionedCount} · ₹{" "}
                                 {formatAmount(totals.sanctionedAmount)}
+                            </button>
+                        )}
+
+                        {paymentFilter !== "all" && (
+                            <button
+                                type="button"
+                                title="Show all invoices again"
+                                onClick={() => setPaymentFilter("all")}
+                                style={{
+                                    ...chipStyle("#1e293b", "#fff"),
+                                    cursor: "pointer"
+                                }}
+                            >
+                                Showing only:{" "}
+                                {{
+                                    not_paid: "Not Paid",
+                                    sanctioned: "Payment Sanctioned",
+                                    sd_overdue: "Security Deposit Overdue",
+                                    paid: "Paid",
+                                    credit_note: "Credit Note (Cancelled)"
+                                }[paymentFilter] || paymentFilter}{" "}
+                                ✕
                             </button>
                         )}
 

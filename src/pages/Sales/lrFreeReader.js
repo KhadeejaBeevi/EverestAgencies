@@ -16,6 +16,7 @@ const TRANSPORTERS = [
     { name: "Professional Courier", pattern: /PROFESSIONAL\s*COURIER/ },
     { name: "TTC Cargo", pattern: /\bTTC\b/ },
     { name: "Bullet Cargo", pattern: /BULLET\s*CARGO/ },
+    { name: "Shree Tirupati Courier", pattern: /TIRUPATI/ },
     { name: "APS", pattern: /\bAPS\s*(CARGO|LOGISTICS|PARCEL)/ },
 ];
 
@@ -86,6 +87,104 @@ const stripBranchCode = (word, nextWord = "") => {
     return word;
 };
 
+// Same rules as findLrNumber in read_lr.php: a number printed next to an
+// "LR NO" / "CN NO" / "DOCKET" label, else letters + digits like APS
+// "P5AH00804938", else 8-14 digits that are not a phone number.
+const looksLikeLrNumber = (value) => {
+    const digits = (value.match(/\d/g) || []).length;
+    return value.length >= 5
+        && value.length <= 20
+        && digits >= 4
+        && !/[A-Z]{5}/.test(value)
+        && !/^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(value);
+};
+
+// The value printed right after an "LR No" / "AWB Number" / "Docket No" /
+// "CN No" label. OCR often splits it ("LR no: VON IGG 747369"), so up to
+// three pieces after the label are joined. This is preferred over any
+// other number on the slip (phone numbers, GSTIN, barcodes).
+const LABEL = "(?:L\\s?\\.?\\s?[RE]|AWB|DOCKET|C\\s?\\.?\\s?N(?:OTE)?|CONSIGNMENT|WAY\\s?BILL|BILTY|G\\s?\\.?\\s?C)";
+const STOP = /^(FROM|DATE|DT|TO|PH|PHONE|MOB|GST|GSTIN|CNOR|CNEE|INVOICE|BOOKING)/;
+
+export function labelValue(rawText) {
+    const text = rawText.toUpperCase().replace(/\s+/g, " ");
+    const re = new RegExp(
+        "\\b" + LABEL + "\\s*\\.?\\s*(?:N[O0]|NUMBER|NUM|#)[^A-Z0-9]{0,3}(?:[ZS:;.]\\s)?\\s*((?:[A-Z0-9][A-Z0-9/-]{0,15}\\s?){1,3})",
+        "g"
+    );
+
+    for (const m of text.matchAll(re)) {
+        let value = "";
+
+        for (const part of m[1].trim().split(" ")) {
+            if (STOP.test(part) && value) break;
+            if ((value + part).replace(/[^A-Z0-9]/g, "").length > 20) break;
+            value += part;
+            // A complete-looking number: stop before the next word.
+            if (value.length >= 8 && (value.match(/\d/g) || []).length >= 6) break;
+        }
+
+        value = value.replace(/[^A-Z0-9]/g, "");
+
+        if (value.length >= 5 && value.length <= 20 && (value.match(/\d/g) || []).length >= 3) {
+            return value;
+        }
+    }
+
+    return "";
+}
+
+// Known LR number shapes where OCR mixes up look-alike characters.
+// Alleppey Parcel: a letter, "5", two letters, 8 digits ("T5AI00747069",
+// "P5AH00804938"). Their dot-matrix printer slashes zeros (Ø), which OCR
+// reads as O / D / E / G; the 5 comes out as S. Only when every one of the
+// last 8 characters can be mapped to a digit is the number corrected.
+const DIGIT_LOOKALIKE = { O: "0", Q: "0", D: "0", E: "0", G: "0", U: "0", I: "1", L: "1", Z: "2", A: "4", S: "5", B: "8" };
+
+export function fixKnownFormats(value, transporter = "") {
+    const v = String(value || "").toUpperCase();
+    const isAlleppey = /ALLEPPEY/i.test(transporter);
+    const m = v.match(/^([A-Z])([S5])([A-Z]{2})([0-9A-Z]{8})$/);
+
+    if (m && (isAlleppey || m[2] === "5" || /^T[S5]AI/.test(v))) {
+        const tail = m[4].split("").map((c) => (/\d/.test(c) ? c : DIGIT_LOOKALIKE[c] || "?")).join("");
+        if (!tail.includes("?")) return m[1] + "5" + m[3] + tail;
+    }
+    return v;
+}
+
+export function findLrNumber(rawText, transporterHint = "") {
+    const text = rawText.toUpperCase().replace(/\s+/g, " ");
+    const hint = transporterHint.toUpperCase();
+
+    const label = "(?:L\\s?\\.?\\s?R|C\\s?\\.?\\s?N|G\\s?\\.?\\s?C|DOCKET|CONSIGNMENT|CONSIGN\\.?|AWB|WAY\\s?BILL|WAYBILL|BILTY|TRACKING|BOOKING)";
+    const labelled = new RegExp(
+        "\\b" + label + "\\s*\\.?\\s*(?:NO|NUMBER|NUM|#)?\\s*\\.?\\s*[:\\-=]?\\s*([A-Z0-9][A-Z0-9\\-/]{3,24})",
+        "g"
+    );
+    for (const m of text.matchAll(labelled)) {
+        const value = m[1].replace(/^[-/]+|[-/]+$/g, "");
+        if (looksLikeLrNumber(value)) return value;
+    }
+
+    for (const m of text.matchAll(/\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{8,16}\b/g)) {
+        if (looksLikeLrNumber(m[0]) && (m[0].match(/\d/g) || []).length >= 6) return m[0];
+    }
+
+    let mobileLike = "";
+    for (const m of text.matchAll(/(PH|MOB|MOBILE|TEL|CELL|CONTACT|PHONE)?\W{0,3}\b(\d{8,14})\b/g)) {
+        if (m[1]) continue;
+        const value = m[2];
+        if (value.length === 10 && /^[6-9]/.test(value)) {
+            if (!mobileLike) mobileLike = value;
+            continue;
+        }
+        return value;
+    }
+
+    return mobileLike && hint.includes("VRL") ? mobileLike : "";
+}
+
 export function scoreLRText(text, confidence = 0) {
     const upper = text.toUpperCase();
     const hits = LR_WORDS.filter((w) => upper.includes(w)).length;
@@ -123,9 +222,22 @@ export function parseLRText(rawText) {
     // ---------- LR number ----------
     const lrNo =
         text.match(/\b(JEC\s?\d{6,8})/) ||
-        text.match(/INVOICE\s*[:;.]?\s*([A-Z]{2,4}\d{6,})/) ||
-        text.match(/\bLR\s*N[O0]\s*[:;.]?\s*([A-Z0-9]{6,14})/);
+        text.match(/INVOICE\s*[:;.]?\s*(JE[CT]\d{6,})/);
     if (lrNo) data.lr_number = lrNo[1].replace(/\s/g, "");
+
+    // Next to its "LR No" / "AWB Number" label.
+    if (!data.lr_number) data.lr_number = labelValue(text);
+
+    if (!data.lr_number) {
+        const invoice = text.match(/INVOICE\s*[:;.]?\s*([A-Z]{2,4}\d{6,})/);
+        if (invoice) data.lr_number = invoice[1];
+    }
+
+    // JEYEM barcode "JET3945586EKMN" = invoice JET3945586 + branch code.
+    if (!data.lr_number) {
+        const jeyem = text.match(/\b(JE[CT]\d{6,8})[A-Z]{2,5}\b/);
+        if (jeyem) data.lr_number = jeyem[1];
+    }
 
     // ---------- date (Indian LRs are day-first) ----------
     const dateText = (text.match(/(?:BOOKING\s*)?DATE\s*[:;.]?\s*([0-9A-Z/-]{8,11})/) || [])[1] || "";
@@ -316,7 +428,86 @@ const prepareCanvas = (img, angle) => {
  * doesn't look like an LR, turned sideways both ways; keeps the best read.
  * `onProgress(message)` gets short status updates.
  */
-export async function readLRFree(file, onProgress = () => {}) {
+// Words of a recognised page with their boxes.
+const pageWords = (data) => {
+    const words = [];
+    for (const block of data.blocks || []) {
+        for (const para of block.paragraphs || []) {
+            for (const line of para.lines || []) {
+                for (const word of line.words || []) words.push(word);
+            }
+        }
+    }
+    return words;
+};
+
+const isLabelWord = (t) => /^(L\.?[RE]|AWB|DOCKET|C\.?N|CN\.?)\W*$/.test(t);
+const isNoWord = (t) => /^(N[O0]|NUMBER|NUM)\W*\w?$/.test(t);
+
+// Boxes of what is printed right of each "LR No" label, on the same line.
+const valueBoxes = (words) => {
+    const boxes = [];
+    for (let i = 0; i < words.length - 1; i += 1) {
+        const t = words[i].text.toUpperCase();
+        let end = -1;
+
+        if (/^L\.?[RE]\.?N[O0]\W*$/.test(t)) end = i;
+        else if (isLabelWord(t) && isNoWord(words[i + 1].text.toUpperCase())) end = i + 1;
+        if (end < 0) continue;
+
+        const label = words[end].bbox;
+        const height = Math.max(10, label.y1 - label.y0);
+        const box = { x0: label.x1 + 2, y0: label.y0, x1: label.x1 + 2, y1: label.y1 };
+        let prevX = label.x1;
+
+        for (let j = end + 1; j < Math.min(words.length, end + 5); j += 1) {
+            const b = words[j].bbox;
+            const sameLine = b.y0 < label.y1 && b.y1 > label.y0;
+            if (!sameLine || b.x0 - prevX > height * 2.5) break;
+            if (STOP.test(words[j].text.toUpperCase()) && j > end + 1) break;
+            box.x1 = b.x1;
+            box.y0 = Math.min(box.y0, b.y0);
+            box.y1 = Math.max(box.y1, b.y1);
+            prevX = b.x1;
+        }
+
+        if (box.x1 - box.x0 > height) boxes.push(box);
+    }
+    return boxes;
+};
+
+// Read only that spot again, enlarged, as one word of letters and digits.
+const readValueBox = async (worker, canvas, box) => {
+    const pad = Math.round((box.y1 - box.y0) * 0.4);
+    const x = Math.max(0, box.x0 - pad);
+    const y = Math.max(0, box.y0 - pad);
+    const w = Math.min(canvas.width - x, box.x1 - box.x0 + pad * 2);
+    const h = Math.min(canvas.height - y, box.y1 - box.y0 + pad * 2);
+    const scale = 3;
+
+    const crop = document.createElement("canvas");
+    crop.width = w * scale;
+    crop.height = h * scale;
+    const ctx = crop.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(canvas, x, y, w, h, 0, 0, crop.width, crop.height);
+
+    await worker.setParameters({
+        tessedit_pageseg_mode: "8",
+        tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+    });
+
+    try {
+        const { data } = await worker.recognize(crop);
+        const value = data.text.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        return value.length >= 5 && value.length <= 20 && (value.match(/\d/g) || []).length >= 3 ? value : "";
+    } finally {
+        // Back to the reader's own default (single block), for the next photo.
+        await worker.setParameters({ tessedit_pageseg_mode: "6", tessedit_char_whitelist: "" });
+    }
+};
+
+export async function readLRFree(file, onProgress = () => {}, transporterHint = "") {
     onProgress("Loading free reader…");
     const worker = await getWorker();
     const img = await loadImage(file);
@@ -326,10 +517,11 @@ export async function readLRFree(file, onProgress = () => {}) {
 
     for (let i = 0; i < angles.length; i += 1) {
         onProgress(i === 0 ? "Reading LR (free reader)…" : "Photo looks sideways, turning it…");
-        const { data } = await worker.recognize(prepareCanvas(img, angles[i]));
+        const canvas = prepareCanvas(img, angles[i]);
+        const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
         const score = scoreLRText(data.text, data.confidence);
 
-        if (!best || score > best.score) best = { score, text: data.text };
+        if (!best || score > best.score) best = { score, text: data.text, canvas, words: pageWords(data) };
 
         // Clearly upright: no need to try other rotations.
         if (i === 0 && score >= 90) break;
@@ -337,5 +529,45 @@ export async function readLRFree(file, onProgress = () => {}) {
 
     console.log("LR free reader text:\n" + best.text);
 
-    return parseLRText(best.text);
+    const data = parseLRText(best.text);
+    // Where the number came from: "spot" (re-read next to its label),
+    // "label" (label / known layout in the page text), "other".
+    data.lr_source = data.lr_number ? "label" : "";
+
+    // The number next to the "LR No" label, read again on its own.
+    const boxes = valueBoxes(best.words);
+
+    for (const box of boxes.slice(0, 4)) {
+        try {
+            onProgress("Reading the number next to \"LR No\"…");
+            const value = await readValueBox(worker, best.canvas, box);
+            if (value) {
+                data.lr_number = value;
+                data.lr_source = "spot";
+                break;
+            }
+        } catch (err) {
+            console.log("LR number re-read:", err);
+        }
+    }
+
+    // The slip has an "LR No" label but its number could not be read: leave
+    // it empty for the user to type, never another number from the slip.
+    data.lr_unclear = boxes.length > 0 && !data.lr_number;
+
+    if (!data.lr_number && !data.lr_unclear) {
+        data.lr_number = findLrNumber(best.text, transporterHint || data.transporter_name);
+        data.lr_source = data.lr_number ? "other" : "";
+    }
+
+    data.lr_number = fixKnownFormats(data.lr_number, data.transporter_name || transporterHint);
+
+    // Still letters where an Alleppey number has digits: not readable.
+    if (/^[A-Z][S5][A-Z]{2}[0-9A-Z]{8}$/.test(data.lr_number) && /[A-Z]/.test(data.lr_number.slice(4))) {
+        data.lr_number = "";
+        data.lr_source = "";
+        data.lr_unclear = true;
+    }
+
+    return data;
 }

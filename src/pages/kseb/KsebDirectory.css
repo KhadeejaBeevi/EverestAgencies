@@ -920,3 +920,24 @@ width: fit-content;
   border-color: #f3d38a;
   background: #fff4d6;
 }
+
+
+/* =========================================================
+   NEIGHBOURS PANEL (KsebFamilyPanel.jsx)
+   Same look as the circle panel; only a small grey note added.
+   ========================================================= */
+
+.family-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.family-note {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: #94a3b8;
+  white-space: nowrap;
+}

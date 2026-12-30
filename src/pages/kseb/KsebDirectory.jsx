@@ -9,6 +9,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { useNavigate, useLocation } from "react-router-dom";
 import React, { useEffect, useState, useRef } from "react";
 import { apiFetch } from "../../api/apiClient";
+import KsebFamilyPanel, { officeType } from "./KsebFamilyPanel.jsx";
 
 const API = "/serverphp";
 
@@ -29,6 +30,8 @@ export default function KsebDirectory() {
   const [selectedCircle, setSelectedCircle] = useState(null);
   const [circleTree, setCircleTree] = useState(null);
   const [activeCard, setActiveCard] = useState(null);
+  // Office whose neighbours (division / sub division / sections) are shown.
+  const [familyItem, setFamilyItem] = useState(null);
   const panelRef = useRef(null);
   const navigate = useNavigate();
   const location = useLocation();
@@ -1002,6 +1005,7 @@ export default function KsebDirectory() {
             );
 
             setSelectedCircle(null);
+            setFamilyItem(division.data);
           }}
         >
           {division.data.PLACE}
@@ -1032,6 +1036,7 @@ export default function KsebDirectory() {
                   setSelectedCircle(
                     null
                   );
+                  setFamilyItem(sub.data);
                 }}
               >
                 {sub.data.PLACE}
@@ -1063,6 +1068,7 @@ export default function KsebDirectory() {
                       setSelectedCircle(
                         null
                       );
+                      setFamilyItem(sec);
                     }}
                   >
                     {sec.PLACE}
@@ -1681,6 +1687,11 @@ export default function KsebDirectory() {
                     } else {
                       setActiveCard(item);
                     }
+
+                    // Division / sub division / section: show its neighbours.
+                    if (["division", "subdivision", "section"].includes(officeType(item))) {
+                      setFamilyItem(item);
+                    }
                   }}
                 >
                   {item.PLACE}
@@ -1928,6 +1939,25 @@ export default function KsebDirectory() {
           );
         })}
       </div>
+
+      {/* =====================================================
+          NEIGHBOURS PANEL (division / sub division / section)
+      ===================================================== */}
+
+      {familyItem && !selectedCircle && (
+        <KsebFamilyPanel
+          item={familyItem}
+          data={data}
+          hierarchyMap={hierarchyMap}
+          callHistory={callHistory}
+          onShowCard={(office) => {
+            setActiveCard(office);
+            setFamilyItem(null);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          onClose={() => setFamilyItem(null)}
+        />
+      )}
 
       {/* =====================================================
           SIDE PANEL

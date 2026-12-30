@@ -54,11 +54,7 @@ export default function KsebEnquiryAlert() {
 
     const soundPending = useRef(false);
 
-    /* ---------- sound ----------
-       Browsers block sound until the user has clicked / tapped / pressed
-       a key on the page once. The first interaction "unlocks" the audio,
-       and a sound that was blocked plays right then. The same click asks
-       for permission to show Windows / phone notifications. */
+    
     useEffect(() => {
         const a = new Audio("/notification.mp3");
         a.preload = "auto";

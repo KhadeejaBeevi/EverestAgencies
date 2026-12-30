@@ -56,6 +56,8 @@ const ProfessionalCourierSection = () => {
 
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
+    // Booking date range (YYYY-MM-DD), either end may be empty.
+    const [date, setDate] = useState("");
 
     const [preview, setPreview] = useState(null); // { fileName, rows, sheetsRead, warnings }
     const [saving, setSaving] = useState(false);
@@ -95,6 +97,13 @@ const ProfessionalCourierSection = () => {
     const changeMonth = (value) => {
         setMonth(value);
         load(value);
+    };
+
+    // One booking date. A date outside the chosen month switches the
+    // month filter to "All months", so the date's bookings are loaded.
+    const changeDate = (value) => {
+        setDate(value);
+        if (value && month && value.slice(0, 7) !== month) changeMonth("");
     };
 
     // ---------- Import ----------
@@ -249,9 +258,11 @@ const ProfessionalCourierSection = () => {
                     String(v || "").toLowerCase().includes(q)
                 );
             const matchesStatus = statusFilter === "All" || r.status === statusFilter;
-            return matchesSearch && matchesStatus;
+            const day = String(r.booking_date || "").slice(0, 10);
+            const matchesDate = !date || day === date;
+            return matchesSearch && matchesStatus && matchesDate;
         });
-    }, [rows, search, statusFilter]);
+    }, [rows, search, statusFilter, date]);
 
     const totals = useMemo(
         () =>
@@ -324,7 +335,7 @@ const ProfessionalCourierSection = () => {
                 )}
             </div>
 
-            <div className="flex flex-col lg:flex-row gap-3 lg:items-end mb-4">
+            <div className="flex flex-col lg:flex-row lg:flex-wrap gap-3 lg:items-end mb-4">
                 <div className="w-full lg:w-80">
                     <label className="text-sm font-semibold text-gray-700">Search</label>
                     <div className="relative mt-1">
@@ -356,6 +367,28 @@ const ProfessionalCourierSection = () => {
                             </option>
                         ))}
                     </select>
+                </div>
+
+                <div>
+                    <label className="text-sm font-semibold text-gray-700">Date</label>
+                    <div className="flex items-center gap-2 mt-1">
+                        <input
+                            type="date"
+                            value={date}
+                            onChange={(e) => changeDate(e.target.value)}
+                            className="block border rounded-xl p-3"
+                        />
+                        {date && (
+                            <button
+                                type="button"
+                                onClick={() => setDate("")}
+                                title="Clear date"
+                                className="p-3 rounded-xl bg-red-500 hover:bg-red-600 text-white"
+                            >
+                                <X size={16} />
+                            </button>
+                        )}
+                    </div>
                 </div>
 
                 <div>

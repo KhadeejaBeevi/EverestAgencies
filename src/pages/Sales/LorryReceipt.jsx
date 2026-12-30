@@ -28,6 +28,33 @@ import { apiFetch } from "../../api/apiClient";
 import { findTrackingLink, openTracking } from "./trackingLinks";
 import ProfessionalCourierSection from "./ProfessionalCourierSection";
 import CopyButton from "./CopyButton";
+import { readLRFree, fixKnownFormats } from "./lrFreeReader";
+
+const todayIso = () => {
+    const today = new Date();
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+};
+
+const emptyForm = () => ({
+    date: todayIso(),
+    transporterName: "",
+    lrNumber: "",
+    lrType: "",
+    lrdate: "",
+    partyName: "",
+    destination: "",
+    driverName: "",
+    deliveryTerms: "",
+    paymentStatus: "",
+    verificationStatus: "",
+    verifiedBy: "",
+    billImage: null,
+    lrImage: null,
+});
+
+// "2026-11-11" stays; anything else (e.g. "11-11-2026") is not a date input value.
+const isoOrEmpty = (value) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(String(value || "").slice(0, 10)) ? String(value).slice(0, 10) : "";
 
 const LRPage = () => {
 
@@ -63,22 +90,54 @@ const LRPage = () => {
     // so a new image can replace it but a typed number is kept.
     const lrNumberAutoFilled = useRef(false);
 
-    const [formData, setFormData] = useState({
-        date: "",
-        transporterName: "",
-        lrNumber: "",
-        lrType: "",
-        lrdate: "",
-        partyName: "",
-        destination: "",
-        driverName: "",
-        deliveryTerms: "",
-        paymentStatus: "",
-        verificationStatus: "",
-        verifiedBy: "",
-        billImage: null,
-        lrImage: null,
-    });
+    const [formData, setFormData] = useState(emptyForm);
+
+    // The LR being edited (pencil), or null when adding a new LR.
+    const [editingItem, setEditingItem] = useState(null);
+    const [saving, setSaving] = useState(false);
+
+    const closePopup = () => {
+        setOpenPopup(false);
+
+        // Leaving an edit: the next "Add LR" starts empty.
+        if (editingItem) {
+            setEditingItem(null);
+            setFormData(emptyForm());
+            lrNumberAutoFilled.current = false;
+            setLrReadMessage("");
+        }
+    };
+
+    const openAdd = () => {
+        if (editingItem) {
+            setEditingItem(null);
+            setFormData(emptyForm());
+            lrNumberAutoFilled.current = false;
+            setLrReadMessage("");
+        }
+        setOpenPopup(true);
+    };
+
+    // Pencil: open the form with every detail of this LR.
+    const openEdit = (item) => {
+        setEditingItem(item);
+        lrNumberAutoFilled.current = false;
+        setLrReadMessage("");
+        setFormData({
+            ...emptyForm(),
+            date: isoOrEmpty(item.lr_todaydate) || todayIso(),
+            transporterName: item.transporter_name || "",
+            lrNumber: item.lr_number || "",
+            lrType: item.lr_type || "",
+            lrdate: isoOrEmpty(item.lr_date),
+            partyName: item.party_name || "",
+            destination: item.destination || "",
+            driverName: item.driver_name || "",
+            deliveryTerms: item.delivery_terms || "",
+            paymentStatus: item.payment_status || "",
+        });
+        setOpenPopup(true);
+    };
 
     const transporterOptions = [
         "APS",
@@ -89,6 +148,8 @@ const LRPage = () => {
         "TTC Cargo",
         "Jayem Courier",
         "Bullet Cargo",
+        "Alleppey Parcel Service",
+        "Shree Tirupati Courier",
     ];
 
     const driverOptions = [
@@ -117,14 +178,60 @@ const LRPage = () => {
     };
     const BASE_URL = "/serverphp/";
 
-    // Send the LR image to the server, which reads it with OCR and
-    // returns the LR number. The number stays editable in the form.
+    // Fill the empty form fields with what was read from the LR image.
+    // The LR number replaces only an empty or earlier auto-filled number,
+    // so a number typed by hand is kept.
+    const applyRead = (result) => {
+        setFormData((prev) => {
+
+            const next = { ...prev };
+
+            if (
+                result.lr_number &&
+                (!prev.lrNumber || lrNumberAutoFilled.current)
+            ) {
+                next.lrNumber = fixKnownFormats(result.lr_number, result.transporter_name || prev.transporterName);
+                lrNumberAutoFilled.current = true;
+            }
+
+            const fill = (field, value) => {
+                if (!prev[field] && value) next[field] = value;
+            };
+
+            fill("transporterName", result.transporter_name);
+            fill("lrdate", isoOrEmpty(result.lr_date));
+            fill("lrType", result.lr_type);
+            fill("partyName", result.party_name);
+            fill("destination", result.destination);
+            fill("deliveryTerms", result.delivery_terms);
+            fill("paymentStatus", result.payment_status);
+
+            return next;
+        });
+    };
+
+    // A number that looks complete: mostly digits, few letters
+    // ("T5AI00747069", "JET3945586", "4512345"), not OCR noise.
+    const looksClean = (value) => {
+        const v = String(value || "");
+        const digits = (v.match(/\d/g) || []).length;
+        return digits >= 6 && v.length - digits <= 4;
+    };
+
+    // Read the LR image on the server (read_lr.php) and, unless the server
+    // read a clean number next to its "LR No" label, also with the free
+    // reader in the browser. A number read next to the label always wins
+    // over any other number on the slip; when the label is there but its
+    // number is unreadable, the field is left for the user to type.
     const readLrNumber = async (file, transporterName) => {
 
         if (!file) return;
 
         setLrReading(true);
-        setLrReadMessage("");
+        setLrReadMessage("Reading LR number from the image...");
+
+        let server = null;
+        let browser = null;
 
         try {
 
@@ -142,54 +249,75 @@ const LRPage = () => {
 
             const result = await res.json();
 
-            if (result.status !== "success") {
-                setLrReadMessage(
-                    result.message || "Could not read the LR image. Type the LR number."
-                );
-                return;
+            if (result.status === "success") {
+                server = result;
             }
-
-            if (!result.lr_number) {
-                setLrReadMessage(
-                    "LR number not found in the image. Type it, or retake a clearer photo."
-                );
-            } else {
-                setLrReadMessage(
-                    "LR number read from the image. Please check it."
-                );
-            }
-
-            setFormData((prev) => {
-
-                const next = { ...prev };
-
-                if (
-                    result.lr_number &&
-                    (!prev.lrNumber || lrNumberAutoFilled.current)
-                ) {
-                    next.lrNumber = result.lr_number;
-                    lrNumberAutoFilled.current = true;
-                }
-
-                if (!prev.transporterName && result.transporter_name) {
-                    next.transporterName = result.transporter_name;
-                }
-
-                return next;
-            });
 
         } catch (err) {
 
-            console.log(err);
-
-            setLrReadMessage(
-                "Could not read the LR image. Type the LR number."
-            );
-
-        } finally {
-
-            setLrReading(false);
+            console.log("Server LR reader:", err);
         }
+
+        const serverGood =
+            server && server.lr_number && server.lr_source === "label" && looksClean(server.lr_number);
+
+        if (!serverGood) {
+
+            try {
+
+                browser = await readLRFree(
+                    file,
+                    (message) => setLrReadMessage(message),
+                    transporterName || ""
+                );
+
+            } catch (err) {
+
+                console.log("Free LR reader:", err);
+            }
+        }
+
+        // Only numbers that look complete after the known corrections
+        // (P5AH00804938, JET3945586, 4512345) are filled in; OCR noise
+        // such as "PORHZGBEL978IO" never is.
+        const fixedOf = (r) => fixKnownFormats(r.lr_number, r.transporter_name || transporterName);
+        const usable = (r) => Boolean(r?.lr_number) && looksClean(fixedOf(r));
+
+        const order = [
+            serverGood ? server : null,
+            browser?.lr_source === "spot" ? browser : null,
+            server?.lr_source === "label" ? server : null,
+            browser?.lr_source === "label" ? browser : null,
+        ];
+
+        let chosen = order.find(usable) || null;
+
+        // A label was seen but its number is not readable: ask the user,
+        // never fall back to another number from the slip.
+        const labelSeen =
+            server?.lr_unclear || browser?.lr_unclear ||
+            server?.lr_source === "label" || browser?.lr_source === "label" || browser?.lr_source === "spot";
+
+        if (!chosen && !labelSeen) {
+            chosen = [server, browser].find((r) => r?.lr_source === "other" && usable(r)) || null;
+        }
+
+        const unclear = !chosen && Boolean(labelSeen);
+
+        // Other details (date, destination ...) from the browser reader,
+        // which reads them more completely; the LR number from `chosen`.
+        if (browser) applyRead({ ...browser, lr_number: "" });
+        if (chosen) applyRead({ ...chosen, lr_date: chosen === browser ? chosen.lr_date : "" });
+
+        setLrReadMessage(
+            chosen
+                ? "LR number read from the image. Please check it."
+                : unclear
+                    ? "The number next to \"LR No\" is not clear enough to read. Please type it."
+                    : "LR number not found in the image. Type it, or retake a clearer photo."
+        );
+
+        setLrReading(false);
     };
 
     const handleImage = (e) => {
@@ -218,6 +346,7 @@ const LRPage = () => {
         }
     };
 
+    // Small pencil next to a missing LR number: type just the number.
     const editLrNumber = async (item) => {
 
         const value = window.prompt(
@@ -255,6 +384,7 @@ const LRPage = () => {
             alert("Could not save LR number");
         }
     };
+
     const handleBillImage = (e) => {
 
         const file = e.target.files[0];
@@ -344,30 +474,6 @@ console.log("LR DATA:", data);
         return () => unsubscribe();
 
     }, []);
-    useEffect(() => {
-
-        const today = new Date();
-
-        const year = today.getFullYear();
-
-        const month = String(
-            today.getMonth() + 1
-        ).padStart(2, "0");
-
-        const day = String(
-            today.getDate()
-        ).padStart(2, "0");
-
-        const formattedDate =
-            `${year}-${month}-${day}`;
-
-        setFormData((prev) => ({
-            ...prev,
-            date: formattedDate,
-        }));
-
-    }, []);
-
     useEffect(() => {
         fetchLR();
     }, []);
@@ -552,9 +658,17 @@ console.log("LR DATA:", data);
 
         e.preventDefault();
 
+        if (saving) return;
+
+        setSaving(true);
+
         try {
 
             const data = new FormData();
+
+            if (editingItem) {
+                data.append("id", editingItem.id);
+            }
 
             data.append("date", formData.date);
 
@@ -613,7 +727,7 @@ console.log("LR DATA:", data);
             }
 
             const res = await apiFetch(
-                "/serverphp/add_lr.php",
+                editingItem ? "/serverphp/edit_lr.php" : "/serverphp/add_lr.php",
                 {
                     method: "POST",
                     body: data,
@@ -624,39 +738,21 @@ console.log("LR DATA:", data);
 
             if (result.status === "success") {
 
-                alert("LR Saved");
+                alert(editingItem ? "LR Updated" : "LR Saved");
 
                 fetchLR();
 
                 setOpenPopup(false);
-
-                const today = new Date();
-
-                const formattedDate = today.toISOString().split("T")[0];
+                setEditingItem(null);
 
                 lrNumberAutoFilled.current = false;
                 setLrReadMessage("");
 
-                setFormData({
-                    date: formattedDate,
-                    transporterName: "",
-                    lrNumber: "",
-                    lrType: "",
-                    lrdate: "",
-                    partyName: "",
-                    destination: "",
-                    driverName: "",
-                    deliveryTerms: "",
-                    paymentStatus: "",
-                    verificationStatus: "",
-                    verifiedBy: "",
-                    billImage: null,
-                    lrImage: null,
-                });
+                setFormData(emptyForm());
 
             } else {
 
-                alert("Save Failed");
+                alert(result.message || "Save Failed");
             }
 
         } catch (err) {
@@ -664,6 +760,10 @@ console.log("LR DATA:", data);
             console.log(err);
 
             alert("Error saving LR");
+
+        } finally {
+
+            setSaving(false);
         }
     };
 
@@ -742,7 +842,7 @@ console.log("LR DATA:", data);
                 
                 {pageView === "lr" ? (
                     <button
-                        onClick={() => setOpenPopup(true)}
+                        onClick={openAdd}
                         title="Add LR"
                         className="w-14 h-14 bg-green-600 hover:bg-green-700 text-white rounded-2xl shadow-lg flex items-center justify-center"
                     >
@@ -895,6 +995,7 @@ console.log("LR DATA:", data);
                         <thead className="bg-green-600 text-white">
 
                             <tr>
+                                <th className="p-4 text-left">Edit</th>
                                 <th className="p-4 text-left">Date</th>
                                 <th className="p-4 text-left">Transporter</th>
                                 <th className="p-4 text-left">LR No / Track</th>
@@ -923,7 +1024,7 @@ console.log("LR DATA:", data);
                             {filteredLRData.length === 0 && (
                                 <tr>
                                     <td
-                                        colSpan={14}
+                                        colSpan={15}
                                         className="p-10 text-center text-gray-500"
                                     >
                                         No LR found
@@ -937,6 +1038,17 @@ console.log("LR DATA:", data);
                                     key={item.id}
                                     className="border-b hover:bg-gray-50"
                                 >
+
+                                    <td className="p-4">
+                                        <button
+                                            type="button"
+                                            onClick={() => openEdit(item)}
+                                            title="Edit LR details"
+                                            className="p-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700"
+                                        >
+                                            <Pencil size={16} />
+                                        </button>
+                                    </td>
 
                                     <td className="p-4">
                                         {item.lr_todaydate}
@@ -1182,11 +1294,11 @@ console.log("LR DATA:", data);
                     <div className="sticky top-0 bg-white border-b px-5 py-4 flex items-center justify-between z-50 shadow-sm">
 
                         <h2 className="text-2xl font-bold text-gray-800">
-                            Add LR
+                            {editingItem ? "Edit LR" : "Add LR"}
                         </h2>
 
                         <button
-                            onClick={() => setOpenPopup(false)}
+                            onClick={closePopup}
                             className="bg-red-100 hover:bg-red-200 text-red-600 p-3 rounded-full"
                         >
                             <X size={24} />
@@ -1468,7 +1580,16 @@ console.log("LR DATA:", data);
 
                                 </div>
 
-                             
+                                {editingItem && !formData.billImage && editingItem.bill_image && (
+                                    <p className="text-sm text-gray-600 mt-3">
+                                        Saved image:{" "}
+                                        <a href={BASE_URL + editingItem.bill_image} target="_blank" rel="noreferrer" className="text-blue-600 underline">
+                                            open
+                                        </a>
+                                        {" "}(upload a new one only to replace it)
+                                    </p>
+                                )}
+
                                 {formData.billImage && (
 
                                     <div className="mt-4">
@@ -1574,6 +1695,16 @@ console.log("LR DATA:", data);
                                     </button>
 
                                 </div>
+
+                                {editingItem && !formData.lrImage && editingItem.lr_image && (
+                                    <p className="text-sm text-gray-600 mt-3">
+                                        Saved image:{" "}
+                                        <a href={BASE_URL + editingItem.lr_image} target="_blank" rel="noreferrer" className="text-blue-600 underline">
+                                            open
+                                        </a>
+                                        {" "}(upload a new one only to replace it)
+                                    </p>
+                                )}
 
                                 {formData.lrImage && (
 
@@ -1683,9 +1814,7 @@ console.log("LR DATA:", data);
                                 {(lrReading || lrReadMessage) && (
 
                                     <p className="text-sm text-gray-600 mt-2">
-                                        {lrReading
-                                            ? "Reading LR number from the image..."
-                                            : lrReadMessage}
+                                        {lrReadMessage || "Reading LR number from the image..."}
                                     </p>
                                 )}
 
@@ -1693,10 +1822,10 @@ console.log("LR DATA:", data);
 
                             <button
                                 type="submit"
-                                disabled={lrReading}
+                                disabled={lrReading || saving}
                                 className="w-full disabled:opacity-60 bg-green-600 hover:bg-green-700 text-white py-3 rounded-2xl font-semibold"
                             >
-                                Save LR
+                                {saving ? "Saving..." : editingItem ? "Update LR" : "Save LR"}
                             </button>
 
                         </form>
