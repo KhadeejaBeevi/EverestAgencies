@@ -1136,6 +1136,34 @@ const KSEBInvoices = () => {
         return items.reduce((sum, item) => sum + Number(item?.amount || 0), 0);
     };
 
+    // GST of an invoice, one line per rate (items' gst_rate / gst_amount from
+    // kseb_payment.php), plus the round off still needed to reach the
+    // invoice amount.
+    const getGstSummary = (row, items) => {
+        const list = Array.isArray(items) ? items : [];
+        const byRate = {};
+
+        list.forEach((item) => {
+            const amount = Number(item?.gst_amount || 0);
+            if (!amount) return;
+            const rate = Number(item?.gst_rate || 0);
+            byRate[rate] = (byRate[rate] || 0) + amount;
+        });
+
+        const lines = Object.keys(byRate)
+            .map(Number)
+            .sort((a, b) => a - b)
+            .map((rate) => ({ rate, amount: byRate[rate] }));
+
+        const gstTotal = lines.reduce((sum, l) => sum + l.amount, 0);
+        const invoiceAmount = Number(row?.invoice_amount || 0);
+        let roundOff = invoiceAmount - getItemTotal(list) - gstTotal;
+        if (Math.abs(roundOff) < 0.005 || Math.abs(roundOff) >= 5) roundOff = 0;
+
+        return { lines, gstTotal, roundOff, invoiceAmount };
+    };
+
+    const formatRate = (rate) => `${Number(Number(rate || 0).toFixed(2))}%`;
     // =========================================================
     // EXPORT HELPERS
     // =========================================================
@@ -1489,6 +1517,7 @@ const KSEBInvoices = () => {
                 formatAmount(item.quantity),
                 formatAmount(item.rate),
                 formatAmount(item.discount),
+                Number(item.gst_rate) ? formatRate(item.gst_rate) : "",
                 formatAmount(item.amount),
                 cleanExportValue(item.temp_description),
                 cleanExportValue(item.description),
@@ -1505,6 +1534,7 @@ const KSEBInvoices = () => {
                         "Qty",
                         "Rate",
                         "Discount",
+                        "GST %",
                         "Amount",
                         "Note",
                         "Description",
@@ -1530,11 +1560,12 @@ const KSEBInvoices = () => {
                     2: { cellWidth: 25 },
                     3: { cellWidth: 15, halign: "right" },
                     4: { cellWidth: 20, halign: "right" },
-                    5: { cellWidth: 20, halign: "right" },
-                    6: { cellWidth: 23, halign: "right" },
-                    7: { cellWidth: 35 },
-                    8: { cellWidth: 50 },
-                    9: { cellWidth: 22 }
+                    5: { cellWidth: 17, halign: "right" },
+                    6: { cellWidth: 12, halign: "right" },
+                    7: { cellWidth: 23, halign: "right" },
+                    8: { cellWidth: 32 },
+                    9: { cellWidth: 44 },
+                    10: { cellWidth: 22 }
                 },
                 margin: { left: 8, right: 8 }
             });
@@ -1555,6 +1586,24 @@ const KSEBInvoices = () => {
                 pageWidth - 70,
                 detailsY
             );
+
+            const pdfGst = getGstSummary(row, items);
+
+            doc.setFont("helvetica", "normal");
+
+            pdfGst.lines.forEach((l) => {
+                detailsY += 5;
+                doc.text(`GST ${formatRate(l.rate)}: Rs. ${formatAmount(l.amount)}`, pageWidth - 70, detailsY);
+            });
+
+            if (pdfGst.roundOff) {
+                detailsY += 5;
+                doc.text(`Round Off: Rs. ${formatAmount(pdfGst.roundOff)}`, pageWidth - 70, detailsY);
+            }
+
+            detailsY += 5;
+            doc.setFont("helvetica", "bold");
+            doc.text(`Invoice Total: Rs. ${formatAmount(pdfGst.invoiceAmount)}`, pageWidth - 70, detailsY);
 
             detailsY += 7;
 
@@ -2688,6 +2737,7 @@ const KSEBInvoices = () => {
                             <th style={{ width: "90px" }}>Qty</th>
                             <th style={{ width: "110px" }}>Rate</th>
                             <th style={{ width: "100px" }}>Discount</th>
+                            <th style={{ width: "70px" }}>GST %</th>
                             <th style={{ width: "130px" }}>Amount</th>
                             <th>Description</th>
                         </tr>
@@ -2726,6 +2776,10 @@ const KSEBInvoices = () => {
 
                                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                                     {formatAmount(item.discount)}
+                                </td>
+
+                                <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                                    {Number(item.gst_rate) ? formatRate(item.gst_rate) : "—"}
                                 </td>
 
                                 <td
@@ -2773,31 +2827,44 @@ const KSEBInvoices = () => {
                     </tbody>
 
                     <tfoot>
-                        <tr>
-                            <td
-                                colSpan={5}
-                                style={{
-                                    textAlign: "right",
-                                    fontWeight: "800",
-                                    background: "#f5f8f6"
-                                }}
-                            >
-                                Item Total
-                            </td>
+                        {(() => {
+                            const gst = getGstSummary(row, items);
+                            const label = {
+                                textAlign: "right",
+                                fontWeight: "700",
+                                background: "#f5f8f6"
+                            };
+                            const value = {
+                                textAlign: "right",
+                                fontWeight: "700",
+                                background: "#f5f8f6",
+                                whiteSpace: "nowrap"
+                            };
+                            const strongStyle = { fontWeight: "800", color: "#05693a" };
+                            const line = (key, text, amount, strong = false) => (
+                                <tr key={key}>
+                                    <td colSpan={6} style={strong ? { ...label, ...strongStyle } : label}>
+                                        {text}
+                                    </td>
+                                    <td style={strong ? { ...value, ...strongStyle } : value}>
+                                        ₹ {formatAmount(amount)}
+                                    </td>
+                                    <td style={{ background: "#f5f8f6" }} />
+                                </tr>
+                            );
 
-                            <td
-                                style={{
-                                    textAlign: "right",
-                                    fontWeight: "800",
-                                    background: "#f5f8f6",
-                                    whiteSpace: "nowrap"
-                                }}
-                            >
-                                ₹ {formatAmount(getItemTotal(items))}
-                            </td>
-
-                            <td style={{ background: "#f5f8f6" }} />
-                        </tr>
+                            return [
+                                line("items", "Item Total", getItemTotal(items), true),
+                                ...gst.lines.map((l) =>
+                                    line(`gst-${l.rate}`, `GST ${formatRate(l.rate)}`, l.amount)
+                                ),
+                                gst.lines.length > 1
+                                    ? line("gst-total", "Total GST", gst.gstTotal)
+                                    : null,
+                                gst.roundOff ? line("round", "Round Off", gst.roundOff) : null,
+                                line("invoice", "Invoice Total", gst.invoiceAmount, true),
+                            ];
+                        })()}
                     </tfoot>
                 </table>
             </div>

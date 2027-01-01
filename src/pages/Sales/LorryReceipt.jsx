@@ -385,6 +385,9 @@ const LRPage = () => {
         }
     };
 
+    const isPdfFile = (file) =>
+        Boolean(file) && (file.type === "application/pdf" || /\.pdf$/i.test(file.name || ""));
+
     const handleBillImage = (e) => {
 
         const file = e.target.files[0];
@@ -1147,7 +1150,18 @@ console.log("LR DATA:", data);
 
                                     <td className="p-4">
 
-                                        {item.bill_image ? (
+                                        {item.bill_image && /\.pdf$/i.test(item.bill_image) ? (
+
+                                            <button
+                                                type="button"
+                                                title="Open bill PDF"
+                                                onClick={() => window.open(BASE_URL + item.bill_image, "_blank")}
+                                                className="w-16 h-16 rounded-xl border bg-red-50 text-red-600 font-bold"
+                                            >
+                                                PDF
+                                            </button>
+
+                                        ) : item.bill_image ? (
 
                                             <img
                                                 src={BASE_URL + item.bill_image}
@@ -1457,7 +1471,7 @@ console.log("LR DATA:", data);
                                     onChange={handleChange}
                                     placeholder="Select or Type Driver"
                                     className="w-full mt-2 border rounded-xl p-3 outline-none focus:ring-2 focus:ring-green-500"
-                                    required
+                                    
                                 />
 
                                 <datalist id="drivers">
@@ -1485,7 +1499,7 @@ console.log("LR DATA:", data);
                                     value={formData.deliveryTerms}
                                     onChange={handleChange}
                                     className="w-full mt-2 border rounded-xl p-3 outline-none focus:ring-2 focus:ring-green-500"
-                                    required
+                                    
                                 >
 
                                     <option value="">
@@ -1516,7 +1530,7 @@ console.log("LR DATA:", data);
                                     value={formData.paymentStatus}
                                     onChange={handleChange}
                                     className="w-full mt-2 border rounded-xl p-3 outline-none focus:ring-2 focus:ring-green-500"
-                                    required
+                                    
                                 >
 
                                     <option value="">
@@ -1548,13 +1562,12 @@ console.log("LR DATA:", data);
                                         <Upload className="mb-2 text-gray-500" />
 
                                         <span className="text-gray-600 text-sm">
-                                            Upload Bill Image
+                                            Upload Bill (Image / PDF)
                                         </span>
 
                                         <input
                                             type="file"
-                                            accept="image/*"
-                                            capture="environment"
+                                            accept="image/*,application/pdf"
                                             onChange={handleBillImage}
                                             className="hidden"
                                         />
@@ -1594,11 +1607,20 @@ console.log("LR DATA:", data);
 
                                     <div className="mt-4">
 
-                                        <img
-                                            src={URL.createObjectURL(formData.billImage)}
-                                            alt="preview"
-                                            className="w-40 h-40 object-cover rounded-2xl border"
-                                        />
+                                        {isPdfFile(formData.billImage) ? (
+                                            <div className="w-40 h-40 rounded-2xl border bg-red-50 flex flex-col items-center justify-center text-center p-2">
+                                                <span className="text-red-600 font-bold text-2xl">PDF</span>
+                                                <span className="text-xs text-gray-600 break-all mt-1">
+                                                    {formData.billImage.name}
+                                                </span>
+                                            </div>
+                                        ) : (
+                                            <img
+                                                src={URL.createObjectURL(formData.billImage)}
+                                                alt="preview"
+                                                className="w-40 h-40 object-cover rounded-2xl border"
+                                            />
+                                        )}
 
                                        
                                       <div className="flex gap-3 mt-3 flex-wrap mobile-stack">
@@ -1621,7 +1643,7 @@ console.log("LR DATA:", data);
 
                                                 <input
                                                     type="file"
-                                                    accept="image/*"
+                                                    accept="image/*,application/pdf"
                                                     onChange={handleBillImage}
                                                     className="hidden"
                                                 />

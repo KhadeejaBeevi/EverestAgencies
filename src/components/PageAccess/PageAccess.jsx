@@ -40,6 +40,7 @@ const ALL_PAGES = [
     "PO Details",
 
     "Sales CRM",
+    "Email Marketing",
     "New Party",
     "Stock Items",
     "Stock Check",

@@ -51,6 +51,7 @@ import {
   UserRound,
   MessageCircle,
   Send,
+  Mail,
   Inbox,
   Megaphone,
   Lightbulb,
@@ -297,7 +298,7 @@ function Banner() {
   const isCurrent = (to) =>
     !!to && (to.includes("?")
       ? to === location.pathname + location.search
-      : to === location.pathname && !((to === "/whatsappcenter" || to === "/whatsappdesk") && location.search.includes("tab=")));
+      : to === location.pathname && !((to === "/whatsappcenter" || to === "/whatsappdesk" || to === "/emailmarketing") && location.search.includes("tab=")));
 
   const desktopMenu = [
     { key: "dashboard", label: "Dashboard", icon: LayoutDashboard, to: dashboardPath },
@@ -398,20 +399,41 @@ function Banner() {
       ],
     },
     {
-      key: "whatsapp",
-      label: "WhatsApp",
-      icon: MessageCircle,
+      key: "marketing",
+      label: "Marketing",
+      icon: Megaphone,
       children: [
-        { label: "Sales Desk", icon: Inbox, to: "/whatsappdesk" },
-        { label: "Leads Board", icon: ClipboardList, to: "/whatsappdesk?tab=leads" },
-        { label: "Brand Protection", icon: ShieldCheck, to: "/whatsappdesk?tab=protection" },
-        { label: "Messages & Status", icon: BarChart3, to: "/whatsappcenter" },
-        { label: "Send Campaign", icon: Send, to: "/whatsappcenter?tab=send" },
-        { label: "Campaigns", icon: Megaphone, to: "/whatsappcenter?tab=campaigns" },
-        { label: "Inbox", icon: Inbox, to: "/whatsappcenter?tab=inbox" },
-        { label: "Templates", icon: FileText, to: "/whatsappcenter?tab=templates" },
-        // Only admins add numbers and choose which user sends from which number
-        { label: "WhatsApp Numbers", icon: Smartphone, to: "/whatsappcenter?tab=numbers", adminOnly: true },
+        {
+          key: "marketingWhatsapp",
+          label: "WhatsApp",
+          icon: MessageCircle,
+          children: [
+            { label: "Sales Desk", icon: Inbox, to: "/whatsappdesk" },
+            { label: "Leads Board", icon: ClipboardList, to: "/whatsappdesk?tab=leads" },
+            { label: "Brand Protection", icon: ShieldCheck, to: "/whatsappdesk?tab=protection" },
+            { label: "Messages & Status", icon: BarChart3, to: "/whatsappcenter" },
+            { label: "Send Campaign", icon: Send, to: "/whatsappcenter?tab=send" },
+            { label: "Campaigns", icon: Megaphone, to: "/whatsappcenter?tab=campaigns" },
+            { label: "Inbox", icon: Inbox, to: "/whatsappcenter?tab=inbox" },
+            { label: "Templates", icon: FileText, to: "/whatsappcenter?tab=templates" },
+            // Only admins add numbers and choose which user sends from which number
+            { label: "WhatsApp Numbers", icon: Smartphone, to: "/whatsappcenter?tab=numbers", adminOnly: true },
+          ],
+        },
+        {
+          key: "marketingEmail",
+          label: "Email",
+          icon: Mail,
+          children: [
+            { label: "Overview", icon: BarChart3, to: "/emailmarketing" },
+            { label: "Send Email", icon: Send, to: "/emailmarketing?tab=send" },
+            { label: "Campaigns", icon: Megaphone, to: "/emailmarketing?tab=campaigns" },
+            { label: "Contacts", icon: UsersRound, to: "/emailmarketing?tab=contacts" },
+            { label: "Verify", icon: ListChecks, to: "/emailmarketing?tab=verify" },
+            { label: "Templates", icon: FileText, to: "/emailmarketing?tab=templates" },
+            { label: "Sender Accounts", icon: Mail, to: "/emailmarketing?tab=senders" },
+          ],
+        },
       ],
     },
     {
@@ -551,7 +573,7 @@ function Banner() {
               const isActive = location.pathname === item.to || item.children.some((c) =>
                 c.children
                   ? c.children.some(
-                      (g) => g.to === location.pathname
+                      (g) => (g.to || "").split("?")[0] === location.pathname
                     )
                   : isCurrent(c.to) || (c.to || "").split("?")[0] === location.pathname
               );
@@ -654,7 +676,7 @@ function Banner() {
                                         to={g.to}
                                         onClick={closeDesktopMenu}
                                         className={`navbar-dropdown-link ${
-                                          location.pathname === g.to
+                                          isCurrent(g.to)
                                             ? "active-submenu"
                                             : ""
                                         }`}
@@ -846,7 +868,7 @@ function Banner() {
                   location.pathname === item.to ||
                   item.children.some((c) =>
                     c.children
-                      ? c.children.some((g) => g.to === location.pathname)
+                      ? c.children.some((g) => (g.to || "").split("?")[0] === location.pathname)
                       : c.to === location.pathname
                   );
                 return (
@@ -929,7 +951,7 @@ function Banner() {
                                 to={g.to}
                                 onClick={closeMobileMenu}
                                 className={`navbar-dropdown-link ${
-                                  location.pathname === g.to
+                                  isCurrent(g.to)
                                     ? "active-submenu"
                                     : ""
                                 }`}

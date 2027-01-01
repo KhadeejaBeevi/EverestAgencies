@@ -15,6 +15,7 @@ const CreateUser = lazyPage(() => import("./components/CreateUser/CreateUser"));
 const Sidebarbanner = lazyPage(() => import("./pages/Checkstockcomp/Sidebar"));
 const ProductList = lazyPage(() => import("./pages/Checkstockcomp/ProductListGodown"));
 const Salescrm = lazyPage(() => import("./pages/CRM/Salescrm"));
+const EmailMarketing = lazyPage(() => import("./pages/EmailMarketing/EmailMarketing"));
 const NewParty = lazyPage(() => import("./pages/newpartydetails/partydetailpage"));
 const CRMstock = lazyPage(() => import("./pages/CRMstockitem/maincrmpg"));
 const KsebUserDashboard = lazyPage(() => import("./components/KsebUserDashboard/KsebUserDashboard"));
@@ -289,6 +290,11 @@ function App() {
         <Route path="/salescrm" element={
           <ProtectedRoute page="Sales CRM">
             <Salescrm />
+          </ProtectedRoute>} />
+
+        <Route path="/emailmarketing" element={
+          <ProtectedRoute page="Email Marketing">
+            <EmailMarketing />
           </ProtectedRoute>} />
 
         <Route path="/ledgerchanges" element={

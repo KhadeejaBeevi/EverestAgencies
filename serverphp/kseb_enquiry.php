@@ -377,6 +377,10 @@ try {
         if (!$pdo->query("SHOW COLUMNS FROM po_details LIKE 'kseb_enquiry_id'")->fetch()) {
             $pdo->exec("ALTER TABLE po_details ADD COLUMN kseb_enquiry_id INT NULL");
         }
+        // PO added on the Tender Details page -> tender_details.id
+        if (!$pdo->query("SHOW COLUMNS FROM po_details LIKE 'tender_id'")->fetch()) {
+            $pdo->exec("ALTER TABLE po_details ADD COLUMN tender_id INT NULL");
+        }
         $poTableReady = true;
     }
 } catch (PDOException $e) {
@@ -763,6 +767,33 @@ if ($method === 'GET' && $action === 'notifications') {
         $out['quotations_ready'] = array_map('formatRow', $st->fetchAll());
     }
     respond($out);
+}
+
+/* ---------------- TENDER POs (Tender Details page, see TENDER PO below) ---------------- */
+if ($method === 'GET' && $action === 'tender_pos') {
+    if (!$poTableReady) respond(["success" => true, "pos" => (object)[]]);
+
+    $rows = $pdo->query("
+        SELECT p.id, p.tender_id, p.po_number, p.po_date, p.po_image, p.invoice_number, p.quotation_number
+        FROM po_details p WHERE p.tender_id IS NOT NULL
+        UNION
+        SELECT p.id, e.tender_id, p.po_number, p.po_date, p.po_image, p.invoice_number, p.quotation_number
+        FROM kseb_enquiries e JOIN po_details p ON p.id = e.po_details_id
+        WHERE e.tender_id IS NOT NULL
+    ")->fetchAll();
+
+    $pos = [];
+    foreach ($rows as $r) {
+        $pos[(string)(int)$r['tender_id']] = [
+            "po_details_id"    => (int)$r['id'],
+            "po_number"        => (string)$r['po_number'],
+            "po_date"          => $r['po_date'],
+            "po_image"         => (string)$r['po_image'],
+            "invoice_number"   => (string)$r['invoice_number'],
+            "quotation_number" => (string)$r['quotation_number'],
+        ];
+    }
+    respond(["success" => true, "pos" => (object)$pos]);
 }
 
 if ($method !== 'POST') {
@@ -1233,6 +1264,158 @@ if ($action === 'remove_po') {
     }
     $pdo->prepare("UPDATE kseb_enquiries SET po_details_id = NULL, po_added_by = NULL, po_added_at = NULL WHERE id = ?")
         ->execute([$id]);
+    respond(["success" => true, "message" => "PO removed"]);
+}
+
+/* ================= TENDER PO (Tender Details page) =================
+   The PO of a tender goes into po_details (PO Details page), like an
+   enquiry's PO, with po_details.tender_id -> tender_details.id.
+   When the tender was sent to KSEB Enquiry, that enquiry gets the same
+   po_details row (shown as "PO Received" there), so the PO is never
+   entered twice. Saving a PO marks the tender "Won".
+
+   GET  ?action=tender_pos              { tender_id: {po_number, ...}, ... }
+   POST action=save_tender_po           tender_id, po_number, po_date,
+                                        quotation_number, po_added_by, po_file
+   POST {action: remove_tender_po, tender_id}                              */
+
+/* po_details row of a tender: its own, or the one of the tender's enquiry */
+function tenderPoRow($pdo, $tenderId, $enquiry)
+{
+    $st = $pdo->prepare("SELECT * FROM po_details WHERE tender_id = ? ORDER BY id DESC LIMIT 1");
+    $st->execute([$tenderId]);
+    if ($po = $st->fetch()) return $po;
+    if ($enquiry && !empty($enquiry['po_details_id'])) {
+        $st = $pdo->prepare("SELECT * FROM po_details WHERE id = ?");
+        $st->execute([(int)$enquiry['po_details_id']]);
+        if ($po = $st->fetch()) return $po;
+    }
+    return null;
+}
+
+function tenderEnquiry($pdo, $tenderId)
+{
+    $st = $pdo->prepare("SELECT * FROM kseb_enquiries WHERE tender_id = ? ORDER BY id LIMIT 1");
+    $st->execute([$tenderId]);
+    return $st->fetch() ?: null;
+}
+
+if ($action === 'save_tender_po') {
+    if (!$poTableReady) respond(["success" => false, "message" => "PO Details table (po_details) not found"], 500);
+
+    $tenderId = (int)($_POST['tender_id'] ?? 0);
+    $st = $pdo->prepare("SELECT * FROM tender_details WHERE id = ?");
+    $st->execute([$tenderId]);
+    $tender = $st->fetch();
+    if (!$tender) respond(["success" => false, "message" => "Tender not found"], 404);
+
+    $poNumber = mb_substr(trim((string)($_POST['po_number'] ?? '')), 0, 100);
+    if ($poNumber === '') respond(["success" => false, "message" => "PO number is required"], 400);
+
+    $poDate = trim((string)($_POST['po_date'] ?? ''));
+    if ($poDate !== '') {
+        $d = DateTime::createFromFormat('Y-m-d', $poDate);
+        if (!$d || $d->format('Y-m-d') !== $poDate) respond(["success" => false, "message" => "Invalid PO date"], 400);
+    }
+    $addedBy = mb_substr(trim((string)($_POST['po_added_by'] ?? '')), 0, 255);
+    $quotationNumber = mb_substr(trim((string)($_POST['quotation_number'] ?? '')), 0, 100);
+    if ($quotationNumber === '') $quotationNumber = (string)($tender['everest_quotation_no'] ?? '');
+
+    $enquiry = tenderEnquiry($pdo, $tenderId);
+    $po = tenderPoRow($pdo, $tenderId, $enquiry);
+
+    if (!is_dir(PO_DIR)) mkdir(PO_DIR, 0755, true);
+
+    $poImage = $po['po_image'] ?? '';
+    if (isset($_FILES['po_file']) && $_FILES['po_file']['error'] !== UPLOAD_ERR_NO_FILE) {
+        if ($_FILES['po_file']['error'] !== UPLOAD_ERR_OK) respond(["success" => false, "message" => "PO file upload failed"], 400);
+        if ($_FILES['po_file']['size'] > 15 * 1024 * 1024) respond(["success" => false, "message" => "PO file must be smaller than 15 MB"], 400);
+        $allowed = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        $mime = detectUploadType($_FILES['po_file']['tmp_name']);
+        if ($mime === null || !isset($allowed[$mime])) respond(["success" => false, "message" => "PO file must be a PDF or image"], 400);
+        $newName = time() . "_" . bin2hex(random_bytes(4)) . "." . $allowed[$mime];
+        if (!move_uploaded_file($_FILES['po_file']['tmp_name'], PO_DIR . $newName)) {
+            respond(["success" => false, "message" => "Could not save the PO file"], 500);
+        }
+        if ($mime === 'application/pdf') repairPdf(PO_DIR . $newName);
+        if ($poImage !== '' && basename($poImage) === $poImage && is_file(PO_DIR . $poImage)) @unlink(PO_DIR . $poImage);
+        $poImage = $newName;
+    }
+    if ($poImage === '' && !$po) {
+        respond(["success" => false, "message" => "Attach the PO PDF / image"], 400);
+    }
+
+    $executive = trim((string)($tender['executive_name'] ?? ''));
+    if ($executive === '' || strcasecmp($executive, 'Other') === 0) {
+        $executive = trim((string)($tender['other_executive'] ?? '')) ?: $executive;
+    }
+
+    $values = [
+        'area_name'        => (string)$tender['tender_invited_kseb_office'],
+        'area_executive'   => $enquiry ? (string)$enquiry['added_by'] : $executive,
+        'account_status'   => $enquiry ? accountStatusFor(quotationCount($enquiry)) : 'Single Quotation',
+        'quotation_number' => $quotationNumber,
+        'quotation_date'   => !empty($tender['quotation_date']) ? substr((string)$tender['quotation_date'], 0, 10) : null,
+        'po_number'        => $poNumber,
+        'po_date'          => $poDate !== '' ? $poDate : null,
+        'po_image'         => $poImage,
+        'tender_id'        => $tenderId,
+    ];
+    if ($enquiry) $values['kseb_enquiry_id'] = (int)$enquiry['id'];
+    // An existing row keeps what the PO Details page set (quotation file, executive).
+    if ($po) {
+        unset($values['area_executive']);
+        if ((string)$po['account_status'] !== '') unset($values['account_status']);
+    }
+
+    if ($po) {
+        $set = implode(', ', array_map(fn($c) => "$c = ?", array_keys($values)));
+        $pdo->prepare("UPDATE po_details SET $set WHERE id = ?")
+            ->execute([...array_values($values), (int)$po['id']]);
+        $poId = (int)$po['id'];
+    } else {
+        $cols = implode(', ', array_keys($values));
+        $marks = implode(', ', array_fill(0, count($values), '?'));
+        $pdo->prepare("INSERT INTO po_details ($cols) VALUES ($marks)")->execute(array_values($values));
+        $poId = (int)$pdo->lastInsertId();
+    }
+
+    if ($enquiry) {
+        $pdo->prepare("
+            UPDATE kseb_enquiries
+            SET po_details_id = ?, po_added_by = COALESCE(NULLIF(po_added_by, ''), ?), po_added_at = COALESCE(po_added_at, NOW()),
+                is_lost = 0, lost_reason = NULL, lost_note = NULL, lost_by = NULL, lost_at = NULL
+            WHERE id = ?
+        ")->execute([$poId, $addedBy, (int)$enquiry['id']]);
+    }
+
+    $pdo->prepare("UPDATE tender_details SET order_received_status = 'Won' WHERE id = ?")->execute([$tenderId]);
+
+    respond(["success" => true, "message" => $po ? "PO updated" : "PO added to PO Details", "po_details_id" => $poId]);
+}
+
+if ($action === 'remove_tender_po') {
+    $tenderId = (int)($json['tender_id'] ?? 0);
+    if ($tenderId <= 0) respond(["success" => false, "message" => "Invalid tender"], 400);
+    if (!$poTableReady) respond(["success" => true, "message" => "PO removed"]);
+
+    $enquiry = tenderEnquiry($pdo, $tenderId);
+    $po = tenderPoRow($pdo, $tenderId, $enquiry);
+
+    if ($po) {
+        if (trim((string)$po['invoice_number']) !== '') {
+            respond(["success" => false, "message" => "An invoice is already entered for this PO — remove it from the PO Details page"], 400);
+        }
+        $pdo->prepare("DELETE FROM po_details WHERE id = ?")->execute([(int)$po['id']]);
+        foreach (['quotation_image', 'po_image', 'invoice_image'] as $c) {
+            $f = (string)$po[$c];
+            if ($f !== '' && basename($f) === $f && is_file(PO_DIR . $f)) @unlink(PO_DIR . $f);
+        }
+        $pdo->prepare("UPDATE kseb_enquiries SET po_details_id = NULL, po_added_by = NULL, po_added_at = NULL WHERE po_details_id = ?")
+            ->execute([(int)$po['id']]);
+    }
+    $pdo->prepare("UPDATE tender_details SET order_received_status = 'Active' WHERE id = ? AND order_received_status = 'Won'")
+        ->execute([$tenderId]);
     respond(["success" => true, "message" => "PO removed"]);
 }
 

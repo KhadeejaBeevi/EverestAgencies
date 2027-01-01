@@ -273,6 +273,8 @@ const KsebInvoiceTrackingModal = ({
     const [docType, setDocType] = useState(initialDocType || "PO");
     const [docRemarks, setDocRemarks] = useState("");
     const [selectedFile, setSelectedFile] = useState(null);
+    // Drag & drop onto the upload box
+    const [dragOver, setDragOver] = useState(false);
     const [uploading, setUploading] = useState(false);
 
     // New step form
@@ -373,6 +375,41 @@ const KsebInvoiceTrackingModal = ({
     | DOCUMENTS
     |----------------------------------------------------------------------
     */
+
+    // A file dropped on the box (or chosen with the picker): PDF or image only
+    const chooseFile = (file) => {
+        if (!file) return;
+        const ok =
+            /^(application\/pdf|image\/.+)$/i.test(file.type || "") ||
+            /\.(pdf|jpe?g|png|webp|gif)$/i.test(file.name || "");
+        if (!ok) {
+            setError("Only PDF or image (JPG, PNG) files can be uploaded");
+            return;
+        }
+        setError("");
+        setSelectedFile(file);
+    };
+
+    // A file dropped next to the box must not open in the browser
+    // (that would leave the app).
+    useEffect(() => {
+        const stop = (event) => {
+            if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
+        };
+        window.addEventListener("dragover", stop);
+        window.addEventListener("drop", stop);
+        return () => {
+            window.removeEventListener("dragover", stop);
+            window.removeEventListener("drop", stop);
+        };
+    }, []);
+
+    const dropFile = (event) => {
+        event.preventDefault();
+        setDragOver(false);
+        if (uploading) return;
+        chooseFile(event.dataTransfer?.files?.[0]);
+    };
 
     const uploadDocument = async () => {
         if (!selectedFile) {
@@ -1073,13 +1110,69 @@ const KsebInvoiceTrackingModal = ({
                                     ref={fileInputRef}
                                     type="file"
                                     accept={ACCEPT_FILES}
-                                    onChange={(event) =>
-                                        setSelectedFile(
-                                            event.target.files?.[0] || null
-                                        )
-                                    }
-                                    style={{ ...inputStyle, padding: "5px" }}
+                                    onChange={(event) => {
+                                        chooseFile(event.target.files?.[0]);
+                                        event.target.value = "";
+                                    }}
+                                    style={{ display: "none" }}
                                 />
+
+                                {/* Drop a file here, or click to choose one */}
+                                <div
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => !uploading && fileInputRef.current?.click()}
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Enter" || event.key === " ") {
+                                            event.preventDefault();
+                                            fileInputRef.current?.click();
+                                        }
+                                    }}
+                                    onDragEnter={(event) => {
+                                        event.preventDefault();
+                                        setDragOver(true);
+                                    }}
+                                    onDragOver={(event) => {
+                                        event.preventDefault();
+                                        event.dataTransfer.dropEffect = "copy";
+                                        if (!dragOver) setDragOver(true);
+                                    }}
+                                    onDragLeave={(event) => {
+                                        if (!event.currentTarget.contains(event.relatedTarget)) setDragOver(false);
+                                    }}
+                                    onDrop={dropFile}
+                                    style={{
+                                        border: `2px dashed ${dragOver ? GREEN : "#b8c9bf"}`,
+                                        background: dragOver ? "#e8f5ee" : "#fafcfb",
+                                        borderRadius: "8px",
+                                        padding: "14px 10px",
+                                        textAlign: "center",
+                                        cursor: uploading ? "default" : "pointer",
+                                        fontSize: "12px",
+                                        color: "#444",
+                                        transition: "background 0.15s, border-color 0.15s"
+                                    }}
+                                >
+                                    {selectedFile ? (
+                                        <>
+                                            <div style={{ fontWeight: 700, color: GREEN, wordBreak: "break-all" }}>
+                                                📎 {selectedFile.name}
+                                            </div>
+                                            <div style={{ marginTop: "3px", fontSize: "10px", color: "#777" }}>
+                                                {(selectedFile.size / 1024).toFixed(0)} KB · click or drop another file to change
+                                            </div>
+                                        </>
+                                    ) : dragOver ? (
+                                        <div style={{ fontWeight: 700, color: GREEN }}>Drop the file here</div>
+                                    ) : (
+                                        <>
+                                            <div style={{ fontWeight: 700 }}>⬆ Drag &amp; drop a file here</div>
+                                            <div style={{ marginTop: "3px", fontSize: "10px", color: "#777" }}>
+                                                or <span style={{ color: GREEN, textDecoration: "underline" }}>click to choose</span>
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
 
                                 <div
                                     style={{

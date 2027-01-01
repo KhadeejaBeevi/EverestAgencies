@@ -1217,7 +1217,13 @@ function PoCell({ enquiry: r, onOpen, onLost, onImprest }) {
                         href={fileLink(`${API}/${r.imprest_file}`)}
                         target="_blank"
                         rel="noreferrer"
-                        style={{ display: "block", wordBreak: "break-all" }}
+                        style={{
+                            display: "block",
+                            maxWidth: 180,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                        }}
                         title={r.imprest_file_name || "Bill / receipt"}
                     >
                         📎 {r.imprest_file_name || "Bill / receipt"}
@@ -1458,7 +1464,14 @@ function QuotationCell({ enquiry: r, uploadingKey, onChoose }) {
                     href={fileLink(quotationUrl(r.id, 1))}
                     download={q.name || ""}
                     className="kenq-link-btn"
-                    style={{ display: "block", wordBreak: "break-all", textAlign: "left" }}
+                    style={{
+                        display: "block",
+                        maxWidth: 220,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        textAlign: "left",
+                    }}
                     title={`Download ${q.name}`}
                 >
                     📕 {q.name}
@@ -1632,6 +1645,9 @@ export default function KsebEnquiry() {
     const [search, setSearch] = useState("");
     const [statusFilter, setStatusFilter] = useState("All");
     const [addedByFilter, setAddedByFilter] = useState("All"); // name in "Added By", or "All"
+    // Enquiry date (created_at) filters: month "YYYY-MM" and one day "YYYY-MM-DD"
+    const [monthFilter, setMonthFilter] = useState("");
+    const [dateFilter, setDateFilter] = useState("");
 
     const [uploadingKey, setUploadingKey] = useState(null); // "id-slot" being uploaded
     const [whatsappEnquiry, setWhatsappEnquiry] = useState(null);
@@ -2007,9 +2023,38 @@ export default function KsebEnquiry() {
         return Object.entries(counts).sort((a, b) => a[0].localeCompare(b[0]));
     }, [myEnquiries]);
 
+    // Months that have enquiries, newest first, with how many each
+    const monthOptions = useMemo(() => {
+        const counts = {};
+        myEnquiries.forEach((r) => {
+            const m = String(r.created_at || "").slice(0, 7);
+            if (/^\d{4}-\d{2}$/.test(m)) counts[m] = (counts[m] || 0) + 1;
+        });
+        return Object.entries(counts).sort((a, b) => b[0].localeCompare(a[0]));
+    }, [myEnquiries]);
+
+    const monthName = (m) => {
+        const [y, mo] = m.split("-").map(Number);
+        return new Date(y, mo - 1, 1).toLocaleString("en-IN", { month: "long", year: "numeric" });
+    };
+
+    // A day outside the chosen month clears the month, so the day still shows.
+    const changeDateFilter = (value) => {
+        setDateFilter(value);
+        if (value && monthFilter && value.slice(0, 7) !== monthFilter) setMonthFilter("");
+    };
+
+    const changeMonthFilter = (value) => {
+        setMonthFilter(value);
+        if (value && dateFilter && dateFilter.slice(0, 7) !== value) setDateFilter("");
+    };
+
     const visible = useMemo(() => {
         const q = search.trim().toLowerCase();
         const list = myEnquiries.filter((r) => {
+            const day = String(r.created_at || "").slice(0, 10);
+            if (monthFilter && day.slice(0, 7) !== monthFilter) return false;
+            if (dateFilter && day !== dateFilter) return false;
             const quoted = isQuoted(r);
             if (statusFilter === "Pending" && quoted) return false;
             if (statusFilter === "Quoted" && !quoted) return false;
@@ -2046,7 +2091,7 @@ export default function KsebEnquiry() {
             .filter(isEditedPending)
             .sort((a, b) => String(b.edited_at || "").localeCompare(String(a.edited_at || "")));
         return [...edited, ...list.filter((r) => !isEditedPending(r))];
-    }, [myEnquiries, search, statusFilter, addedByFilter, tallyByAreaId]);
+    }, [myEnquiries, search, statusFilter, addedByFilter, monthFilter, dateFilter, tallyByAreaId]);
 
     const pendingCount = myEnquiries.filter((r) => !isQuoted(r)).length;
     const poCount = myEnquiries.filter(hasPo).length;
@@ -2128,6 +2173,40 @@ export default function KsebEnquiry() {
                             ))}
                         </select>
                     )}
+                    <select
+                        className="kenq-input"
+                        style={{ width: "auto", minWidth: 150, flex: "0 0 auto" }}
+                        value={monthFilter}
+                        onChange={(e) => changeMonthFilter(e.target.value)}
+                        title="Show only the enquiries added in one month"
+                    >
+                        <option value="">All months</option>
+                        {monthOptions.map(([m, count]) => (
+                            <option key={m} value={m}>
+                                {monthName(m)} ({count})
+                            </option>
+                        ))}
+                    </select>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flex: "0 0 auto" }}>
+                        <input
+                            type="date"
+                            className="kenq-input"
+                            style={{ width: "auto" }}
+                            value={dateFilter}
+                            onChange={(e) => changeDateFilter(e.target.value)}
+                            title="Show only the enquiries added on one day"
+                        />
+                        {dateFilter && (
+                            <button
+                                type="button"
+                                className="kenq-link-btn"
+                                onClick={() => setDateFilter("")}
+                                title="Clear date"
+                            >
+                                ✕
+                            </button>
+                        )}
+                    </div>
                     <div className="kenq-tabs">
                         {["All", "Pending", "Quoted", "PO Received", "Imprest", "Lost"].map((s) => (
                             <button

@@ -21,6 +21,7 @@ import { FaBars } from "react-icons/fa";
 import { apiFetch } from "../../api/apiClient";
 
 import useTenderEnquiry from "./useTenderEnquiry.jsx";
+import useTenderPo from "./TenderPo.jsx";
 
 import TenderFile from "./TenderFile.jsx";
 
@@ -92,6 +93,9 @@ const TenderExecutive = () => {
 
     // Small "+ Enquiry" button under the ID (adds the tender to KSEB Enquiry)
     const enquiry = useTenderEnquiry(signedIn);
+
+    // PO of the tender (into PO Details); saving marks the tender "Won"
+    const po = useTenderPo(signedIn, () => fetchTenders());
 
     const [editData, setEditData] = useState({
         comparisonFile: null,
@@ -1027,6 +1031,8 @@ const TenderExecutive = () => {
 
                                                         )}
 
+                                                                {po.cell(item)}
+
                                                     </td>
 
                                                     {/* SENT VIA (read only) */}
@@ -1390,6 +1396,8 @@ const TenderExecutive = () => {
 
                                                     )}
 
+                                                            {po.cell(item)}
+
                                                     <p><strong>Tender Photo:</strong></p>
 
                                                     {isTenderOpened(item.opening_date, item.opening_time) ? (
@@ -1588,6 +1596,7 @@ const TenderExecutive = () => {
             </div>
 
             {enquiry.modal}
+            {po.modal}
 
             {previewImage && (
 

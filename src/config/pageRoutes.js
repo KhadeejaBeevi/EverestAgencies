@@ -34,6 +34,7 @@ export const PAGE_FOR_PATH = {
 
   // CRM
   "/salescrm": "Sales CRM",
+  "/emailmarketing": "Email Marketing",
   "/newpartyledgerdetails": "New Party",
   "/ledgerchanges": "Ledger Changes",
   "/leadcontributionreport": "Lead Contribution Report",

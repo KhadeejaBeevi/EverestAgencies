@@ -13,6 +13,7 @@ import { FaBars } from "react-icons/fa";
 import { apiFetch } from "../../api/apiClient";
 import { isSpecialUser, loadSpecialUsers } from "../../config/specialUsers";
 import useTenderEnquiry from "./useTenderEnquiry.jsx";
+import useTenderPo from "./TenderPo.jsx";
 import TenderFile from "./TenderFile.jsx";
 
 const API = "/serverphp";
@@ -232,6 +233,12 @@ const TenderDetails = () => {
     // =========================================================
 
     const enquiry = useTenderEnquiry(authorized);
+
+    // PO of the tender (into PO Details); saving marks the tender "Won"
+    const po = useTenderPo(authorized, () => {
+        fetchTenders();
+        enquiry.reload?.();
+    });
 
     // =========================================================
     // FORMAT TIME
@@ -962,6 +969,7 @@ const TenderDetails = () => {
 
                                                 <td>
                                                     {item.order_received_status || "Active"}
+                                                    {po.cell(item)}
                                                 </td>
 
                                                 {/* ACTION */}
@@ -1056,6 +1064,8 @@ const TenderDetails = () => {
 
                                                 <p><strong>Status:</strong> {item.order_received_status || "Active"}</p>
 
+                                                <div>{po.cell(item)}</div>
+
                                                 <p><strong>Quotation No:</strong> {item.everest_quotation_no}</p>
 
                                                 <p><strong>Dispatched Date:</strong> {formatDate(item.tender_dispatched_date)}</p>
@@ -1127,7 +1137,7 @@ const TenderDetails = () => {
         </div>
 
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    ), [sortedMonths, filteredTenders.length, isMobile, today, enquiry.byTender]);
+    ), [sortedMonths, filteredTenders.length, isMobile, today, enquiry.byTender, po.byTender, po.enquiryPo]);
 
     // =========================================================
     // ACCESS CHECK
@@ -1471,6 +1481,7 @@ const TenderDetails = () => {
             {/* ADD TO KSEB ENQUIRY */}
 
             {enquiry.modal}
+            {po.modal}
 
             {/* ADD TENDER MODAL */}
 

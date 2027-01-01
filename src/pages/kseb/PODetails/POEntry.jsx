@@ -29,7 +29,7 @@ const FILE_ACCEPT =
 // Account Status choices. KSEB Enquiry also saves e.g. "2 Quotations" or
 // "5 Quotations" when an enquiry needs a different number of quotations;
 // such a value is added to the list when a PO with it is edited.
-const ACCOUNT_STATUS_OPTIONS = ["Single Quotation", "Three Quotations"];
+const ACCOUNT_STATUS_OPTIONS = ["Single Quotation", "Three Quotations", "Tender"];
 
 const accountStatusOptions = (current) =>
     current && !ACCOUNT_STATUS_OPTIONS.includes(current)
